@@ -1,11 +1,12 @@
 # pair2peer v3 codec lab
 
-Tests and measurements for `../../sdp-codec-v3.js`. The app (`index.html`) uses it through the same
-`encodeWebRTCData` / `decodeWebRTCData` interface the old ASN.1 UPER codec had, with the "v3 safe" tier below.
-The other tiers are available in the module but not wired into the app yet.
+Experiments and measurements behind [`src/codec/sdp-codec-v3.js`](../../src/codec/sdp-codec-v3.js)
+(specified in [docs/protocol.md](../../docs/protocol.md)). The app uses the "v3 safe" tier below; the
+other tiers are implemented in the codec but not wired into the app yet. The regression tests that
+guard the codec live in `test/unit/`; this folder is for questions about browser behaviour.
 
 ```js
-import { encodeSDP, decodeToSDP, withDerivedCreds, parseSDP } from '../../sdp-codec-v3.js';
+import { encodeSDP, decodeToSDP, withDerivedCreds, parseSDP } from '../../src/codec/sdp-codec-v3.js';
 
 // sender
 const bytes = encodeSDP(pc.localDescription.sdp, 'offer');      // Uint8Array -> binary QR
@@ -31,18 +32,24 @@ Firefox before shipping them.
 
 ## Running
 
+From the repository root, after `npm install`:
+
 ```bash
-npm install            # puppeteer-core, qrcode
-npm run unit           # codec round trips (node)
-npm run sizes          # payload sizes + QR versions (node)
-node harness.mjs appPath            # the exact compactSDP -> v3 -> expandSDP path index.html uses
-node harness.mjs v3Tiers            # end-to-end connections in headless Chrome, every tier
-node harness.mjs knownPeerReconnect
-node harness.mjs oneSidedCandidates
+npm run lab:sizes                    # payload sizes + QR versions for every tier (node)
+npm run lab -- appPath               # the encode -> QR bytes -> decode -> connect path the app uses
+npm run lab -- v3Tiers               # end-to-end connections in headless Chrome, every tier
+npm run lab -- knownPeerReconnect
+npm run lab -- oneSidedCandidates
+npm run lab -- mdnsCandidates        # add --mdns to keep Chrome's local-IP hiding on
 ```
 
-Set `CHROME_PATH` if Chrome isn't at `/usr/bin/google-chrome`. Add `--mdns` to keep Chrome's
-local-IP hiding on.
+Every exported function in `lab-tests.js` can be run this way. Set `CHROME_PATH` if Chrome isn't
+at `/usr/bin/google-chrome`. Sizes printed in a sandbox can be a few bytes larger than the table
+above when its address is outside 192.168/16, 10/8 and 172.16/12.
+
+The v2 (ASN.1 UPER) codec these numbers are compared with was removed after v3 shipped; it also
+corrupted `.local` (mDNS) candidates, which v3 encodes intact. The v2 codec and the script that
+reproduced that bug are still in git history, for example at commit `d3465e6`.
 
 ## Answer over the network instead of a second QR (Chrome 153 results)
 
