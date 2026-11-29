@@ -1,6 +1,6 @@
-// Launches headless Chrome against a local server that serves both the
-// pair2peer repo (at /repo/) and this lab folder (at /lab/), then runs a
-// named test function defined in lab-tests.js inside the page.
+// Launches headless Chrome against a local server that serves both the pair2peer repo (at
+// /repo/) and this lab folder (at /lab/), then runs a named experiment from lab-tests.js inside
+// the page:  npm run lab -- v3Tiers
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';

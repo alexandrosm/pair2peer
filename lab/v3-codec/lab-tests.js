@@ -64,17 +64,16 @@ export async function connectPair({ toRemoteOffer = s => s, toRemoteAnswer = s =
 
 const silence = async fn => { const l = console.log; console.log = () => {}; try { return await fn(); } finally { console.log = l; } };
 
-// 1. Capture real SDPs and measure the current pair2peer codec on them,
-//    including a full connection through the current encode/decode/expand path.
+// 1. Capture real SDPs and measure the shipping codec on them, with a full connection through
+//    encode -> QR bytes -> decode -> rebuilt SDP on both sides.
 export async function captureAndMeasureCurrent() {
-  const { compactSDP, expandSDP } = await import('/repo/sdp-compact.js');
-  const { encodeWebRTCData, decodeWebRTCData } = await import('/repo/asn1-uper-codec.js');
+  const v3 = await import('/repo/src/codec/sdp-codec-v3.js');
   const sizes = {};
-  const via = (t) => async (sdp) => silence(() => {
-    const bytes = encodeWebRTCData({ t: t[0], ...compactSDP(sdp) });
-    sizes[t] = bytes.length;
-    return expandSDP(decodeWebRTCData(bytes), t);
-  });
+  const via = side => async sdp => {
+    const bytes = v3.encodeSDP(sdp, side);
+    sizes[side] = bytes.length;
+    return v3.decodeToSDP(bytes);
+  };
   const r = await connectPair({ toRemoteOffer: via('offer'), toRemoteAnswer: via('answer') });
   return { sizes, open: r.open, message: r.message, error: r.error, offerSdp: r.offerSdp, answerSdp: r.answerSdp, remoteCandidateType: r.remoteCandidateType };
 }
@@ -142,22 +141,22 @@ export async function oneSidedCandidates() {
   return { answerHasNoCandidates: pick(answerless), offerHasNoCandidates: pick(offerless), neitherHasCandidates: pick(neither) };
 }
 
-// 5. What a host candidate looks like when Chrome hides local IPs (no camera permission yet),
-//    and what the current encoder does with it.
+// 5. What a host candidate looks like when Chrome hides local IPs (no camera permission yet), and
+//    that the codec carries the .local name intact (the v2 codec corrupted it).
 export async function mdnsCandidates() {
-  const { compactSDP } = await import('/repo/sdp-compact.js');
-  const { encodeWebRTCData, decodeWebRTCData } = await import('/repo/asn1-uper-codec.js');
+  const v3 = await import('/repo/src/codec/sdp-codec-v3.js');
   const pc = new RTCPeerConnection();
   pc.createDataChannel('x');
   await pc.setLocalDescription();
   await waitGather(pc);
   const sdp = pc.localDescription.sdp;
   pc.close();
-  const compact = await silence(() => compactSDP(sdp));
-  let roundTrip;
-  try { roundTrip = await silence(() => decodeWebRTCData(encodeWebRTCData({ t: 'o', ...compact }))); }
-  catch (e) { roundTrip = { error: String(e) }; }
-  return { candidateLines: sdp.split('\r\n').filter(l => l.startsWith('a=candidate')), compactCandidates: compact.c, roundTripCandidates: roundTrip.c, roundTripFingerprintIntact: roundTrip.f === compact.f };
+  const bytes = v3.encodeSDP(sdp, 'offer');
+  return {
+    candidateLines: sdp.split('\r\n').filter(l => l.startsWith('a=candidate')),
+    bytes: bytes.length,
+    roundTripCandidates: v3.decode(bytes).cands,
+  };
 }
 
 // ---------- v3 codec, end to end in Chrome ----------
@@ -168,10 +167,7 @@ async function sha1Of(cert) {
 }
 
 export async function v3Tiers() {
-  const v3 = await import('/repo/sdp-codec-v3.js');
-  const { compactSDP } = await import('/repo/sdp-compact.js');
-  const { encodeWebRTCData } = await import('/repo/asn1-uper-codec.js');
-  const v2size = (sdp, t) => silence(() => encodeWebRTCData({ t, ...compactSDP(sdp) }).length);
+  const v3 = await import('/repo/src/codec/sdp-codec-v3.js');
   const fakeSrflx = s => s.replace(/(a=candidate:[^\r]*typ host[^\r]*\r\n)/, (m, l) => {
     const port = l.split(' ')[5];
     return l + `a=candidate:99 1 udp 1686052607 203.0.113.77 ${port} typ srflx raddr 0.0.0.0 rport 0 generation 0 network-id 1\r\n`;
@@ -182,7 +178,6 @@ export async function v3Tiers() {
   const sha1A = await sha1Of(certA), sha1B = await sha1Of(certB);
 
   const tiers = {
-    'v2 (current)':                          { v2: true },
     'v3 safe':                               { offer: {}, answer: {} },
     'v3 + LAN one-sided (answer no cands)':  { offer: { policy: 'lan' }, answer: { policy: 'none' } },
     'v3 + sha-1 fingerprint':                { offer: { policy: 'lan' }, answer: { policy: 'none' }, sha1: true },
@@ -197,7 +192,6 @@ export async function v3Tiers() {
       const munge = side => sdp => t.derived ? v3.withDerivedCreds(sdp, fpFor(side, sdp)) : sdp;
       const via = side => async sdp => {
         if (side === 'offer' && withSrflx) sdp = fakeSrflx(sdp);
-        if (t.v2) { sizes[side] = await v2size(sdp, side[0]); return sdp; }
         const bytes = v3.encodeSDP(sdp, side, { ...t[side], derived: !!t.derived, sha1: t.sha1 ? fpFor(side) : null });
         sizes[side] = bytes.length;
         return v3.decodeToSDP(bytes);
@@ -216,7 +210,7 @@ export async function v3Tiers() {
 // Repeat pairing: both sides kept their certificates and stored each other's sha-1 last time.
 // Only ONE QR (offerer's candidates) goes one way; the offerer invents the answer locally.
 export async function knownPeerReconnect() {
-  const v3 = await import('/repo/sdp-codec-v3.js');
+  const v3 = await import('/repo/src/codec/sdp-codec-v3.js');
   const certA = await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
   const certB = await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
   const sha1A = await sha1Of(certA), sha1B = await sha1Of(certB);
@@ -268,7 +262,7 @@ const fromB64 = (s, len) => { const out = []; let acc = 0, n = 0; for (const ch 
 // and reusing A's ICE password. B's connectivity checks carry that ufrag to A; A reads it from
 // getStats(), rebuilds B's answer, and connects. No second QR.
 export async function networkAnswer({ answerDelayProbe = false } = {}) {
-  const v3 = await import('/repo/sdp-codec-v3.js');
+  const v3 = await import('/repo/src/codec/sdp-codec-v3.js');
   const a = new RTCPeerConnection(), b = new RTCPeerConnection();
   const dc = a.createDataChannel('x');
   let bdc; b.ondatachannel = e => { bdc = e.channel; };
@@ -323,7 +317,7 @@ export async function networkAnswer({ answerDelayProbe = false } = {}) {
 // Negative control: a stranger who did NOT scan the QR (wrong ICE password) should never
 // show up in A's stats, because A only answers checks signed with its own password.
 export async function networkAnswerStranger() {
-  const v3 = await import('/repo/sdp-codec-v3.js');
+  const v3 = await import('/repo/src/codec/sdp-codec-v3.js');
   const a = new RTCPeerConnection(), m = new RTCPeerConnection();
   a.createDataChannel('x');
   try {
@@ -364,7 +358,7 @@ function waitDtls(pc, states, ms = 8000) {
 }
 
 export async function probeCertFromFailure() {
-  const v3 = await import('/repo/sdp-codec-v3.js');
+  const v3 = await import('/repo/src/codec/sdp-codec-v3.js');
   const a = new RTCPeerConnection(), b = new RTCPeerConnection();
   a.createDataChannel('x');
   const out = {};
@@ -390,7 +384,7 @@ export async function probeCertFromFailure() {
 // Round 1 (probe): A learns B's cert from a handshake that fails on purpose.
 // Round 2 (real): A applies an answer with the learned fingerprint; B has been waiting.
 export async function twoRoundNetworkAnswer() {
-  const v3 = await import('/repo/sdp-codec-v3.js');
+  const v3 = await import('/repo/src/codec/sdp-codec-v3.js');
   const certA = await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
   const certB = await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
   const a1 = new RTCPeerConnection({ certificates: [certA] }), a2 = new RTCPeerConnection({ certificates: [certA] });
@@ -442,7 +436,7 @@ export async function twoRoundNetworkAnswer() {
 }
 
 export async function probeCertViaStats() {
-  const v3 = await import('/repo/sdp-codec-v3.js');
+  const v3 = await import('/repo/src/codec/sdp-codec-v3.js');
   const a = new RTCPeerConnection(), b = new RTCPeerConnection();
   a.createDataChannel('x');
   const out = { certStatsSeen: [] };
@@ -530,30 +524,18 @@ export async function grindRate({ ms = 3000 } = {}) {
   return { sha256CertsPerSec: Math.round(perSec), bestLeadingZeroBitsIn3s: bestZeros, sha1CertsPerSec: +(m / ((performance.now() - t1) / 1000)).toFixed(1) };
 }
 
-// ---------- the exact path index.html uses ----------
-// compactSDP -> encodeWebRTCData (v3) -> QR bytes -> decodeWebRTCData (v3) -> expandSDP -> connect
+// ---------- the exact path the app uses (src/pairing/session.js) ----------
+// encodeSDP -> QR bytes (jsQR hands back a plain Array) -> decode -> toSDP -> connect
 export async function appPath() {
-  const { compactSDP, expandSDP } = await import('/repo/sdp-compact.js');
-  const { encodeWebRTCData, decodeWebRTCData } = await import('/repo/sdp-codec-v3.js');
+  const v3 = await import('/repo/src/codec/sdp-codec-v3.js');
   const sizes = {};
-  const via = t => async sdp => silence(() => {
-    const bytes = encodeWebRTCData({ t: t[0], ...compactSDP(sdp) });
-    sizes[t] = bytes.length;
-    const obj = decodeWebRTCData(Array.from(bytes));          // jsQR hands back a plain Array
-    if (obj.t !== t[0]) throw new Error('type mismatch');
-    return expandSDP(obj, t);
-  });
+  const via = side => async sdp => {
+    const bytes = v3.encodeSDP(sdp, side);
+    sizes[side] = bytes.length;
+    const info = v3.decode(Array.from(bytes));
+    if (info.type !== side) throw new Error('type mismatch');
+    return v3.toSDP(info);
+  };
   const r = await connectPair({ toRemoteOffer: via('offer'), toRemoteAnswer: via('answer') });
-
-  // the app's built-in self test (index.html "TEST 2: Simple Known Data")
-  const testData = { t: 'o', u: 'TEST', p: 'TestPassword123456789012',
-    f: '01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF',
-    s: 'a', c: ['h,192.168.1.100:12345,1', 's,203.0.113.1:54321,0.0.0.0:0,1'] };
-  const back = decodeWebRTCData(encodeWebRTCData(testData));
-  const selfTest = ['t', 'u', 'p', 'f', 's'].every(k => back[k] === testData[k]) && JSON.stringify(back.c) === JSON.stringify(testData.c);
-  const expanded = expandSDP(back, 'offer');
-  const pc = new RTCPeerConnection(); let parses = true;
-  try { await pc.setRemoteDescription({ type: 'offer', sdp: expanded }); } catch { parses = false; } finally { pc.close(); }
-
-  return { sizes, connected: r.open, error: r.error, appSelfTestRoundTrip: selfTest, appSelfTestSdpParses: parses, emptyObjectSize: encodeWebRTCData({}).length };
+  return { sizes, connected: r.open, error: r.error };
 }

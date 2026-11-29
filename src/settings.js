@@ -1,0 +1,25 @@
+// User settings, kept in localStorage when the browser allows it.
+
+const KEY = 'pair2peer.settings';
+const DEFAULTS = Object.freeze({
+  publicStun: false,     // off: nothing but the two devices is involved in a connection
+  facing: 'user',        // front camera: the phones face each other
+});
+
+// Opt-in only. With it on, each device asks this server for its public address, so devices on
+// different networks can sometimes connect. It sees the devices' IP addresses and nothing else.
+export const PUBLIC_STUN = Object.freeze([{ urls: 'stun:stun.l.google.com:19302' }]);
+
+export function loadSettings() {
+  try {
+    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+
+export function saveSettings(settings) {
+  try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* private mode etc. */ }
+}
+
+export const iceServersFor = settings => (settings.publicStun ? PUBLIC_STUN.map(s => ({ ...s })) : []);

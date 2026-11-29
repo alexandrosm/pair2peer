@@ -1,89 +1,111 @@
-# Pair2Peer - Direct Device Pairing Web App
+# pair2peer
 
-A lightweight PWA for establishing encrypted direct device WebRTC connections without servers, using QR code exchange.
+Pair two devices in person by letting each one's camera see the other's screen. They end up with a
+direct, encrypted WebRTC connection: no servers, no accounts, no certificate authorities, and no
+internet beyond loading the app once.
 
-## Features
+**Try it:** open <https://alexandrosm.github.io/pair2peer/> on two phones on the same Wi-Fi.
 
-- **Server-less operation**: Works entirely offline after initial load
-- **<200KB gzipped**: Minimal dependencies, framework-free TypeScript
-- **Secure pairing**: 4-digit PairCode + SDP fingerprint verification
-- **Universal compatibility**: Works on all modern browsers with WebRTC support
-- **Fallback options**: Manual copy/paste when cameras unavailable
+1. Hold the two screens facing each other, so each front camera sees the other code.
+2. A moment later both say **Connected** and show the same check code (like `7KQ-M2D`).
+3. Chat or draw: everything goes straight from one device to the other.
+
+No camera on one side? Open **Can't scan?** to copy your code and paste theirs. After the first
+visit the app works with no internet at all.
+
+## Why
+
+> pair2peer lets any two devices that can reach each other on a local network pair in person and
+> keep a trusted, encrypted channel for ongoing exchange of verifiable data, using only what they
+> already have. No external servers, accounts or certificate authorities, and no internet beyond
+> loading the code once before first pairing.
+
+It is the first building block of a household setup where a local hub serves apps and data to the
+family's phones and keeps working through internet outages. [docs/design.md](docs/design.md)
+describes that direction, the constraints behind it, and the honest asterisks on the sentence above.
+Being **usable by a novice** is a hard requirement: no flags, certificates or apps to install.
+
+## What works today
+
+- Two browsers on the same network pair with two QR codes and talk over a WebRTC data channel.
+  By default no ICE servers are configured, so the browsers contact nothing but each other.
+- The connection is encrypted with DTLS, keyed to the fingerprints exchanged in the codes. Both
+  screens show a check code derived from those fingerprints.
+- The app caches itself and starts offline. Updates install in the background and never interrupt a
+  connection.
+
+Limits, for now:
+
+- **Same network.** Guest Wi-Fi and other networks with client isolation keep devices apart.
+  *Settings → Allow pairing across networks* adds Google's public STUN server, which sometimes
+  connects devices on different networks (it learns their public IP addresses).
+- **Browsers.** Automated tests run in Chrome. The app uses only standard APIs (WebRTC,
+  `getUserMedia`, service workers), but Safari and Firefox have not been verified for this version.
+- **Both apps open.** Nothing is remembered between sessions yet: reconnecting means scanning again.
+- **Secure page.** Browsers allow the camera only on HTTPS or localhost pages.
+
+## How it works
+
+Each device shows an offer, as a 58-byte code in a version 4 QR code. When a device scans an offer,
+the two fingerprints decide who answers: the smaller one shows an answer code, the other scans it,
+and WebRTC connects. Because the rule doesn't depend on who scans first, both people can scan at the
+same time. The format is specified in [docs/protocol.md](docs/protocol.md), with sizes, validation
+rules and its history (72 → 58 bytes in the latest revision).
+
+```
+src/
+  main.js              wires the page to everything below
+  codec/               QR payload format v3, text form for copy/paste
+  pairing/             two-QR session, who-answers rule, check code
+  qr/                  QR rendering (lean-qr) and camera scanning (jsQR)
+  net/                 data channel messages, connection diagnostics
+  apps/                chat and the shared canvas
+  debug/               log capture and the in-app self-test
+  pwa.js               service worker registration and update policy
+sw.js                  service worker: precaches the build
+scripts/               build, dev server, icon rendering
+test/unit/             Node tests: codec (with golden vectors from 3.0), QR, pairing rules
+test/e2e/              two browser contexts pairing in headless Chrome
+test/stress/           randomized pairing rounds (npm run test:stress)
+lab/v3-codec/          browser experiments behind the codec's design
+docs/                  protocol, design, roadmap, prior art
+```
 
 ## Development
 
+Requires Node 22 and, for the browser tests, Google Chrome or Chromium.
+
 ```bash
-# Install dependencies
 npm install
-
-# Run development server
-npm run dev
-
-# Build for production
-npm run build
-
-# Type check
-npm run typecheck
+npm run dev          # http://localhost:8000/ with on-the-fly bundling, no service worker
+npm test             # unit tests, then build + end-to-end tests in headless Chrome
+npm run build        # dist/: hashed bundle, static files, precaching service worker
+npm run test:stress  # randomized pairing rounds: scan lag, reloads mid-pairing (not in CI)
 ```
 
-## Deployment
+Set `CHROME_PATH` if Chrome isn't at `/usr/bin/google-chrome`. The app has a debug API in the
+console (`pair2peer.code`, `pair2peer.accept(bytes)`, `pair2peer.selfTest()`); add `?debug` to the
+URL to open the debug panel with the log and the self-test.
 
-The app can be deployed to any static hosting service:
+**Trying changes on phones.** Phones only allow the camera on secure pages, so a dev server on your
+LAN address won't scan. Options: a pull request merged to master (it deploys), an HTTPS tunnel to
+`npm run dev`, Chrome on Android with `chrome://flags/#unsafely-treat-insecure-origin-as-secure` set
+to your dev address, or the copy/paste path, which needs no camera.
 
-```bash
-npm run build
-# Upload contents of dist/ folder
-```
+**Releases.** Every pull request runs the unit and browser tests. A push to master that passes
+builds and deploys to GitHub Pages. The version comes from GitVersion: commit messages follow
+[Conventional Commits](https://www.conventionalcommits.org/), and `+semver: minor` or
+`+semver: major` in a message bumps that part. To check messages locally:
+`ln -s ../../scripts/validate-commit.sh .git/hooks/commit-msg`.
 
-For offline use, serve the files over HTTPS to enable PWA installation.
+**Other scripts.** `npm run lab -- <experiment>` runs a browser experiment from
+`lab/v3-codec/lab-tests.js`, `npm run lab:sizes` prints payload sizes per codec tier, and
+`npm run icons` re-renders the icons from `icons/icon.svg`.
 
-## Architecture
+## Documentation
 
-- `src/app.ts` - Main application logic and state machine
-- `src/webrtc.ts` - WebRTC connection establishment
-- `src/qr.ts` - QR generation and scanning functionality
-- `src/types.ts` - TypeScript type definitions
-- `src/worker.ts` - Service worker for offline caching
-
-## Browser Support
-
-- **Full support**: Chrome, Edge, Brave, Safari (iOS 15.4+)
-- **Scan-only**: Firefox (due to ImageCapture API limitations)
-
-## QR payload encoding (v3)
-
-Offers and answers are packed by `sdp-codec-v3.js` (see `lab/v3-codec/` for tests and measurements):
-a typical offer with one local candidate is 58 bytes instead of 72 (85 → 63 with a public-address
-candidate), and `.local` (mDNS) candidates are now encoded correctly instead of corrupting the payload.
-The format is not compatible with v2 (ASN.1 UPER): both devices need the same app version.
-
-## Security
-
-- All connections are end-to-end encrypted via WebRTC DTLS
-- PairCode prevents accidental cross-pairing
-- SDP fingerprint verification prevents MITM attacks
-- Optional TURN credentials can be embedded in QR payload
-
-## Development
-
-### Version Management
-
-The version is maintained in `package.json` as the single source of truth. Use npm's version commands:
-
-```bash
-# Bump patch version (e.g., 2.2.0 -> 2.2.1)
-npm version patch
-
-# Bump minor version (e.g., 2.2.0 -> 2.3.0)
-npm version minor
-
-# Bump major version (e.g., 2.2.0 -> 3.0.0)
-npm version major
-```
-
-The `version:sync` script automatically updates the version in:
-- `version.js` - Used by the app
-- `sw.js` - Service worker cache version
-- `index.html` - Meta tag
-
-This runs automatically when you use `npm version`.
+- [Protocol](docs/protocol.md): the pairing flow, the QR code format, messages, security properties
+- [Design](docs/design.md): the mission, constraints, hub architecture and fallback ladder
+- [Roadmap](docs/roadmap.md): what comes next and what "done" means for it
+- [Prior art](docs/prior-art.md): serverless-webrtc, QWBP, libp2p WebRTC Direct, Matter
+- [Codec lab](lab/v3-codec/README.md): measurements and browser-behaviour experiments

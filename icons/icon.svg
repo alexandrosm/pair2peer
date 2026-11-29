@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Two QR finder patterns, one per device. Content stays inside the maskable safe zone. -->
+  <rect width="512" height="512" fill="#0b0d12"/>
+  <g fill="#e9ecf2">
+    <path fill-rule="evenodd" d="M136 124h102a12 12 0 0 1 12 12v102a12 12 0 0 1-12 12H136a12 12 0 0 1-12-12V136a12 12 0 0 1 12-12zm6 18v90h90v-90z"/>
+    <rect x="160" y="160" width="54" height="54" rx="7"/>
+    <rect x="286" y="160" width="36" height="36" rx="6"/>
+    <rect x="160" y="286" width="36" height="36" rx="6"/>
+  </g>
+  <g fill="#4f8cff">
+    <path fill-rule="evenodd" d="M274 262h102a12 12 0 0 1 12 12v102a12 12 0 0 1-12 12H274a12 12 0 0 1-12-12V274a12 12 0 0 1 12-12zm6 18v90h90v-90z"/>
+    <rect x="298" y="298" width="54" height="54" rx="7"/>
+    <rect x="340" y="214" width="36" height="36" rx="6"/>
+    <rect x="214" y="340" width="36" height="36" rx="6"/>
+  </g>
+</svg>
