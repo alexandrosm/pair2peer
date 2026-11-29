@@ -1,37 +1,47 @@
-// sdp-codec-v3.js — tighter QR payload for pair2peer.
+// sdp-codec-v3.js: packs the parts of a WebRTC offer/answer that matter into a few dozen bytes
+// for a binary QR code, and rebuilds an SDP the browser accepts on the other side.
 //
-// Two ways to use it:
+//   const bytes = encodeSDP(pc.localDescription.sdp, 'offer');   // Uint8Array, ~58 bytes
+//   const info  = decode(bytes);                                 // throws on anything malformed
+//   await pc.setRemoteDescription({ type: info.type, sdp: toSDP(info) });
 //
-//   1. Same interface as asn1-uper-codec.js (what index.html uses): the compact object from
-//      compactSDP() goes in, the same object shape comes out for expandSDP().
-//        const bytes = encodeWebRTCData({ t: 'o', ...compactSDP(sdp) });
-//        const obj   = decodeWebRTCData(bytes);
+// The full specification, with sizes and design history, is in docs/protocol.md.
 //
-//   2. Straight from/to SDP, with the optional tiers (one-sided candidates, sha-1, derived creds):
-//        const bytes = encodeSDP(pc.localDescription.sdp, 'offer', opts);
-//        const sdp   = decodeToSDP(bytes);
-//
-// Not wire-compatible with the v2 (ASN.1 UPER) format: both peers need this version.
-//
-// Bit layout (everything is a prefix code, no byte alignment until the very end):
+// Bit layout (prefix codes, no byte alignment until the very end):
 //   type        1   0 = offer (setup:actpass), 1 = answer (setup:active)
 //   creds       0      libwebrtc  (ufrag 4 + pwd 24 chars of [A-Za-z0-9+/], 6 bits each = 168 bits)
 //               10     derived    (sender munged ufrag/pwd from its fingerprint; 0 bits)
 //               110    hex        (Firefox-style: ufrag 8 + pwd 32 hex chars, 4 bits each = 160 bits)
-//               111    generic    (8-bit lengths, 7-bit chars)
+//               111    generic    (8-bit lengths, 7-bit chars). A ufrag length of 0 is reserved as
+//                                 the escape for future formats: 111 00000000 + 4-bit format number.
 //   fingerprint 0 + 256 bits sha-256  |  1 + 160 bits sha-1
 //   candidates  repeated: 1 + candidate ... terminated by 0
 //     kind      0 host | 10 srflx | 11 relay
 //     address   00 192.168/16 +16 | 01 10/8 +24 | 100 172.16/12 +20 | 101 IPv4 +32
 //               110 mDNS uuid.local +128 | 111 IPv6 +128
 //     port      first candidate: 16 bits; later ones: 1 = same as previous, 0 + 16 bits
+//   padding     zero bits up to the next byte boundary; nothing after that
 //
-// Dropped versus v2: setup role (implied by type), ufrag/pwd length prefixes,
-// fingerprint length, network-id (expandSDP never used it), srflx raddr/rport
-// (informational only), and the 5-bit candidate count.
+// decode() rejects truncated input, trailing bytes, non-zero padding, port 0 and impossible
+// credential lengths, so a random QR code (a URL, say) is reported as "not a pair2peer code"
+// instead of turning into a broken connection attempt.
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const HEX = '0123456789abcdef';
+
+/** The bytes are not a pair2peer code (or are damaged). */
+export class InvalidCodeError extends Error {
+  constructor(message) { super(message); this.name = 'InvalidCodeError'; }
+}
+
+/** The bytes use the reserved escape: a format from a newer pair2peer than this one. */
+export class UnsupportedFormatError extends Error {
+  constructor(format) {
+    super(`This code uses format ${format}, which needs a newer version of pair2peer.`);
+    this.name = 'UnsupportedFormatError';
+    this.format = format;
+  }
+}
 
 class BitWriter {
   constructor() { this.bits = []; }
@@ -48,10 +58,15 @@ class BitReader {
   read(n) {
     let v = 0n;
     for (let i = 0; i < n; i++, this.pos++) {
-      if ((this.pos >> 3) >= this.bytes.length) throw new Error('payload truncated');
+      if ((this.pos >> 3) >= this.bytes.length) throw new InvalidCodeError('code is truncated');
       v = (v << 1n) | BigInt((this.bytes[this.pos >> 3] >> (7 - (this.pos & 7))) & 1);
     }
     return n <= 32 ? Number(v) : v;
+  }
+  // Everything after the last field must be zero padding inside the final byte.
+  finish() {
+    if (Math.ceil(this.pos / 8) !== this.bytes.length) throw new InvalidCodeError('unexpected data after the code');
+    while (this.pos & 7) if (this.read(1)) throw new InvalidCodeError('non-zero padding');
   }
 }
 
@@ -60,24 +75,21 @@ class BitReader {
 export function parseSDP(sdp) {
   const get = re => (sdp.match(re) || [])[1];
   const fpLine = sdp.match(/a=fingerprint:(\S+) ([0-9A-Fa-f:]+)/);
+  const ufrag = get(/a=ice-ufrag:(\S+)/);
+  const pwd = get(/a=ice-pwd:(\S+)/);
+  if (!ufrag || !pwd || !fpLine) throw new Error('SDP has no ICE credentials or DTLS fingerprint');
   const cands = [];
   for (const line of sdp.split(/\r?\n/)) {
     if (!line.startsWith('a=candidate:')) continue;
     const p = line.slice(12).split(' ');
-    if (p[2].toLowerCase() !== 'udp') continue;             // TCP candidates add nothing here
+    if (p.length < 8 || p[2].toLowerCase() !== 'udp') continue;   // TCP candidates add nothing here
     cands.push({ kind: p[7], addr: p[4], port: +p[5] });
   }
-  return {
-    ufrag: get(/a=ice-ufrag:(\S+)/),
-    pwd: get(/a=ice-pwd:(\S+)/),
-    fpAlg: fpLine[1].toLowerCase(),
-    fp: hexToBytes(fpLine[2]),
-    cands,
-  };
+  return { ufrag, pwd, fpAlg: fpLine[1].toLowerCase(), fp: hexToBytes(fpLine[2]), cands };
 }
 
-const hexToBytes = h => Uint8Array.from(h.replace(/:/g, '').match(/../g), x => parseInt(x, 16));
-const bytesToFp = b => Array.from(b, x => x.toString(16).padStart(2, '0').toUpperCase()).join(':');
+export const hexToBytes = h => Uint8Array.from(h.replace(/:/g, '').match(/../g) || [], x => parseInt(x, 16));
+export const bytesToFp = b => Array.from(b, x => x.toString(16).padStart(2, '0').toUpperCase()).join(':');
 
 // ---------- derived ICE credentials (optional, needs local-description munging) ----------
 
@@ -105,10 +117,10 @@ export function withDerivedCreds(sdp, fpBytes) {
 const isMdns = a => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.local$/i.test(a);
 const isV4 = a => /^\d+\.\d+\.\d+\.\d+$/.test(a);
 
-// policy: 'all'  — host + srflx + relay (what v2 sent, minus IPv6 unless includeIPv6)
-//         'lan'  — host candidates only
-//         'none' — no candidates; the peer reaches us as peer-reflexive. Only valid when the
-//                  OTHER side sends candidates and both are on the same network.
+// policy: 'all'  host + srflx + relay (IPv6 only with includeIPv6)
+//         'lan'  host candidates only
+//         'none' no candidates; the peer reaches us as peer-reflexive. Only valid when the
+//                OTHER side sends candidates and both are on the same network.
 export function selectCandidates(cands, { policy = 'all', includeIPv6 = false } = {}) {
   if (policy === 'none') return [];
   let out = cands.filter(c => isV4(c.addr) || isMdns(c.addr) || (includeIPv6 && c.addr.includes(':')));
@@ -159,6 +171,10 @@ export function encodeInfo(info, type, { policy = 'all', includeIPv6 = false, de
     w.write(0b110, 3);
     for (const ch of info.ufrag + info.pwd) w.write(HEX.indexOf(ch), 4);
   } else {
+    // RFC 8839: ufrag 4-256 chars, pwd 22-256 chars. Length 0 would collide with the escape.
+    if (info.ufrag.length < 4 || info.ufrag.length > 255 || info.pwd.length < 22 || info.pwd.length > 255) {
+      throw new Error('ICE ufrag/pwd length out of range');
+    }
     w.write(0b111, 3);
     w.write(info.ufrag.length, 8); w.write(info.pwd.length, 8);
     for (const ch of info.ufrag + info.pwd) w.write(ch.charCodeAt(0) & 0x7f, 7);
@@ -203,7 +219,8 @@ function readAddr(r) {
   return hex.match(/..../g).join(':');
 }
 
-export function decode(bytes) {
+export function decode(input) {
+  const bytes = input instanceof Uint8Array ? input : Uint8Array.from(input);
   const r = new BitReader(bytes);
   const type = r.read(1) ? 'answer' : 'offer';
   let ufrag = '', pwd = '', derived = false;
@@ -214,7 +231,10 @@ export function decode(bytes) {
   } else if (r.read(1) === 0) {
     for (let i = 0; i < 40; i++) { const ch = HEX[r.read(4)]; if (i < 8) ufrag += ch; else pwd += ch; }
   } else {
-    const ul = r.read(8), pl = r.read(8);
+    const ul = r.read(8);
+    if (ul === 0) throw new UnsupportedFormatError(r.read(4));
+    const pl = r.read(8);
+    if (ul < 4 || pl < 22) throw new InvalidCodeError('ICE credentials too short');
     for (let i = 0; i < ul + pl; i++) { const ch = String.fromCharCode(r.read(7)); if (i < ul) ufrag += ch; else pwd += ch; }
   }
   const fpAlg = r.read(1) ? 'sha-1' : 'sha-256';
@@ -227,13 +247,15 @@ export function decode(bytes) {
     const kind = r.read(1) === 0 ? 'host' : (r.read(1) ? 'relay' : 'srflx');
     const addr = readAddr(r);
     const port = prevPort === null ? r.read(16) : (r.read(1) ? prevPort : r.read(16));
+    if (port === 0) throw new InvalidCodeError('candidate port 0');
     cands.push({ kind, addr, port });
     prevPort = port;
   }
+  r.finish();
   return { type, ufrag, pwd, fpAlg, fp, cands };
 }
 
-// ---------- rebuild SDP (same template as v2's expandSDP, which browsers already accept) ----------
+// ---------- rebuild SDP (a minimal data-channel template browsers accept) ----------
 
 export function toSDP({ type, ufrag, pwd, fpAlg, fp, cands }) {
   const prio = { host: 2122260223, srflx: 1686052607, relay: 41885439 };
@@ -254,41 +276,3 @@ export function toSDP({ type, ufrag, pwd, fpAlg, fp, cands }) {
 }
 
 export const decodeToSDP = bytes => toSDP(decode(bytes));
-
-// ---------- drop-in for asn1-uper-codec.js (object shape used by index.html) ----------
-//
-// Object: { t: 'o'|'a', u, p, f: 'AB:CD:..', s, c: ['h,ip:port,nid', 's,ip:port,raddr:rport,nid', 'r,ip:port'] }
-// v3 does not carry network-id or srflx raddr/rport (expandSDP never needed them), so they come
-// back as '1' and '0.0.0.0:0'. setup comes back as 'a' (compactSDP stores only its first letter).
-
-function fromLegacyCandidate(str) {
-  const [k, hostPort] = str.split(',');
-  const i = hostPort.lastIndexOf(':');
-  const kind = { h: 'host', s: 'srflx', r: 'relay' }[k];
-  return kind ? { kind, addr: hostPort.slice(0, i), port: +hostPort.slice(i + 1) } : null;
-}
-
-function toLegacyCandidate({ kind, addr, port }) {
-  if (kind === 'host') return `h,${addr}:${port},1`;
-  if (kind === 'srflx') return `s,${addr}:${port},0.0.0.0:0,1`;
-  return `r,${addr}:${port}`;
-}
-
-export function encodeWebRTCData(obj) {
-  if (!obj || !obj.u || !obj.p || !obj.f) return new Uint8Array(0);
-  const info = {
-    ufrag: obj.u, pwd: obj.p, fpAlg: 'sha-256', fp: hexToBytes(obj.f),
-    cands: (obj.c || []).map(fromLegacyCandidate).filter(Boolean),
-  };
-  return encodeInfo(info, obj.t === 'a' ? 'answer' : 'offer');
-}
-
-export function decodeWebRTCData(bytes) {
-  const d = decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
-  return { t: d.type === 'answer' ? 'a' : 'o', u: d.ufrag, p: d.pwd, f: bytesToFp(d.fp), s: 'a', c: d.cands.map(toLegacyCandidate) };
-}
-
-if (typeof window !== 'undefined') {
-  window.encodeWebRTCData = encodeWebRTCData;
-  window.decodeWebRTCData = decodeWebRTCData;
-}

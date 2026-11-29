@@ -1,15 +1,5 @@
 node_modules/
 dist/
-.DS_Store
 *.log
+.DS_Store
 .env
-.vite/
-coverage/
-
-# Dev server files
-.vite-*.pid
-.vite-*.port
-.vite-*.lock
-.vite-*.log
-.vite-*.error.log
-vite.log

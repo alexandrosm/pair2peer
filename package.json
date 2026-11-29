@@ -1,36 +1,30 @@
 {
   "name": "pair2peer",
-  "version": "2.2.6",
-  "description": "Pair2Peer - Direct device pairing web app using QR codes and WebRTC",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pair two devices on the same network by scanning each other's QR codes, then talk over an encrypted WebRTC channel. No servers, accounts or certificate authorities.",
+  "homepage": "https://alexandrosm.github.io/pair2peer/",
+  "repository": "github:alexandrosm/pair2peer",
   "type": "module",
-  "scripts": {
-    "dev": "node start-dev-background.js",
-    "dev:foreground": "node dev-manager.js start",
-    "stop": "node dev-manager.js stop",
-    "status": "node dev-manager.js status",
-    "logs": "node dev-manager.js logs",
-    "logs:error": "node dev-manager.js logs error",
-    "list-servers": "node dev-manager.js list",
-    "show-port": "node show-port.js",
-    "build": "vite build",
-    "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+  "engines": {
+    "node": ">=22"
   },
-  "devDependencies": {
-    "@types/qrcode": "^1.5.5",
-    "autoprefixer": "^10.4.16",
-    "lean-qr": "^2.5.0",
-    "postcss": "^8.4.32",
-    "tailwindcss": "^3.4.0",
-    "typescript": "^5.3.3",
-    "vite": "^5.0.12",
-    "vite-plugin-pwa": "^0.17.5"
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "npm run test:unit && npm run test:e2e",
+    "test:unit": "node --test \"test/unit/*.test.mjs\"",
+    "test:e2e": "node scripts/build.mjs && node --test --test-concurrency=1 \"test/e2e/*.test.mjs\"",
+    "lab": "node lab/v3-codec/harness.mjs",
+    "lab:sizes": "node lab/v3-codec/sizes.mjs",
+    "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {
     "jsqr": "^1.4.0",
-    "lz4": "^0.6.5",
-    "qrcode": "^1.5.4",
-    "qrcode-generator": "^1.4.4",
-    "zstd-codec": "^0.1.5"
+    "lean-qr": "^2.7.4"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "puppeteer-core": "^25.19.0"
   }
 }

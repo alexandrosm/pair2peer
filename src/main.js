@@ -1,0 +1,361 @@
+// pair2peer app: wires the pairing session, camera scanner and QR display to the page, and runs
+// the two demo apps (chat, shared canvas) over the resulting data channel.
+
+import './app.css';
+import { installLogCapture, onLogEntry, logEntries, clearLog, logAsText, formatEntry } from './debug/log.js';
+import { VERSION, COMMIT, BUILD_DATE, DEV } from './build-info.js';
+import { loadSettings, saveSettings, iceServersFor } from './settings.js';
+import { PairingSession, makeCertificate } from './pairing/session.js';
+import { checkCode } from './pairing/check-code.js';
+import { Scanner } from './qr/scanner.js';
+import { renderQR } from './qr/render.js';
+import { codeToText, textToCode } from './codec/text.js';
+import { bytesToFp } from './codec/sdp-codec-v3.js';
+import { encodeMessage, decodeMessage } from './net/protocol.js';
+import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
+import { mountChat } from './apps/chat.js';
+import { mountCanvas } from './apps/canvas.js';
+import { runSelfTest } from './debug/selftest.js';
+import { registerServiceWorker } from './pwa.js';
+
+installLogCapture();
+
+const $ = id => document.getElementById(id);
+const settings = loadSettings();
+const certificate = makeCertificate();
+
+let session = null;
+let scanner = null;
+let connection = null;   // { channel, pc, peerVersion }
+
+// ---------- status line ----------
+
+const PHASE_TEXT = {
+  starting: 'Preparing your code…',
+  offering: 'Hold the two screens facing each other so each camera can see the other code.',
+  waiting: 'Got their code. Keep your screen in view of their camera.',
+  answered: 'Got their code. Now let their camera see your new code.',
+  connecting: 'Connecting…',
+};
+
+let holdUntil = 0;
+let holdTimer = null;
+
+function setStatus(text, tone = 'info', holdMs = 0) {
+  $('status').textContent = text;
+  $('status').dataset.tone = tone;
+  holdUntil = holdMs ? Date.now() + holdMs : 0;
+  clearTimeout(holdTimer);
+  if (holdMs) holdTimer = setTimeout(showPhase, holdMs);
+}
+
+function showPhase() {
+  if (Date.now() < holdUntil || !session) return;
+  const text = PHASE_TEXT[session.phase];
+  if (text) setStatus(text);
+}
+
+function cameraProblem(err) {
+  switch (err?.name) {
+    case 'NotAllowedError': return "Camera access is blocked. Allow it in the browser's site settings, or use “Can't scan?” below.";
+    case 'NotFoundError':
+    case 'OverconstrainedError': return "No camera found. Use “Can't scan?” below to pair by copy and paste.";
+    case 'NotReadableError': return 'The camera is busy in another app. Close it and reload this page.';
+    case 'InsecureContextError': return "The browser only allows the camera on secure (https://) pages. Use “Can't scan?” below.";
+    default: return `The camera didn't start (${err?.message || err}). Use “Can't scan?” below.`;
+  }
+}
+
+// ---------- pairing ----------
+
+async function startCamera() {
+  scanner ??= new Scanner($('camera'), { onCode: bytes => acceptCode(bytes), facing: settings.facing });
+  if (scanner.running) return null;
+  try {
+    await scanner.start();
+    return null;
+  } catch (err) {
+    console.warn('Camera unavailable:', err.name, err.message);
+    $('no-camera').open = true;
+    return cameraProblem(err);
+  }
+}
+
+function drawCode(bytes, kind) {
+  const { version, modules } = renderQR($('qr'), bytes);
+  $('qr-card').dataset.state = 'ready';
+  $('qr-card').dataset.kind = kind;
+  $('qr').setAttribute('aria-label', kind === 'offer' ? 'Your pairing code' : 'Your answer code');
+  $('qr-caption').textContent = kind === 'offer' ? 'Your code' : 'Your answer: let their camera see this';
+  $('my-code-text').value = codeToText(bytes);
+  $('code-info').textContent = `Showing ${kind}: ${bytes.length} bytes, QR version ${version} (${modules}×${modules} modules)`;
+  console.log(`Showing ${kind} code: ${bytes.length} bytes, QR v${version}`);
+}
+
+async function startPairing(note = '') {
+  session?.close();
+  session = null;
+  connection = null;
+  pwa.applyUpdate();
+  $('view-connected').hidden = true;
+  $('view-pair').hidden = false;
+  $('qr-card').dataset.state = 'empty';
+  setStatus(note || 'Starting the camera…', note ? 'warn' : 'info', note ? 6000 : 0);
+
+  const problem = await startCamera();
+  const s = session = new PairingSession({ iceServers: iceServersFor(settings), certificate: await certificate });
+  s.addEventListener('code', e => { if (s === session) drawCode(e.detail.bytes, e.detail.kind); });
+  s.addEventListener('phase', e => {
+    if (s !== session) return;
+    console.log('Phase:', e.detail.phase);
+    if (e.detail.phase === 'interrupted' || e.detail.phase === 'connected') showLinkState(e.detail.phase);
+    else showPhase();
+  });
+  s.addEventListener('open', e => { if (s === session) onOpen(e.detail); });
+  s.addEventListener('slow', () => {
+    if (s === session) setStatus('Still connecting… Both devices need to be on the same network; guest Wi-Fi often keeps devices apart.', 'warn', 10000);
+  });
+  s.addEventListener('retry', e => {
+    if (s !== session) return;
+    console.warn('Pairing attempt failed:', e.detail.reason);
+    const hint = e.detail.failures >= 2 ? ' Are both devices on the same Wi-Fi?' : '';
+    setStatus(`That attempt didn't connect, so here is a fresh code.${hint}`, 'warn', 6000);
+  });
+  s.addEventListener('closed', e => { if (s === session) startPairing(`Disconnected: ${e.detail.reason}. Scan again to reconnect.`); });
+  await s.start();
+  if (problem) setStatus(problem, 'warn', 15000);
+}
+
+async function acceptCode(bytes) {
+  const s = session;
+  if (!s) return 'ignored';
+  const { result, error } = await s.accept(bytes);
+  if (s !== session) return result;
+  if (result !== 'duplicate') console.log('Scanned code:', result, error?.message || '');
+  if (result === 'invalid') setStatus("That QR code isn't a pair2peer code.", 'warn', 2500);
+  else if (result === 'unsupported') setStatus('That code comes from a newer version of pair2peer. Reload this page to update.', 'error', 8000);
+  else if (result === 'error') setStatus(`Couldn't use that code: ${error?.message || 'unknown error'}.`, 'warn', 4000);
+  return result;
+}
+
+// ---------- connected ----------
+
+function send(msg) {
+  const ch = connection?.channel;
+  if (!ch || ch.readyState !== 'open') return false;
+  ch.send(encodeMessage(msg));
+  return true;
+}
+
+const chat = mountChat({ list: $('messages'), form: $('chat-form'), input: $('chat-input'), send });
+const board = mountCanvas({ canvas: $('board'), palette: $('palette'), clearButton: $('clear-canvas'), send });
+
+function showLinkState(phase) {
+  $('link-status').hidden = phase !== 'interrupted';
+  $('link-status').textContent = 'Connection interrupted. Waiting for it to come back…';
+}
+
+function onOpen({ channel, pc }) {
+  connection = { channel, pc, peerVersion: null };
+  scanner?.stop();
+  $('view-pair').hidden = true;
+  $('view-connected').hidden = false;
+  showLinkState('connected');
+  channel.addEventListener('message', e => onMessage(e.data));
+  send({ type: 'hello', app: 'pair2peer', version: VERSION });
+  if (session.role === 'answerer') send({ type: 'request-state' });
+  chat.note(`Connected at ${new Date().toLocaleTimeString()}`);
+  console.log(`Connected as ${session.role}`);
+
+  $('check-code').textContent = '…';
+  const mine = session.fingerprint;
+  const theirs = session.peerFingerprint;
+  if (globalThis.crypto?.subtle && mine && theirs) {
+    checkCode(mine, theirs).then(code => { if (connection?.channel === channel) $('check-code').textContent = code; });
+  }
+  setTimeout(refreshDetails, 500);
+}
+
+function onMessage(data) {
+  const msg = decodeMessage(data);
+  if (!msg) return;
+  if (msg.type === 'hello') {
+    const theirs = String(msg.version ?? 'unknown').slice(0, 40);
+    connection.peerVersion = theirs;
+    if (theirs !== VERSION && theirs !== 'dev' && VERSION !== 'dev') chat.note(`The other device runs pair2peer ${theirs}; this one runs ${VERSION}.`);
+    return;
+  }
+  if (chat.receive(msg) || board.receive(msg)) return;
+  console.log('Ignoring message of type', msg.type);
+}
+
+async function refreshDetails() {
+  if (!connection) return;
+  const d = await collectDiagnostics(connection.pc);
+  const rows = [
+    ['Path', d.path],
+    ['Round trip', d.rttMs != null ? `${d.rttMs} ms` : 'measuring…'],
+    ['This device', formatEndpoint(d.local)],
+    ['Other device', formatEndpoint(d.remote)],
+    ['Encryption', [d.dtls?.version, d.dtls?.cipher].filter(Boolean).join(', ') || 'DTLS'],
+    ['Outside servers', settings.publicStun ? "Google's STUN server (address discovery only)" : 'none'],
+    ['Their fingerprint', session?.peerFingerprint ? `${bytesToFp(session.peerFingerprint).slice(0, 23)}…` : 'unknown'],
+    ['Their app version', connection.peerVersion || 'unknown'],
+  ];
+  $('diagnostics').replaceChildren(...rows.flatMap(([k, v]) => {
+    const dt = document.createElement('dt');
+    const dd = document.createElement('dd');
+    dt.textContent = k;
+    dd.textContent = v;
+    return [dt, dd];
+  }));
+}
+
+// ---------- controls ----------
+
+$('switch-camera').addEventListener('click', async () => {
+  if (!scanner?.running) return;
+  try {
+    settings.facing = await scanner.switchCamera();
+    saveSettings(settings);
+  } catch (err) {
+    setStatus(cameraProblem(err), 'warn', 6000);
+    await scanner.start().catch(() => {});
+  }
+});
+
+$('copy-code').addEventListener('click', async () => {
+  const text = $('my-code-text').value;
+  try {
+    await navigator.clipboard.writeText(text);
+    $('copy-code').textContent = 'Copied';
+    setTimeout(() => { $('copy-code').textContent = 'Copy'; }, 1500);
+  } catch {
+    $('my-code-text').select();
+  }
+});
+
+$('paste-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const input = $('their-code-text');
+  let bytes;
+  try {
+    bytes = textToCode(input.value);
+  } catch {
+    setStatus("That text isn't a pair2peer code.", 'warn', 3000);
+    return;
+  }
+  const result = await acceptCode(bytes);
+  if (['answered', 'waiting', 'connecting'].includes(result)) input.value = '';
+  if (result === 'answered') setStatus('Got their code. Send them your new code (it changed) and they paste it.', 'info', 15000);
+  if (result === 'waiting') setStatus('Got their code. Now they paste yours.', 'info', 15000);
+});
+
+for (const [tab, panel] of [['tab-chat', 'panel-chat'], ['tab-draw', 'panel-draw']]) {
+  $(tab).addEventListener('click', () => {
+    for (const [t, p] of [['tab-chat', 'panel-chat'], ['tab-draw', 'panel-draw']]) {
+      $(t).setAttribute('aria-selected', String(t === tab));
+      $(p).hidden = p !== panel;
+    }
+  });
+}
+
+$('refresh-details').addEventListener('click', refreshDetails);
+$('details').addEventListener('toggle', () => { if ($('details').open) refreshDetails(); });
+
+$('disconnect').addEventListener('click', () => {
+  chat.note('You disconnected');
+  startPairing();
+});
+
+$('public-stun').checked = settings.publicStun;
+$('public-stun').addEventListener('change', () => {
+  settings.publicStun = $('public-stun').checked;
+  saveSettings(settings);
+  if (connection) chat.note('The network setting applies from the next pairing.');
+  else startPairing('Network setting changed, so here is a new code.');
+});
+
+// ---------- debug ----------
+
+const logView = $('log');
+function appendLog(entry) {
+  const line = document.createElement('div');
+  line.className = entry.level;
+  line.textContent = formatEntry(entry);
+  logView.append(line);
+  while (logView.childElementCount > 500) logView.firstElementChild.remove();
+}
+$('debug').addEventListener('toggle', () => {
+  logView.replaceChildren();
+  if ($('debug').open) logEntries().forEach(appendLog);
+});
+onLogEntry(entry => { if ($('debug').open) appendLog(entry); });
+
+$('copy-log').addEventListener('click', () => navigator.clipboard?.writeText(logAsText()).catch(() => {}));
+$('clear-log').addEventListener('click', () => { clearLog(); logView.replaceChildren(); });
+
+$('run-selftest').addEventListener('click', async () => {
+  const button = $('run-selftest');
+  button.disabled = true;
+  button.textContent = 'Testing…';
+  const { ok, results } = await runSelfTest({ iceServers: iceServersFor(settings) });
+  $('selftest-results').replaceChildren(...results.map(r => {
+    const li = document.createElement('li');
+    li.className = r.ok ? 'pass' : 'fail';
+    li.textContent = `${r.name}: ${r.detail}`;
+    return li;
+  }));
+  console.log(`Self-test ${ok ? 'passed' : 'FAILED'}:`, results);
+  button.disabled = false;
+  button.textContent = 'Run self-test';
+});
+
+if (new URLSearchParams(location.search).has('debug')) $('debug').open = true;
+
+// ---------- page lifecycle ----------
+
+const built = BUILD_DATE ? ` · built ${new Date(BUILD_DATE).toISOString().slice(0, 10)}` : '';
+$('version').textContent = `pair2peer ${VERSION} · ${COMMIT}${built}`;
+console.log(`pair2peer ${VERSION} (${COMMIT})${built}`);
+
+const busy = () => !!connection || ['waiting', 'answered', 'connecting'].includes(session?.phase);
+const pwa = DEV ? { applyUpdate() {} } : registerServiceWorker({
+  isBusy: busy,
+  onUpdateWaiting: () => { $('update-banner').hidden = false; },
+});
+
+// Keep the screen on while the app is in front: phones held up to each other shouldn't dim.
+let wakeLock = null;
+async function keepAwake() {
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { wakeLock = null; }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    keepAwake();
+    if (!connection && session) startCamera().then(problem => { if (problem) setStatus(problem, 'warn', 15000); });
+  } else if (!connection) {
+    scanner?.stop();   // the OS would cut the camera off anyway; restart cleanly on return
+  }
+});
+
+// A small API for debugging from the console, and for the end-to-end tests.
+window.pair2peer = {
+  version: VERSION,
+  get phase() { return session?.phase ?? null; },
+  get role() { return session?.role ?? null; },
+  get connected() { return !!connection; },
+  get code() { return session?.code ?? null; },
+  get codeText() { return session?.code ? codeToText(session.code) : null; },
+  get strokeCount() { return board.strokeCount; },
+  get iceServers() { return session?.peerConnection?.getConfiguration().iceServers ?? null; },
+  accept: bytes => acceptCode(Uint8Array.from(bytes)),
+  send: text => send({ type: 'chat', text }),
+  diagnostics: () => (connection ? collectDiagnostics(connection.pc) : null),
+  selfTest: () => runSelfTest({ iceServers: iceServersFor(settings) }),
+  get wakeLock() { return wakeLock; },
+};
+
+keepAwake();
+startPairing();
