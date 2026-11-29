@@ -1,0 +1,47 @@
+{
+  "note": "Encoded with the v3 codec as deployed in pair2peer 3.0.0 (commit 6afcf10). The codec must keep producing exactly these bytes.",
+  "vectors": [
+    {
+      "name": "chrome offer, one 192.168 host",
+      "type": "offer",
+      "sdp": "v=0\r\na=ice-ufrag:TIcR\r\na=ice-pwd:n8rkDYXwaKZDIfwboX43SJsC\r\na=fingerprint:sha-256 9A:A4:AE:E0:0B:73:65:00:37:32:97:39:7C:EF:EC:69:26:E6:87:87:78:85:D8:20:E0:69:F4:8C:B7:21:DC:DE\r\na=setup:actpass\r\na=candidate:0 1 udp 2122260223 192.168.1.23 54321 typ host generation 0 network-id 1",
+      "hex": "1321c467f2b903617c1a2990c87f06e85f8dd226c0935495dc016e6ca006e652e72f9dfd8d24dcd0f0ef10bb041c0d3e9196e43b9bd0022fa862"
+    },
+    {
+      "name": "chrome answer, 10.x + 172.20 + srflx on the same port",
+      "type": "answer",
+      "sdp": "v=0\r\na=ice-ufrag:a+/9\r\na=ice-pwd:ABCDEFGHIJKLMNOPQRSTUVWX\r\na=fingerprint:sha-256 9A:A4:AE:E0:0B:73:65:00:37:32:97:39:7C:EF:EC:69:26:E6:87:87:78:85:D8:20:E0:69:F4:8C:B7:21:DC:DE\r\na=setup:actpass\r\na=candidate:0 1 udp 2122260223 10.1.2.3 4000 typ host generation 0 network-id 1\r\na=candidate:1 1 udp 2122260223 172.20.0.5 4001 typ host generation 0 network-id 1\r\na=candidate:2 1 udp 2122260223 203.0.113.9 4001 typ srflx raddr 0.0.0.0 rport 0 generation 0 network-id 1",
+      "hex": "9afbff400420c41461c824a2cc34e3d04524d45565d35495dc016e6ca006e652e72f9dfd8d24dcd0f0ef10bb041c0d3e9196e43b9bd20204061f4144000507d0eb9600e21300"
+    },
+    {
+      "name": "mdns host + srflx",
+      "type": "offer",
+      "sdp": "v=0\r\na=ice-ufrag:TIcR\r\na=ice-pwd:n8rkDYXwaKZDIfwboX43SJsC\r\na=fingerprint:sha-256 9A:A4:AE:E0:0B:73:65:00:37:32:97:39:7C:EF:EC:69:26:E6:87:87:78:85:D8:20:E0:69:F4:8C:B7:21:DC:DE\r\na=setup:actpass\r\na=candidate:0 1 udp 2122260223 3f8a2c1e-7b4d-4e2a-9c1f-5d6e7f8a9b0c.local 5000 typ host generation 0 network-id 1\r\na=candidate:1 1 udp 2122260223 198.51.100.4 5000 typ srflx raddr 0.0.0.0 rport 0 generation 0 network-id 1",
+      "hex": "1321c467f2b903617c1a2990c87f06e85f8dd226c0935495dc016e6ca006e652e72f9dfd8d24dcd0f0ef10bb041c0d3e9196e43b9bd63f8a2c1e7b4d4e2a9c1f5d6e7f8a9b0c1388d718cd9012"
+    },
+    {
+      "name": "ipv6 dropped, ipv4 kept",
+      "type": "offer",
+      "sdp": "v=0\r\na=ice-ufrag:TIcR\r\na=ice-pwd:n8rkDYXwaKZDIfwboX43SJsC\r\na=fingerprint:sha-256 9A:A4:AE:E0:0B:73:65:00:37:32:97:39:7C:EF:EC:69:26:E6:87:87:78:85:D8:20:E0:69:F4:8C:B7:21:DC:DE\r\na=setup:actpass\r\na=candidate:0 1 udp 2122260223 2001:db8::1 6000 typ host generation 0 network-id 1\r\na=candidate:1 1 udp 2122260223 192.168.0.9 6001 typ host generation 0 network-id 1",
+      "hex": "1321c467f2b903617c1a2990c87f06e85f8dd226c0935495dc016e6ca006e652e72f9dfd8d24dcd0f0ef10bb041c0d3e9196e43b9bd000122ee2"
+    },
+    {
+      "name": "firefox hex creds + relay",
+      "type": "answer",
+      "sdp": "v=0\r\na=ice-ufrag:8f9b1c3e\r\na=ice-pwd:4f2a9d0c1b7e6a5f3c2d1e0f9a8b7c6d\r\na=fingerprint:sha-256 9A:A4:AE:E0:0B:73:65:00:37:32:97:39:7C:EF:EC:69:26:E6:87:87:78:85:D8:20:E0:69:F4:8C:B7:21:DC:DE\r\na=setup:actpass\r\na=candidate:0 1 udp 2122260223 192.168.4.4 7000 typ host generation 0 network-id 1\r\na=candidate:1 1 udp 2122260223 192.0.2.50 3478 typ relay raddr 0.0.0.0 rport 0 generation 0 network-id 1",
+      "hex": "e8f9b1c3e4f2a9d0c1b7e6a5f3c2d1e0f9a8b7c6d4d52577005b9b2801b994b9cbe77f634937343c3bc42ec107034fa465b90ee6f402020dac7b800004640d9600"
+    },
+    {
+      "name": "generic creds, tcp candidate skipped",
+      "type": "offer",
+      "sdp": "v=0\r\na=ice-ufrag:xyz12\r\na=ice-pwd:pass-word_that-is_long!!\r\na=fingerprint:sha-256 9A:A4:AE:E0:0B:73:65:00:37:32:97:39:7C:EF:EC:69:26:E6:87:87:78:85:D8:20:E0:69:F4:8C:B7:21:DC:DE\r\na=setup:actpass\r\na=candidate:0 1 udp 2122260223 192.168.0.2 8000 typ host generation 0 network-id 1\r\na=candidate:1 1 tcp 2122260223 192.168.0.2 9 typ host generation 0 network-id 1",
+      "hex": "70518f1e7d3165c30f3e6b7befe592ff4d187a2dd3cefecdfbb3a1429aa4aee00b736500373297397cefec6926e687877885d820e069f48cb721dcde800021f400"
+    },
+    {
+      "name": "no candidates",
+      "type": "answer",
+      "sdp": "v=0\r\na=ice-ufrag:TIcR\r\na=ice-pwd:n8rkDYXwaKZDIfwboX43SJsC\r\na=fingerprint:sha-256 9A:A4:AE:E0:0B:73:65:00:37:32:97:39:7C:EF:EC:69:26:E6:87:87:78:85:D8:20:E0:69:F4:8C:B7:21:DC:DE\r\na=setup:actpass",
+      "hex": "9321c467f2b903617c1a2990c87f06e85f8dd226c0935495dc016e6ca006e652e72f9dfd8d24dcd0f0ef10bb041c0d3e9196e43b9bc0"
+    }
+  ]
+}

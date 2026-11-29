@@ -1,0 +1,54 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { codeToText, textToCode } from '../../src/codec/text.js';
+import { decodeMessage, encodeMessage } from '../../src/net/protocol.js';
+import { classifyAddress, describePath, dtlsVersionName, formatEndpoint } from '../../src/net/diagnostics.js';
+import { iceServersFor, PUBLIC_STUN } from '../../src/settings.js';
+
+test('code text round trips with or without the prefix and stray whitespace', () => {
+  for (let n = 1; n < 90; n += 7) {
+    const bytes = Uint8Array.from(randomBytes(n));
+    const text = codeToText(bytes);
+    assert.match(text, /^pair2peer:[A-Za-z0-9_-]+$/);
+    assert.deepEqual(textToCode(text), bytes);
+    assert.deepEqual(textToCode(text.slice('pair2peer:'.length)), bytes);
+    assert.deepEqual(textToCode(` ${text.slice(0, 15)}\n  ${text.slice(15)} `), bytes);
+    assert.deepEqual(textToCode(text.replace('pair2peer:', 'PAIR2PEER:')), bytes);
+  }
+  assert.throws(() => textToCode('not a code!'), /not a pair2peer code/);
+});
+
+test('messages: JSON with a type, plain text as chat, junk ignored', () => {
+  assert.deepEqual(decodeMessage(encodeMessage({ type: 'chat', text: 'hi' })), { type: 'chat', text: 'hi' });
+  assert.deepEqual(decodeMessage('hello from 3.0'), { type: 'chat', text: 'hello from 3.0' });
+  assert.deepEqual(decodeMessage('{"no":"type"}'), { type: 'chat', text: '{"no":"type"}' });
+  assert.equal(decodeMessage(new ArrayBuffer(4)), null);
+  assert.equal(decodeMessage('x'.repeat(300 * 1024)), null);
+});
+
+test('address classification', () => {
+  const cases = {
+    '192.168.1.20': 'private', '10.0.0.5': 'private', '172.16.4.1': 'private', '172.32.0.1': 'public',
+    '100.72.1.1': 'carrier NAT', '169.254.3.3': 'link-local', '127.0.0.1': 'loopback', '8.8.8.8': 'public',
+    'fe80::1': 'link-local', 'fd12::3': 'private', '2001:db8::1': 'public', '::1': 'loopback',
+    '3f8a2c1e-7b4d-4e2a-9c1f-5d6e7f8a9b0c.local': 'mdns', '': 'hidden', 'banana': 'unknown',
+  };
+  for (const [addr, kind] of Object.entries(cases)) assert.equal(classifyAddress(addr), kind, addr);
+});
+
+test('path descriptions', () => {
+  const host = a => ({ address: a, port: 1, candidateType: 'host' });
+  assert.equal(describePath(host('192.168.1.2'), host('192.168.1.3')), 'Direct, on your local network');
+  assert.equal(describePath(host('192.168.1.2'), { address: '', port: 5, candidateType: 'prflx' }), 'Direct, on your local network');
+  assert.equal(describePath(host('192.168.1.2'), { address: '203.0.113.5', port: 5, candidateType: 'srflx' }), 'Direct, across networks (found via STUN)');
+  assert.equal(describePath({ address: '1.2.3.4', port: 1, candidateType: 'relay' }, host('10.0.0.1')), 'Relayed through a TURN server');
+  assert.equal(describePath(null, null), 'Unknown');
+  assert.equal(dtlsVersionName('FEFD'), 'DTLS 1.2');
+  assert.match(formatEndpoint({ address: '', port: 9, candidateType: 'prflx', protocol: 'udp' }), /address hidden/);
+});
+
+test('no ICE servers unless public STUN is switched on', () => {
+  assert.deepEqual(iceServersFor({ publicStun: false }), []);
+  assert.deepEqual(iceServersFor({ publicStun: true }), PUBLIC_STUN);
+});

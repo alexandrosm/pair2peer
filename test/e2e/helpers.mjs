@@ -1,0 +1,66 @@
+// Shared helpers for the browser tests: a static server for dist/ under /pair2peer/ (the same
+// path GitHub Pages uses) and a headless Chrome with a fake camera.
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer-core';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+export const DIST = path.join(ROOT, 'dist');
+export const BASE_PATH = '/pair2peer/';
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
+  '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.map': 'application/json', '.txt': 'text/plain',
+};
+
+export async function startServer(dir = DIST) {
+  if (!fs.existsSync(path.join(dir, 'index.html'))) throw new Error(`${dir} has no index.html; run npm run build first`);
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (!url.pathname.startsWith(BASE_PATH)) { res.writeHead(404).end(); return; }
+    let file = path.join(dir, decodeURIComponent(url.pathname.slice(BASE_PATH.length)) || 'index.html');
+    if (!file.startsWith(dir)) { res.writeHead(403).end(); return; }
+    if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+    if (!fs.existsSync(file)) { res.writeHead(404).end(); return; }
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    fs.createReadStream(file).pipe(res);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  return { url: `http://localhost:${port}${BASE_PATH}`, port, close: () => new Promise(r => server.close(r)) };
+}
+
+export function chromePath() {
+  const candidates = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].filter(Boolean);
+  const found = candidates.find(p => fs.existsSync(p));
+  if (!found) throw new Error('Chrome not found: set CHROME_PATH');
+  return found;
+}
+
+export async function launchBrowser() {
+  return puppeteer.launch({
+    executablePath: chromePath(),
+    args: ['--headless=new', '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
+  });
+}
+
+// Opens the app in a fresh browser context (separate storage, like a second device). Records
+// every request the page makes and every console error.
+export async function openApp(browser, url, { viewport = { width: 390, height: 844, deviceScaleFactor: 2 } } = {}) {
+  const context = await browser.createBrowserContext();
+  const page = await context.newPage();
+  await page.setViewport(viewport);
+  const requests = [];
+  const errors = [];
+  page.on('request', r => requests.push(r.url()));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', e => errors.push(String(e)));
+  await page.goto(url, { waitUntil: 'load' });
+  await page.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
+  return { page, context, requests, errors };
+}
+
+export const sleep = ms => new Promise(r => setTimeout(r, ms));

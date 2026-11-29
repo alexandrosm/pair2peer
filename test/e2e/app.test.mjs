@@ -1,0 +1,158 @@
+// End-to-end tests: the built app (dist/) in headless Chrome, two browser contexts standing in
+// for two phones. The fake camera has no QR code in it, so "scanning" is simulated by handing
+// each page whatever code the other page currently shows, over and over, the way two cameras
+// pointed at each other keep seeing the other screen.
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer, launchBrowser, openApp, sleep } from './helpers.mjs';
+
+let server;
+let browser;
+
+before(async () => {
+  server = await startServer();
+  browser = await launchBrowser();
+});
+
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+const state = dev => dev.page.evaluate(() => ({
+  phase: pair2peer.phase, role: pair2peer.role, connected: pair2peer.connected, code: Array.from(pair2peer.code || []),
+}));
+
+async function pairFaceToFace(a, b, { timeoutMs = 25000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const [sa, sb] = await Promise.all([state(a), state(b)]);
+    if (sa.connected && sb.connected) return;
+    // both "cameras" see the other screen at the same moment: the worst case for role conflicts
+    await Promise.all([
+      sb.code.length && a.page.evaluate(c => pair2peer.accept(c), sb.code),
+      sa.code.length && b.page.evaluate(c => pair2peer.accept(c), sa.code),
+    ]);
+    await sleep(120);
+  }
+  throw new Error(`no connection: ${JSON.stringify([await state(a), await state(b)].map(({ code, ...s }) => s))}`);
+}
+
+const waitFor = (dev, fn, arg, timeout = 15000) => dev.page.waitForFunction(fn, { timeout }, arg);
+
+test('two devices pair face to face, chat, draw, disconnect and pair again', async t => {
+  const a = await openApp(browser, server.url);
+  const b = await openApp(browser, server.url);
+
+  await t.test('pairs with no ICE servers configured', async () => {
+    assert.deepEqual(await a.page.evaluate(() => pair2peer.iceServers), []);
+    assert.deepEqual(await b.page.evaluate(() => pair2peer.iceServers), []);
+    await pairFaceToFace(a, b);
+    const roles = [(await state(a)).role, (await state(b)).role].sort();
+    assert.deepEqual(roles, ['answerer', 'offerer']);
+  });
+
+  await t.test('both screens show the same check code', async () => {
+    const read = dev => dev.page.waitForFunction(() => /^[0-9A-Z]{3}-[0-9A-Z]{3}$/.test(document.getElementById('check-code').textContent))
+      .then(() => dev.page.$eval('#check-code', el => el.textContent));
+    const [ca, cb] = await Promise.all([read(a), read(b)]);
+    assert.equal(ca, cb);
+  });
+
+  await t.test('the connection is direct and encrypted', async () => {
+    const d = await a.page.evaluate(() => pair2peer.diagnostics());
+    assert.match(d.path, /^Direct/);
+    assert.equal(d.local.candidateType, 'host');
+  });
+
+  await t.test('chat messages arrive, rendered as text rather than HTML', async () => {
+    await a.page.type('#chat-input', 'hello from A');
+    await a.page.click('#chat-form button');
+    await waitFor(b, () => [...document.querySelectorAll('#messages .theirs')].some(li => li.textContent === 'hello from A'));
+
+    const evil = '<img src=x onerror="window.__owned=1">';
+    await b.page.evaluate(text => pair2peer.send(text), evil);
+    await waitFor(a, text => [...document.querySelectorAll('#messages .theirs')].some(li => li.textContent === text), evil);
+    assert.equal(await a.page.evaluate(() => document.querySelector('#messages img')), null);
+    assert.equal(await a.page.evaluate(() => window.__owned), undefined);
+  });
+
+  await t.test('a stroke drawn on one canvas appears on the other', async () => {
+    await a.page.click('#tab-draw');
+    const box = await (await a.page.$('#board')).boundingBox();
+    await a.page.mouse.move(box.x + 40, box.y + 40);
+    await a.page.mouse.down();
+    for (let i = 1; i <= 10; i++) await a.page.mouse.move(box.x + 40 + i * 15, box.y + 40 + i * 8);
+    await a.page.mouse.up();
+    await waitFor(b, () => pair2peer.strokeCount === 1);
+    await a.page.click('#clear-canvas');
+    await waitFor(b, () => pair2peer.strokeCount === 0);
+  });
+
+  await t.test('disconnecting returns both devices to pairing, and they pair again', async () => {
+    await a.page.click('#disconnect');
+    await waitFor(b, () => !pair2peer.connected && pair2peer.phase === 'offering');
+    await waitFor(a, () => !pair2peer.connected && pair2peer.phase === 'offering');
+    assert.match(await b.page.$eval('#status', el => el.textContent), /Disconnected/);
+    await pairFaceToFace(a, b);
+  });
+
+  await t.test('nothing was requested from anywhere but the app itself', () => {
+    for (const url of [...a.requests, ...b.requests]) assert.equal(new URL(url).host, `localhost:${server.port}`, url);
+    assert.deepEqual([...a.errors, ...b.errors], []);
+  });
+
+  await a.context.close();
+  await b.context.close();
+});
+
+test('pairing by copy and paste, without cameras', async () => {
+  const a = await openApp(browser, server.url);
+  const b = await openApp(browser, server.url);
+  for (const dev of [a, b]) await dev.page.click('#no-camera summary');   // open "Can't scan?"
+  const paste = async (from, to) => {
+    if ((await state(to)).connected) return;
+    const text = await from.page.$eval('#my-code-text', el => el.value);
+    await to.page.$eval('#their-code-text', (el, value) => { el.value = value; }, text);
+    await to.page.click('#paste-form button');
+    await sleep(200);
+  };
+  const deadline = Date.now() + 25000;
+  while (!((await state(a)).connected && (await state(b)).connected)) {
+    if (Date.now() > deadline) throw new Error('copy/paste pairing did not connect');
+    await paste(a, b);
+    await paste(b, a);
+  }
+  await a.context.close();
+  await b.context.close();
+});
+
+test('scanning a QR code that is not a pair2peer code says so', async () => {
+  const a = await openApp(browser, server.url);
+  const result = await a.page.evaluate(() => pair2peer.accept(new TextEncoder().encode('https://example.com/menu')));
+  assert.equal(result, 'invalid');
+  assert.match(await a.page.$eval('#status', el => el.textContent), /isn't a pair2peer code/);
+  await a.context.close();
+});
+
+test('the built-in self-test passes', async () => {
+  const a = await openApp(browser, server.url);
+  await a.page.click('#debug summary');
+  await a.page.click('#run-selftest');
+  await a.page.waitForFunction(() => document.querySelectorAll('#selftest-results li').length === 3, { timeout: 20000 });
+  const results = await a.page.$$eval('#selftest-results li', lis => lis.map(li => ({ ok: li.className === 'pass', text: li.textContent })));
+  for (const r of results) assert.ok(r.ok, r.text);
+  await a.context.close();
+});
+
+test('after one visit the app starts with the server gone', async () => {
+  const own = await startServer();
+  const a = await openApp(browser, own.url);
+  await a.page.waitForFunction(() => navigator.serviceWorker.controller !== null, { timeout: 15000 });
+  await own.close();
+  await a.page.reload({ waitUntil: 'load' });
+  await a.page.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
+  assert.equal(await a.page.$eval('#qr-card', el => el.dataset.state), 'ready');
+  await a.context.close();
+});
