@@ -15,6 +15,7 @@
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "node --test \"test/unit/*.test.mjs\"",
     "test:e2e": "node scripts/build.mjs && node --test --test-concurrency=1 \"test/e2e/*.test.mjs\"",
+    "test:stress": "node scripts/build.mjs && node test/stress/pairing.mjs",
     "lab": "node lab/v3-codec/harness.mjs",
     "lab:sizes": "node lab/v3-codec/sizes.mjs",
     "icons": "node scripts/make-icons.mjs"

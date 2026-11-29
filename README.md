@@ -66,6 +66,7 @@ sw.js                  service worker: precaches the build
 scripts/               build, dev server, icon rendering
 test/unit/             Node tests: codec (with golden vectors from 3.0), QR, pairing rules
 test/e2e/              two browser contexts pairing in headless Chrome
+test/stress/           randomized pairing rounds (npm run test:stress)
 lab/v3-codec/          browser experiments behind the codec's design
 docs/                  protocol, design, roadmap, prior art
 ```
@@ -79,6 +80,7 @@ npm install
 npm run dev          # http://localhost:8000/ with on-the-fly bundling, no service worker
 npm test             # unit tests, then build + end-to-end tests in headless Chrome
 npm run build        # dist/: hashed bundle, static files, precaching service worker
+npm run test:stress  # randomized pairing rounds: scan lag, reloads mid-pairing (not in CI)
 ```
 
 Set `CHROME_PATH` if Chrome isn't at `/usr/bin/google-chrome`. The app has a debug API in the

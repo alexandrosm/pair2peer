@@ -107,6 +107,23 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
   await b.context.close();
 });
 
+test('pairing recovers when the other device reloads halfway through', async () => {
+  for (let round = 0; round < 3; round++) {
+    const a = await openApp(browser, server.url);
+    const b = await openApp(browser, server.url);
+    // one exchange: one of them has now answered (or is waiting for an answer)
+    const [sa, sb] = await Promise.all([state(a), state(b)]);
+    await Promise.all([a.page.evaluate(c => pair2peer.accept(c), sb.code), b.page.evaluate(c => pair2peer.accept(c), sa.code)]);
+    await b.page.reload({ waitUntil: 'load' });   // new page, new certificate, new fingerprint
+    await b.page.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
+    const t0 = Date.now();
+    await pairFaceToFace(a, b, { timeoutMs: 15000 });
+    assert.ok(Date.now() - t0 < 10000, `took ${Date.now() - t0} ms`);
+    await a.context.close();
+    await b.context.close();
+  }
+});
+
 test('pairing by copy and paste, without cameras', async () => {
   const a = await openApp(browser, server.url);
   const b = await openApp(browser, server.url);

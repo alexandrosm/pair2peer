@@ -18,6 +18,7 @@ import { encodeSDP, decode, parseSDP, toSDP } from '../codec/sdp-codec-v3.js';
 import { sameBytes, shouldAnswer } from './roles.js';
 
 const GATHER_TIMEOUT_MS = 2500;
+const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 const SLOW_AFTER_MS = 12000;
 
 /** One certificate per page, so every code this device shows carries the same fingerprint. */
@@ -55,7 +56,11 @@ export class PairingSession extends EventTarget {
   #myFps = [];
   #peerFp = null;
   #answered = null;
+  #appliedAnswer = null;
+  #seenAnswers = new Set();    // hex of every answer scanned this session
+  #staleAnswers = new Set();   // answers seen before the current offer existed: never for it
   #failures = 0;
+  #failedPc = null;
   #slowTimer = null;
   #queue = Promise.resolve();
   #closed = false;
@@ -82,7 +87,8 @@ export class PairingSession extends EventTarget {
 
   /**
    * Feed every scanned (or pasted) code here. Resolves to { result } where result is one of:
-   * answered, waiting, connecting, duplicate, own-code, ignored, invalid, unsupported, error, closed.
+   * answered, waiting, connecting, restarted, duplicate, own-code, ignored, invalid, unsupported,
+   * error, closed.
    */
   accept(bytes) {
     return this.#enqueue(() => this.#accept(bytes));
@@ -163,12 +169,15 @@ export class PairingSession extends EventTarget {
       this.#emit('closed', { reason });
       return;
     }
-    if (this.#phase === 'closed') return;
     // Not connected yet: start over with a fresh offer. The other device is still scanning.
+    // One failing connection can report twice (state 'failed', then the channel closing).
+    const pc = this.#pc;
+    if (this.#phase === 'closed' || !pc || pc === this.#failedPc) return;
+    this.#failedPc = pc;
     this.#failures++;
     this.#emit('retry', { reason, failures: this.#failures });
     this.#enqueue(async () => {
-      if (this.#closed) return;
+      if (this.#closed || this.#pc !== pc) return;   // something newer already replaced it
       this.#resetAttempt();
       await this.#makeOffer();
     });
@@ -179,10 +188,14 @@ export class PairingSession extends EventTarget {
     this.#role = null;
     this.#peerFp = null;
     this.#answered = null;
+    this.#appliedAnswer = null;
   }
 
   async #makeOffer() {
     if (this.#closed) return;
+    // An answer scanned before this offer existed was made for an earlier offer, even if it is
+    // still on the other screen for a moment. Remember them all as stale.
+    this.#staleAnswers = new Set(this.#seenAnswers);
     this.#setPhase('starting');
     const pc = this.#pc = this.#newPc();
     this.#watchChannel(pc, pc.createDataChannel('pair2peer'));
@@ -203,7 +216,7 @@ export class PairingSession extends EventTarget {
     }
     if (this.#myFps.some(fp => sameBytes(fp, info.fp))) return { result: 'own-code' };
     if (this.#phase === 'connected' || this.#phase === 'interrupted' || !this.#fp) return { result: 'ignored' };
-    return info.type === 'offer' ? this.#onOffer(info, bytes) : this.#onAnswer(info);
+    return info.type === 'offer' ? this.#onOffer(info, bytes) : this.#onAnswer(info, bytes);
   }
 
   async #onOffer(info, bytes) {
@@ -246,16 +259,32 @@ export class PairingSession extends EventTarget {
     return { result: 'answered' };
   }
 
-  async #onAnswer(info) {
+  async #onAnswer(info, bytes) {
     const pc = this.#pc;
-    if (this.#role === 'answerer' || !pc || pc.signalingState !== 'have-local-offer') return { result: 'ignored' };
+    const key = hex(bytes);
+    this.#seenAnswers.add(key);
+    if (this.#staleAnswers.has(key)) return { result: 'ignored' };
+    if (this.#role === 'answerer' || !pc) return { result: 'ignored' };
+    if (pc.signalingState !== 'have-local-offer') {
+      // We already applied an answer. A different one means the other device has started a new
+      // attempt (it reloaded, or answered a newer offer), so the answer we applied is stale.
+      // A connection can't take a second answer: put up a fresh offer for them to answer.
+      if (this.#role === 'offerer' && !sameBytes(bytes, this.#appliedAnswer)) {
+        this.#resetAttempt();
+        await this.#makeOffer();
+        return { result: 'restarted' };
+      }
+      return { result: 'ignored' };
+    }
     this.#role = 'offerer';
     this.#peerFp = info.fp;
+    this.#appliedAnswer = bytes;
     try {
       await pc.setRemoteDescription({ type: 'answer', sdp: toSDP(info) });
     } catch (error) {
       this.#role = null;
       this.#peerFp = null;
+      this.#appliedAnswer = null;
       return { result: 'error', error };
     }
     this.#setPhase('connecting');

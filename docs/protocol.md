@@ -48,6 +48,14 @@ Rules that keep the exchange converging without user action:
 - A device that is showing an answer, or has already used its offer, and then scans a fresh offer
   from a device with a smaller fingerprint, puts up a fresh offer of its own: what it was showing is
   out of date (the other device restarted).
+- An offerer that has already applied an answer and then scans a *different* answer puts up a fresh
+  offer: the other device has started a new attempt (it reloaded, or answered a newer offer), and a
+  connection can't take a second answer. Without this, a device that reloads mid-pairing could
+  apply the stale answer still on the other screen and stall until ICE timed out.
+- Answers don't name the offer they answer, so each new offer marks every answer seen so far as
+  stale and ignores them: none of them can be for an offer that didn't exist yet. Together with the
+  previous rule this stops a livelock where a restarted offerer keeps grabbing the answer to its
+  previous offer, which stays on the other screen until that device rescans.
 - If a connection attempt fails before the data channel opens (`connectionState` becomes `failed`),
   the device starts over with a fresh offer. The other device is still scanning, so the exchange
   simply repeats.

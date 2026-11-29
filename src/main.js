@@ -50,7 +50,13 @@ function setStatus(text, tone = 'info', holdMs = 0) {
 }
 
 function showPhase() {
-  if (Date.now() < holdUntil || !session) return;
+  if (!session) return;
+  const wait = holdUntil - Date.now();
+  if (wait > 0) {   // a message is being held on screen: show the phase once it expires
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(showPhase, wait + 20);
+    return;
+  }
   const text = PHASE_TEXT[session.phase];
   if (text) setStatus(text);
 }
@@ -92,7 +98,10 @@ function drawCode(bytes, kind) {
   console.log(`Showing ${kind} code: ${bytes.length} bytes, QR v${version}`);
 }
 
+let generation = 0;   // a newer startPairing() call supersedes an older one still in progress
+
 async function startPairing(note = '') {
+  const gen = ++generation;
   session?.close();
   session = null;
   connection = null;
@@ -103,7 +112,9 @@ async function startPairing(note = '') {
   setStatus(note || 'Starting the camera…', note ? 'warn' : 'info', note ? 6000 : 0);
 
   const problem = await startCamera();
-  const s = session = new PairingSession({ iceServers: iceServersFor(settings), certificate: await certificate });
+  const cert = await certificate;
+  if (gen !== generation) return;
+  const s = session = new PairingSession({ iceServers: iceServersFor(settings), certificate: cert });
   s.addEventListener('code', e => { if (s === session) drawCode(e.detail.bytes, e.detail.kind); });
   s.addEventListener('phase', e => {
     if (s !== session) return;
@@ -123,7 +134,7 @@ async function startPairing(note = '') {
   });
   s.addEventListener('closed', e => { if (s === session) startPairing(`Disconnected: ${e.detail.reason}. Scan again to reconnect.`); });
   await s.start();
-  if (problem) setStatus(problem, 'warn', 15000);
+  if (problem && gen === generation) setStatus(problem, 'warn', 15000);
 }
 
 async function acceptCode(bytes) {
