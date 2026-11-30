@@ -12,11 +12,13 @@ import { decode, encodeSDP, toSDP } from '../codec/sdp-codec-v3.js';
 import { qrPixels } from '../qr/render.js';
 import { sameBytes } from '../pairing/roles.js';
 import { waitForGathering, setLocalWithOptionalDerivedCreds, oneScanAnswerCreds } from '../pairing/session.js';
+import { collectDiagnostics } from '../net/diagnostics.js';
 
-const withTimeout = (promise, ms, what) => Promise.race([
-  promise,
-  new Promise((_, reject) => setTimeout(() => reject(new Error(`${what} within ${ms / 1000} s`)), ms)),
-]);
+const withTimeout = (promise, ms, what) => {
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} within ${ms / 1000} s`)), ms); });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+};
 
 export async function runSelfTest({ iceServers = [], timeoutMs = 10000, oneScan = true } = {}) {
   const results = [];
@@ -119,8 +121,9 @@ async function oneScanChecks({ timeoutMs }) {
     //    find the new connection as a peer-reflexive candidate.
     if ((await withTimeout(got, timeoutMs, 'no connection')) !== 'ping') throw new Error('wrong data received');
     const ms = Math.round(performance.now() - t0);
-    const remote = await selectedRemoteType(offerer);
-    add('One-scan: connection without an answer code', true, `data flowed after ${ms} ms${remote ? ` (other side found as ${remote})` : ''}`);
+    const d = await collectDiagnostics(offerer).catch(() => null);
+    const found = [d?.remote?.candidateType && `other side found as ${d.remote.candidateType}`, d?.dtls?.version].filter(Boolean).join(', ');
+    add('One-scan: connection without an answer code', true, `data flowed after ${ms} ms${found ? ` (${found})` : ''}`);
   } catch (err) {
     add(`One-scan: ${out.length === 0 ? 'rewritten ICE credentials' : out.length === 1 ? 'passive DTLS answer' : 'connection without an answer code'}`,
       false, `${err.message || err}, so pairing will use two codes`);
@@ -130,15 +133,4 @@ async function oneScanChecks({ timeoutMs }) {
     answerer?.close();
   }
   return out;
-}
-
-async function selectedRemoteType(pc) {
-  try {
-    const stats = [...(await pc.getStats()).values()];
-    const transport = stats.find(s => s.type === 'transport');
-    const pair = stats.find(s => s.id === transport?.selectedCandidatePairId) || stats.find(s => s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded');
-    return stats.find(s => s.id === pair?.remoteCandidateId)?.candidateType || null;
-  } catch {
-    return null;
-  }
 }

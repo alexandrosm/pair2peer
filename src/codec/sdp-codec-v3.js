@@ -108,11 +108,15 @@ export function deriveCreds(fpBytes) {
   return { ufrag: b64(fpBytes.slice(0, 3)), pwd: b64(fpBytes.slice(3, 20)) };
 }
 
+// Rewrites every ICE ufrag and password in an SDP. Call before setLocalDescription.
+export function withIceCreds(sdp, { ufrag, pwd }) {
+  return sdp.replace(/a=ice-ufrag:\S+/g, `a=ice-ufrag:${ufrag}`).replace(/a=ice-pwd:\S+/g, `a=ice-pwd:${pwd}`);
+}
+
 // Call on the SDP from createOffer()/createAnswer() BEFORE setLocalDescription.
 // fpBytes = the fingerprint bytes you will transmit (sha-256 from the SDP, or your cert's sha-1).
 export function withDerivedCreds(sdp, fpBytes) {
-  const { ufrag, pwd } = deriveCreds(fpBytes);
-  return sdp.replace(/a=ice-ufrag:\S+/g, `a=ice-ufrag:${ufrag}`).replace(/a=ice-pwd:\S+/g, `a=ice-pwd:${pwd}`);
+  return withIceCreds(sdp, deriveCreds(fpBytes));
 }
 
 // ---------- candidate selection ----------

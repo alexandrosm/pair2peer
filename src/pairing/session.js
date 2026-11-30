@@ -17,7 +17,7 @@
 //   retry  { reason, failures }  an attempt failed before connecting; a new offer is on its way
 //   closed { reason }        an established connection ended
 
-import { encodeSDP, decode, parseSDP, toSDP, deriveCreds } from '../codec/sdp-codec-v3.js';
+import { encodeSDP, decode, parseSDP, toSDP, deriveCreds, withIceCreds } from '../codec/sdp-codec-v3.js';
 import { sameBytes, shouldAnswer } from './roles.js';
 
 const GATHER_TIMEOUT_MS = 2500;
@@ -86,7 +86,7 @@ export async function setLocalWithOptionalDerivedCreds(pc, desc, { useDerived = 
     try {
       const { fp } = parseSDP(desc.sdp);
       const expected = creds || deriveCreds(fp);
-      let sdp = desc.sdp.replace(/a=ice-ufrag:\S+/g, `a=ice-ufrag:${expected.ufrag}`).replace(/a=ice-pwd:\S+/g, `a=ice-pwd:${expected.pwd}`);
+      let sdp = withIceCreds(desc.sdp, expected);
       if (setup) sdp = sdp.replace(/a=setup:\S+/g, `a=setup:${setup}`);
       await pc.setLocalDescription({ type: desc.type, sdp });
       const localSdp = pc.localDescription?.sdp || '';
@@ -193,6 +193,7 @@ export class PairingSession extends EventTarget {
     if (phase === this.#phase) return;
     this.#phase = phase;
     clearTimeout(this.#slowTimer);   // re-armed by the caller for the new phase, if at all
+    if (phase !== 'waiting') clearTimeout(this.#patienceTimer);
     if (phase === 'connected' || phase === 'closed') clearTimeout(this.#dtlsTimer);
     this.#emit('phase', { phase });
   }
@@ -208,6 +209,9 @@ export class PairingSession extends EventTarget {
 
   // One-scan: we have their code but can't show them an answer, so wait for them to scan ours.
   #awaitPeer(pc) {
+    // Never step back from a connection that is already open: an answerer that waited for ICE
+    // gathering here used to land in 'waiting' while connected, when the offerer had scanned first.
+    if (this.#phase === 'connected' || this.#phase === 'interrupted') return;
     this.#oneScan = true;
     this.#setPhase('waiting');
     this.#startSlowTimer('waiting');
@@ -444,7 +448,9 @@ export class PairingSession extends EventTarget {
         creds: trySingleScan ? await oneScanAnswerCreds(this.#fp) : null,
       }));
       if (useDerived && !derived) this.#derivedSupported = false;
-      await waitForGathering(pc);
+      // Only an answer we show needs every candidate in it. A one-scan answer is never shown, and
+      // waiting here could outlast the connection itself (see #awaitPeer).
+      if (!(trySingleScan && derived && setupMatched)) await waitForGathering(pc);
     } catch (error) {
       if (!this.#closed && pc === this.#pc) {
         this.#resetAttempt();

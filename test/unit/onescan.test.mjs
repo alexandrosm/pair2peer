@@ -216,3 +216,23 @@ test('without crypto.subtle (plain http:// on a LAN address) a device offers ful
     insecure.close();
   });
 });
+
+test('a one-scan answerer does not wait for ICE gathering, which could outlast the connection', async () => {
+  await withMockWebRTC(async () => {
+    const a = new PairingSession({ certificate: { fp256: Uint8Array.from({ length: 32 }, () => 0x10) } });
+    const b = new PairingSession({ certificate: { fp256: Uint8Array.from({ length: 32 }, () => 0x90) } });
+    await Promise.all([a.start(), b.start()]);
+    // From here on, gathering never completes (waitForGathering would hold out its full 2.5 s).
+    const Base = globalThis.RTCPeerConnection;
+    globalThis.RTCPeerConnection = class extends Base {
+      constructor(cfg) { super(cfg); this.iceGatheringState = 'gathering'; }
+    };
+    const t0 = Date.now();
+    const res = await a.accept(b.code);   // a has the smaller fingerprint: it answers, one-scan
+    assert.equal(res.result, 'waiting');
+    assert.equal(a.phase, 'waiting');
+    assert.ok(Date.now() - t0 < 1000, `accept took ${Date.now() - t0} ms`);
+    a.close();
+    b.close();
+  });
+});

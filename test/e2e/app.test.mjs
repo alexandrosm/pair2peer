@@ -244,7 +244,7 @@ test('the built-in self-test passes, one-scan checks included', async () => {
   assert.match(results[3].text, /^One-scan: rewritten ICE credentials/);
   assert.match(results[5].text, /^One-scan: connection without an answer code: data flowed after \d+ ms/);
   // Chrome reaches the other side as peer-reflexive, the way it does when two phones pair this way.
-  assert.match(results[5].text, /\(other side found as prflx\)/);
+  assert.match(results[5].text, /\(other side found as prflx, DTLS 1\.[23]\)/);
   await a.context.close();
 });
 
