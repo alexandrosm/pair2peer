@@ -234,13 +234,17 @@ test('scanning a QR code that is not a pair2peer code says so', async () => {
   await a.context.close();
 });
 
-test('the built-in self-test passes', async () => {
+test('the built-in self-test passes, one-scan checks included', async () => {
   const a = await openApp(browser, server.url);
   await a.page.click('#debug summary');
   await a.page.click('#run-selftest');
-  await a.page.waitForFunction(() => document.querySelectorAll('#selftest-results li').length === 3, { timeout: 20000 });
+  await a.page.waitForFunction(() => document.querySelectorAll('#selftest-results li').length === 6, { timeout: 30000 });
   const results = await a.page.$$eval('#selftest-results li', lis => lis.map(li => ({ ok: li.className === 'pass', text: li.textContent })));
   for (const r of results) assert.ok(r.ok, r.text);
+  assert.match(results[3].text, /^One-scan: rewritten ICE credentials/);
+  assert.match(results[5].text, /^One-scan: connection without an answer code: data flowed after \d+ ms/);
+  // Chrome reaches the other side as peer-reflexive, the way it does when two phones pair this way.
+  assert.match(results[5].text, /\(other side found as prflx\)/);
   await a.context.close();
 });
 

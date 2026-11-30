@@ -385,11 +385,14 @@ $('run-selftest').addEventListener('click', async () => {
   const { ok, results } = await runSelfTest({ iceServers: iceServersFor(settings) });
   $('selftest-results').replaceChildren(...results.map(r => {
     const li = document.createElement('li');
-    li.className = r.ok ? 'pass' : 'fail';
+    // An optional check that fails isn't an error: pairing just takes two codes instead of one scan each.
+    li.className = r.ok ? 'pass' : (r.optional ? 'na' : 'fail');
     li.textContent = `${r.name}: ${r.detail}`;
     return li;
   }));
-  console.log(`Self-test ${ok ? 'passed' : 'FAILED'}:`, results);
+  const oneScan = results.filter(r => r.optional);
+  const oneScanNote = oneScan.length ? `; one-scan pairing ${oneScan.every(r => r.ok) ? 'works' : 'unavailable, so two codes'}` : '';
+  console.log(`Self-test ${ok ? 'passed' : 'FAILED'}${oneScanNote} (${navigator.userAgent}):`, results);
   button.disabled = false;
   button.textContent = 'Run self-test';
 });
