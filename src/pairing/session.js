@@ -52,17 +52,24 @@ export function waitForGathering(pc, ms = GATHER_TIMEOUT_MS) {
   });
 }
 
+export const ONE_SCAN_ANSWER_INFO = 'pair2peer v3 one-scan answer';
+
 /**
- * ICE credentials for a one-scan answer. They differ from the credentials derived for the code
- * itself, so the answerer's previous connection (which used those) can't answer checks meant for
- * the new one.
+ * ICE credentials for a one-scan answer (part of the protocol, see docs/protocol.md):
+ *   okm = HKDF-SHA256(ikm = fingerprint bytes from the answerer's code, salt = empty,
+ *                     info = "pair2peer v3 one-scan answer", length = 20)
+ *   ufrag, pwd = deriveCreds(okm)        4 + 23 base64 characters, as for derived offers
+ * They differ from the credentials the answerer's code itself carries, so its previous connection
+ * can't answer checks meant for the new one.
  */
 export async function oneScanAnswerCreds(fp) {
-  const label = new TextEncoder().encode('pair2peer one-scan answer');
-  const data = new Uint8Array(label.length + fp.length);
-  data.set(label);
-  data.set(fp, label.length);
-  return deriveCreds(new Uint8Array(await crypto.subtle.digest('SHA-256', data)));
+  const key = await crypto.subtle.importKey('raw', fp, 'HKDF', false, ['deriveBits']);
+  const okm = await crypto.subtle.deriveBits(
+    { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: new TextEncoder().encode(ONE_SCAN_ANSWER_INFO) },
+    key,
+    160,
+  );
+  return deriveCreds(new Uint8Array(okm));
 }
 
 /**

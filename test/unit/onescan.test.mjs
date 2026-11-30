@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { hkdfSync } from 'node:crypto';
 import { encodeSDP, decode, parseSDP, deriveCreds, bytesToFp } from '../../src/codec/sdp-codec-v3.js';
-import { PairingSession, setLocalWithOptionalDerivedCreds } from '../../src/pairing/session.js';
+import {
+  PairingSession, setLocalWithOptionalDerivedCreds, oneScanAnswerCreds, ONE_SCAN_ANSWER_INFO,
+} from '../../src/pairing/session.js';
 import { makeQR, qrVersion } from '../../src/qr/render.js';
 
 const golden = JSON.parse(readFileSync(new URL('../fixtures/v3-golden.json', import.meta.url), 'utf8')).vectors;
@@ -80,6 +83,25 @@ test('setLocalWithOptionalDerivedCreds shrinks LAN offer to 38 B (QR v3) and sup
   assert.equal(ansRes.derived, true);
   assert.equal(ansRes.setupMatched, true);
   assert.match(ansPc.localDescription.sdp, /a=setup:passive/);
+});
+
+test('one-scan answer credentials are HKDF-SHA-256 of the fingerprint (frozen test vector)', async () => {
+  // Both phones compute these on their own, so once one-scan ships this vector can't change
+  // without a new code format.
+  const fp = Uint8Array.from({ length: 32 }, (_, i) => i);
+  const creds = await oneScanAnswerCreds(fp);
+  assert.deepEqual(creds, { ufrag: '2UcX', pwd: 'EKvGMXLCf8VVKx5nNkhQjEQ' });
+
+  // The same thing computed independently with Node's HKDF: empty salt, 20 bytes out.
+  assert.equal(ONE_SCAN_ANSWER_INFO, 'pair2peer v3 one-scan answer');
+  const okm = new Uint8Array(hkdfSync('sha256', fp, new Uint8Array(0), ONE_SCAN_ANSWER_INFO, 20));
+  assert.equal(Buffer.from(okm).toString('hex'), 'd9471710abc63172c27fc5552b1e673648508c44');
+  assert.deepEqual(creds, deriveCreds(okm));
+
+  // They must differ from the offer's credentials, or the answerer's old offer connection
+  // would answer the offerer's checks.
+  assert.notDeepEqual(creds, deriveCreds(fp));
+  assert.notEqual(creds.ufrag, deriveCreds(fp).ufrag);
 });
 
 test('1-scan LAN pairing uses passive DTLS on answerer, stays in waiting until scanned, and retries to 2-QR on DTLS stall', async () => {
