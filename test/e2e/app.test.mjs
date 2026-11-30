@@ -175,6 +175,36 @@ test('one scan each connects when the offering phone scans first', async () => {
   assert.equal(rounds, 4, 'not enough rounds where the first scanner became the offerer');
 });
 
+test('one scan each still connects when the second scan comes much later', async () => {
+  // People take a while to swap, and the first phone must not give up in the meantime (its code
+  // would change). Answering phone first: its ICE connects at once, because the other phone's
+  // offer connection answers checks on its own, so that can't start the 5 s DTLS watchdog.
+  // Offering phone first: its checks go unanswered and Chrome fails ICE after about 15 s, which
+  // can't restart the attempt either.
+  const gaps = { answerer: 6000, offerer: 17000 };
+  const pairs = [];
+  for (let attempt = 0; pairs.length < 2 && attempt < 20; attempt++) {
+    const a = await openApp(browser, server.url);
+    const b = await openApp(browser, server.url);
+    await a.page.evaluate(c => pair2peer.accept(c), (await state(b)).code);
+    const { role, code } = await state(a);
+    if (role in gaps && !pairs.some(p => p.role === role)) pairs.push({ a, b, role, code, t0: Date.now() });
+    else { await a.context.close(); await b.context.close(); }
+  }
+  assert.equal(pairs.length, 2, 'could not get both scan orders');
+  await Promise.all(pairs.map(async ({ a, b, role, code, t0 }) => {
+    await sleep(gaps[role] - (Date.now() - t0));
+    const now = await state(a);
+    assert.deepEqual(now.code, code, `${role} scanned first and changed its code while waiting`);
+    assert.equal(now.phase, 'waiting');
+    await b.page.evaluate(c => pair2peer.accept(c), now.code);
+    await waitFor(a, () => pair2peer.connected, undefined, 3000);
+    await waitFor(b, () => pair2peer.connected, undefined, 3000);
+    await a.context.close();
+    await b.context.close();
+  }));
+});
+
 test('pairing by copy and paste, without cameras', async () => {
   const a = await openApp(browser, server.url);
   const b = await openApp(browser, server.url);

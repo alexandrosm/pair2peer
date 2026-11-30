@@ -24,6 +24,8 @@ const GATHER_TIMEOUT_MS = 2500;
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 const SLOW_AFTER_MS = 12000;
 const DTLS_WATCHDOG_MS = 5000;
+// One-scan: how long after scanning their code to wait before suggesting what to check.
+const WAITING_HINT_MS = 15000;
 
 /** One certificate per page, so every code this device shows carries the same fingerprint. */
 export async function makeCertificate() {
@@ -121,6 +123,7 @@ export class PairingSession extends EventTarget {
   #failedPc = null;
   #slowTimer = null;
   #dtlsTimer = null;
+  #oneScan = false;   // the current attempt is a one-scan attempt (no answer code shown)
   #queue = Promise.resolve();
   #closed = false;
 
@@ -178,14 +181,27 @@ export class PairingSession extends EventTarget {
   #setPhase(phase) {
     if (phase === this.#phase) return;
     this.#phase = phase;
-    if (phase !== 'connecting') clearTimeout(this.#slowTimer);
+    clearTimeout(this.#slowTimer);   // re-armed by the caller for the new phase, if at all
     if (phase === 'connected' || phase === 'closed') clearTimeout(this.#dtlsTimer);
     this.#emit('phase', { phase });
   }
 
-  #startSlowTimer() {
+  // 'slow' { stage: 'connecting' }: codes exchanged, still no connection (a network problem).
+  // 'slow' { stage: 'waiting' }: one-scan, their code scanned, still not connected. Either they
+  // haven't scanned ours, or the network is in the way; we can't tell which.
+  #startSlowTimer(stage = 'connecting') {
     clearTimeout(this.#slowTimer);
-    this.#slowTimer = setTimeout(() => { if (this.#phase === 'connecting') this.#emit('slow'); }, SLOW_AFTER_MS);
+    const ms = stage === 'waiting' ? WAITING_HINT_MS : SLOW_AFTER_MS;
+    this.#slowTimer = setTimeout(() => { if (this.#phase === stage) this.#emit('slow', { stage }); }, ms);
+  }
+
+  // One-scan: we have their code but can't show them an answer, so wait for them to scan ours.
+  #awaitPeer(pc) {
+    this.#oneScan = true;
+    this.#setPhase('waiting');
+    this.#startSlowTimer('waiting');
+    const ice = pc.iceConnectionState;
+    if (ice === 'connected' || ice === 'completed') this.#onIceConnectionState(pc);
   }
 
   // If ICE reaches connected/completed (or we're in 'connecting') but DTLS never opens the data
@@ -211,6 +227,7 @@ export class PairingSession extends EventTarget {
 
   #closePc() {
     clearTimeout(this.#dtlsTimer);
+    this.#oneScan = false;
     const pc = this.#pc;
     this.#pc = null;
     this.#channel = null;
@@ -256,7 +273,16 @@ export class PairingSession extends EventTarget {
     const state = pc.connectionState;
     if (state === 'disconnected' && this.#phase === 'connected') this.#setPhase('interrupted');
     else if (state === 'connected' && this.#phase === 'interrupted') this.#setPhase('connected');
-    else if (state === 'failed' || state === 'closed') this.#fail(`connection ${state}`);
+    else if (state === 'closed') this.#fail('connection closed');
+    else if (state === 'failed' && !this.#waitingToBeScanned()) this.#fail('connection failed');
+  }
+
+  // A one-scan offerer applies the answer as soon as it scans, so its ICE checks go unanswered
+  // until the other phone scans it too, and the browser declares ICE failed after about 15 s.
+  // That failure isn't final: the other phone's checks, once it scans, bring ICE back. So until
+  // ICE has connected, keep waiting rather than restarting (which would change our code).
+  #waitingToBeScanned() {
+    return this.#oneScan && this.#role === 'offerer' && this.#phase === 'waiting';
   }
 
   // Fallback for browsers where iceConnectionState reports failure/interruption before connectionState,
@@ -266,8 +292,16 @@ export class PairingSession extends EventTarget {
     const state = pc.iceConnectionState;
     if (state === 'disconnected' && this.#phase === 'connected') this.#setPhase('interrupted');
     else if ((state === 'connected' || state === 'completed') && this.#phase === 'interrupted') this.#setPhase('connected');
-    else if ((state === 'connected' || state === 'completed') && this.#phase === 'connecting') this.#armDtlsWatchdog(pc);
-    else if (state === 'failed') this.#fail('ICE connection failed');
+    else if ((state === 'connected' || state === 'completed') && this.#phase === 'waiting' && this.#oneScan && this.#role === 'offerer') {
+      // One-scan offerer: our checks can only succeed against the connection the other phone made
+      // when it scanned us (its old offer connection has other credentials), so ICE connecting
+      // means it has scanned us too. The answerer gets no such signal: our offer connection
+      // answers its checks before we have scanned it, so it stays 'waiting' until the channel
+      // opens, with no watchdog (ours restarts the attempt if DTLS stalls).
+      this.#setPhase('connecting');
+      this.#armDtlsWatchdog(pc);
+    } else if ((state === 'connected' || state === 'completed') && this.#phase === 'connecting') this.#armDtlsWatchdog(pc);
+    else if (state === 'failed' && !this.#waitingToBeScanned()) this.#fail('ICE connection failed');
   }
 
   #fail(reason) {
@@ -363,10 +397,8 @@ export class PairingSession extends EventTarget {
           this.#appliedAnswer = null;
           return { result: 'error', error };
         }
-        this.#setPhase('connecting');
-        this.#startSlowTimer();
-        if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') this.#armDtlsWatchdog(pc);
-        return { result: 'connecting' };
+        this.#awaitPeer(pc);
+        return { result: 'waiting' };
       }
       if (this.#phase === 'offering') this.#setPhase('waiting');
       return { result: 'waiting' };
@@ -403,7 +435,7 @@ export class PairingSession extends EventTarget {
     // In 1-scan-each mode, keep our initial QR on screen and show 'waiting' (not 'connecting')
     // because the other phone may not have scanned us yet.
     if (trySingleScan && derived && setupMatched) {
-      this.#setPhase('waiting');
+      this.#awaitPeer(pc);
       return { result: 'waiting' };
     }
     this.#publish(encodeSDP(pc.localDescription.sdp, 'answer', { derived }), 'answer', pc);

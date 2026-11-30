@@ -123,16 +123,47 @@ test('1-scan LAN pairing uses passive DTLS on answerer, stays in waiting until s
     assert.match(a.peerConnection.localDescription.sdp, /a=setup:passive/);
     assert.deepEqual(publishedA, ['offer']);
 
-    // Offerer (b) scans answerer (a): synthesizes passive answer and enters 'connecting'
+    // The answerer's ICE can connect before the offerer has scanned it (the offer connection
+    // answers checks on its own), so that must not start the DTLS watchdog: still 'waiting', no retry.
+    let answererRetried = false;
+    a.addEventListener('retry', () => { answererRetried = true; });
+    a.peerConnection.iceConnectionState = 'connected';
+    a.peerConnection.dispatchEvent(new Event('iceconnectionstatechange'));
+    assert.equal(a.phase, 'waiting');
+    await new Promise(r => setTimeout(r, 80));
+    assert.equal(answererRetried, false, 'answerer must not time out while the offerer has not scanned it');
+    assert.equal(a.phase, 'waiting');
+
+    // Offerer (b) scans answerer (a): synthesizes the passive answer, but keeps saying 'waiting'
+    // until ICE shows the other phone has scanned it too
     const resB = await b.accept(a.code);
-    assert.equal(resB.result, 'connecting');
+    assert.equal(resB.result, 'waiting');
+    assert.equal(b.phase, 'waiting');
     assert.match(b.peerConnection.remoteDescription.sdp, /a=setup:passive/);
     assert.deepEqual(publishedB, ['offer']);
 
-    // Simulate ICE connected but DTLS stalled: watchdog must trigger retry and fall back to non-derived 2-QR
+    // Before the other phone scans, the browser gives up on the unanswered checks. That isn't
+    // final (the other phone's checks bring ICE back), so keep waiting without changing our code.
+    const codeBefore = b.code;
+    let offererRetried = false;
+    const noteRetry = () => { offererRetried = true; };
+    b.addEventListener('retry', noteRetry);
+    b.peerConnection.iceConnectionState = 'failed';
+    b.peerConnection.dispatchEvent(new Event('iceconnectionstatechange'));
+    b.peerConnection.connectionState = 'failed';
+    b.peerConnection.dispatchEvent(new Event('connectionstatechange'));
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(offererRetried, false, 'an offerer waiting to be scanned must ride out ICE failure');
+    assert.equal(b.phase, 'waiting');
+    assert.equal(b.code, codeBefore);
+    b.removeEventListener('retry', noteRetry);
+    b.peerConnection.connectionState = 'connecting';
+
+    // ICE connects: now 'connecting'. DTLS stalls: the watchdog retries with the two-code flow
     const retried = new Promise(resolve => b.addEventListener('retry', e => resolve(e.detail)));
     b.peerConnection.iceConnectionState = 'connected';
     b.peerConnection.dispatchEvent(new Event('iceconnectionstatechange'));
+    assert.equal(b.phase, 'connecting');
     const detail = await retried;
     assert.match(detail.reason, /DTLS/);
     await new Promise(r => setTimeout(r, 30));
