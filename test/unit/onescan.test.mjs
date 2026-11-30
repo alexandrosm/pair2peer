@@ -194,3 +194,25 @@ test('a one-scan offerer that is never scanned starts over with two codes when i
     b.close();
   });
 });
+
+test('without crypto.subtle (plain http:// on a LAN address) a device offers full credentials, so pairing uses two codes', async () => {
+  const realCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  await withMockWebRTC(async () => {
+    const plain = new PairingSession({ certificate: { fp256: Uint8Array.from({ length: 32 }, () => 0x10) } });
+    Object.defineProperty(globalThis, 'crypto', { value: { getRandomValues: a => a }, configurable: true, writable: true });
+    let insecure;
+    try {
+      insecure = new PairingSession({ certificate: { fp256: Uint8Array.from({ length: 32 }, () => 0x90) } });
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', realCrypto);
+    }
+    await Promise.all([plain.start(), insecure.start()]);
+    assert.equal(decode(plain.code).derived, true);
+    assert.equal(decode(insecure.code).derived, false, 'no derived offer: it would invite a one-scan answer we can not compute');
+    // The secure device has the smaller fingerprint, so it answers, with an answer code to show.
+    assert.equal((await plain.accept(insecure.code)).result, 'answered');
+    assert.equal((await insecure.accept(plain.code)).result, 'connecting');
+    plain.close();
+    insecure.close();
+  });
+});

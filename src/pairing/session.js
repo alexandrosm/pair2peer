@@ -138,7 +138,10 @@ export class PairingSession extends EventTarget {
     super();
     this.#iceServers = iceServers;
     this.#certificate = certificate;
-    this.#derivedSupported = useDerivedCreds;
+    // A derived offer tells the other phone we can do one scan each, and one-scan answers need
+    // HKDF from crypto.subtle, which exists only in secure contexts. Served over plain http://
+    // from a LAN address, show full credentials instead: two codes, but pairing works.
+    this.#derivedSupported = useDerivedCreds && !!globalThis.crypto?.subtle;
     this.#dtlsWatchdogMs = dtlsWatchdogMs;
     this.#oneScanPatienceMs = oneScanPatienceMs;
   }

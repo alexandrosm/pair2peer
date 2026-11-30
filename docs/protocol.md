@@ -71,7 +71,9 @@ shown. It is used only when all of these hold; otherwise the flow above runs unc
 - both offers carry derived credentials (`10`), meaning both browsers accepted a rewritten local
   description;
 - no ICE servers are configured: one scan each is for the local network;
-- no attempt has failed since the page loaded or last connected.
+- no attempt has failed since the page loaded or last connected;
+- the page is a secure context. One-scan answers need `crypto.subtle`, which plain `http://` from a
+  LAN address doesn't have, so there a device shows full credentials and pairs with two codes.
 
 **Answerer** (smaller fingerprint), on scanning an offer: answers on a new connection as in step 2,
 but rewrites its local answer before `setLocalDescription`: `a=setup:passive`, and the one-scan

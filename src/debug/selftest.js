@@ -66,6 +66,9 @@ export async function runSelfTest({ iceServers = [], timeoutMs = 10000, oneScan 
 
 // A one-scan pairing between two connections on this device, the way session.js does it.
 async function oneScanChecks({ timeoutMs }) {
+  if (!globalThis.crypto?.subtle) {
+    return [{ name: 'One-scan', ok: false, optional: true, detail: 'needs https (no crypto.subtle on this page), so pairing will use two codes' }];
+  }
   const out = [];
   const add = (name, ok, detail) => out.push({ name, ok, detail, optional: true });
   const fallback = 'refused, so pairing will use two codes';
