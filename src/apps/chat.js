@@ -1,6 +1,7 @@
 // Text chat over the data channel. Messages are rendered with textContent, never as HTML.
 
 const MAX_TEXT = 4000;
+const MAX_MESSAGES = 500;
 
 export function mountChat({ list, form, input, send }) {
   function add(kind, text) {
@@ -8,6 +9,7 @@ export function mountChat({ list, form, input, send }) {
     item.className = `msg ${kind}`;
     item.textContent = text;
     list.append(item);
+    while (list.childElementCount > MAX_MESSAGES) list.firstElementChild.remove();
     list.scrollTop = list.scrollHeight;
   }
 

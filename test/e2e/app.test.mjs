@@ -124,6 +124,28 @@ test('pairing recovers when the other device reloads halfway through', async () 
   }
 });
 
+test('pairing recovers when the answerer reloads before the offerer has scanned it', async () => {
+  for (let round = 0; round < 3; round++) {
+    const a = await openApp(browser, server.url);
+    const b = await openApp(browser, server.url);
+    const [sa, sb] = await Promise.all([state(a), state(b)]);
+    // Feed only one direction until we find the answerer, leaving the offerer unscanned.
+    const ra = await a.page.evaluate(c => pair2peer.accept(c), sb.code);
+    let reloader = a;
+    if (ra !== 'answered' && ra !== 'connecting') {
+      await b.page.evaluate(c => pair2peer.accept(c), sa.code);
+      reloader = b;
+    }
+    await reloader.page.reload({ waitUntil: 'load' });
+    await reloader.page.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
+    const t0 = Date.now();
+    await pairFaceToFace(a, b, { timeoutMs: 15000 });
+    assert.ok(Date.now() - t0 < 10000, `took ${Date.now() - t0} ms`);
+    await a.context.close();
+    await b.context.close();
+  }
+});
+
 test('pairing by copy and paste, without cameras', async () => {
   const a = await openApp(browser, server.url);
   const b = await openApp(browser, server.url);

@@ -3,7 +3,7 @@
 import jsQR from 'jsqr';
 import { sameBytes } from '../pairing/roles.js';
 
-const MAX_SCAN_WIDTH = 720;   // frames are scaled down before decoding: faster, still plenty of pixels
+const MAX_SCAN_EDGE = 720;    // frames are scaled down before decoding: faster, still plenty of pixels
 const REPEAT_MS = 1500;       // the same code is reported at most this often
 
 export function invert(rgba) {
@@ -25,6 +25,7 @@ export class Scanner {
   #frame = 0;
   #last = null;
   #lastAt = 0;
+  #startId = 0;
 
   constructor(video, { onCode, facing = 'user' }) {
     this.#video = video;
@@ -37,23 +38,31 @@ export class Scanner {
 
   async start(facing = this.#facing) {
     this.stop();
+    const id = ++this.#startId;
     this.#facing = facing;
     if (!navigator.mediaDevices?.getUserMedia) {
       const err = new Error('Camera access needs a secure page (HTTPS or localhost).');
       err.name = 'InsecureContextError';
       throw err;
     }
-    this.#stream = await navigator.mediaDevices.getUserMedia({
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
     });
-    this.#video.srcObject = this.#stream;
+    if (id !== this.#startId) {
+      stream.getTracks().forEach(t => t.stop());
+      return;
+    }
+    this.#stream = stream;
+    this.#video.srcObject = stream;
     this.#video.classList.toggle('mirrored', facing === 'user');
     await this.#video.play().catch(() => {});
+    if (id !== this.#startId) return;
     this.#schedule(0);
   }
 
   stop() {
+    this.#startId++;
     clearTimeout(this.#timer);
     this.#timer = null;
     this.#stream?.getTracks().forEach(t => t.stop());
@@ -62,8 +71,15 @@ export class Scanner {
   }
 
   async switchCamera() {
-    await this.start(this.#facing === 'user' ? 'environment' : 'user');
-    return this.#facing;
+    const prev = this.#facing;
+    const next = prev === 'user' ? 'environment' : 'user';
+    try {
+      await this.start(next);
+      return this.#facing;
+    } catch (err) {
+      this.#facing = prev;
+      throw err;
+    }
   }
 
   #schedule(ms) {
@@ -74,8 +90,8 @@ export class Scanner {
     if (!this.#stream) return;
     const v = this.#video;
     let found = false;
-    if (v.readyState >= v.HAVE_CURRENT_DATA && v.videoWidth) {
-      const scale = Math.min(1, MAX_SCAN_WIDTH / v.videoWidth);
+    if (v.readyState >= v.HAVE_CURRENT_DATA && v.videoWidth && v.videoHeight) {
+      const scale = Math.min(1, MAX_SCAN_EDGE / Math.max(v.videoWidth, v.videoHeight));
       const w = Math.round(v.videoWidth * scale);
       const h = Math.round(v.videoHeight * scale);
       if (!this.#canvas) {

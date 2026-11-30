@@ -31,16 +31,20 @@ export async function makeCertificate() {
 }
 
 export function waitForGathering(pc, ms = GATHER_TIMEOUT_MS) {
-  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  if (pc.iceGatheringState === 'complete' || pc.signalingState === 'closed') return Promise.resolve();
   return new Promise(resolve => {
     const done = () => {
       clearTimeout(timer);
       pc.removeEventListener('icegatheringstatechange', check);
+      pc.removeEventListener('signalingstatechange', check);
       resolve();
     };
-    const check = () => { if (pc.iceGatheringState === 'complete') done(); };
+    const check = () => {
+      if (pc.iceGatheringState === 'complete' || pc.signalingState === 'closed') done();
+    };
     const timer = setTimeout(done, ms);
     pc.addEventListener('icegatheringstatechange', check);
+    pc.addEventListener('signalingstatechange', check);
   });
 }
 
@@ -125,6 +129,7 @@ export class PairingSession extends EventTarget {
     if (this.#certificate) config.certificates = [this.#certificate];
     const pc = new RTCPeerConnection(config);
     pc.addEventListener('connectionstatechange', () => this.#onConnectionState(pc));
+    pc.addEventListener('iceconnectionstatechange', () => this.#onIceConnectionState(pc));
     return pc;
   }
 
@@ -160,6 +165,15 @@ export class PairingSession extends EventTarget {
     if (state === 'disconnected' && this.#phase === 'connected') this.#setPhase('interrupted');
     else if (state === 'connected' && this.#phase === 'interrupted') this.#setPhase('connected');
     else if (state === 'failed' || state === 'closed') this.#fail(`connection ${state}`);
+  }
+
+  // Fallback for browsers where iceConnectionState reports failure/interruption before connectionState.
+  #onIceConnectionState(pc) {
+    if (pc !== this.#pc || this.#closed) return;
+    const state = pc.iceConnectionState;
+    if (state === 'disconnected' && this.#phase === 'connected') this.#setPhase('interrupted');
+    else if ((state === 'connected' || state === 'completed') && this.#phase === 'interrupted') this.#setPhase('connected');
+    else if (state === 'failed') this.#fail('ICE connection failed');
   }
 
   #fail(reason) {
@@ -199,9 +213,14 @@ export class PairingSession extends EventTarget {
     this.#setPhase('starting');
     const pc = this.#pc = this.#newPc();
     this.#watchChannel(pc, pc.createDataChannel('pair2peer'));
-    await pc.setLocalDescription(await pc.createOffer());
-    await waitForGathering(pc);
-    if (pc !== this.#pc) return;
+    try {
+      await pc.setLocalDescription(await pc.createOffer());
+      await waitForGathering(pc);
+    } catch (err) {
+      if (this.#closed || pc !== this.#pc) return;
+      throw err;
+    }
+    if (this.#closed || pc !== this.#pc || !pc.localDescription?.sdp) return;
     this.#publish(encodeSDP(pc.localDescription.sdp, 'offer'), 'offer', pc);
     this.#setPhase('offering');
   }
@@ -245,13 +264,13 @@ export class PairingSession extends EventTarget {
       await pc.setLocalDescription(await pc.createAnswer());
       await waitForGathering(pc);
     } catch (error) {
-      if (pc === this.#pc) {
+      if (!this.#closed && pc === this.#pc) {
         this.#resetAttempt();
         await this.#makeOffer();
       }
       return { result: 'error', error };
     }
-    if (pc !== this.#pc) return { result: 'ignored' };
+    if (this.#closed || pc !== this.#pc || !pc.localDescription?.sdp) return { result: 'ignored' };
     this.#publish(encodeSDP(pc.localDescription.sdp, 'answer'), 'answer', pc);
     // Stay in 'answered' until the channel opens: ICE checks start right away on this side, but
     // nothing can connect until the other device has scanned the answer.
