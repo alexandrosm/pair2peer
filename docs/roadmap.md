@@ -29,13 +29,19 @@ router's internet connection unplugged.
    last-known address first, then the rest of the /24 over 32 connections with the hub's candidates
    ranked below the phone's own, accepted only once DTLS verifies the fingerprint. Then the NFC
    sticker: a link holding a v3 code that opens the app and starts the search. Measured in Chrome
-   (about a second for a whole /24); measure Safari before relying on it.
+   (about a second for a whole /24); measure Safari before relying on it. LocalSend's HTTP subnet
+   scan is the native precedent.
 4. **Local network permission.** Detect a pending or denied "local network" permission
    (`navigator.permissions.query({ name: 'local-network' })`) and explain it, before Chrome turns
    that prompt on for WebRTC; until then pairing would stall without an error.
-5. **Persistent identity.** Keep each device's `RTCCertificate` in IndexedDB (it is storable) and
-   remember paired peers' fingerprints. Reconnecting then needs no scan at all on the same network,
-   or a ~6-byte code otherwise. Mind certificate expiry and storage eviction.
+5. **Persistent identity.** Keep each device's `RTCCertificate` in IndexedDB (the browser report
+   checks that it survives) and remember paired peers' fingerprints. Reconnecting then needs no scan
+   at all on the same network, or a ~6-byte code otherwise. Mind certificate expiry and storage
+   eviction. Borrow ZRTP's key continuity: record whether each peer's check code was compared, and
+   if a remembered device comes back with a different fingerprint, warn and ask to compare the check
+   code again, saying what probably happened (it was reset). "Forget this device" on phones; revoke
+   on the hub. Show a readable device ID (Syncthing-style grouped base32) for comparing without a
+   camera.
 6. **One scan each in symmetric mode.** On master behind the `one-scan` experiment flag ([protocol
    1.1](protocol.md#11-one-scan-each-experimental)): derived offer credentials, a DTLS-passive
    answerer with its own HKDF-derived credentials, and the offerer finding the answerer as
@@ -44,7 +50,11 @@ router's internet connection unplugged.
    rewriting the local description. Turn it on by default if they support it or fall back cleanly.
 7. **`rpc` and `transfer`.** Request/response over the data channel with 64 KB chunks and flow
    control (`bufferedAmountLowThreshold`); bundles as signed manifests plus content-addressed blobs;
-   resumable; a phone can serve what it has to another phone.
+   resumable; a phone can serve what it has to another phone. First, behind a `transfer` flag: files
+   and photos between two paired phones, PairDrop-style (pick or drop, the other side accepts,
+   progress, save or share), each chunk checked against a SHA-256 in the offer. Bundles follow
+   TUF-lite rules: a signed manifest with a version that only goes up, an expiry date and every
+   file's hash; offline, show how old the signature is rather than refusing it.
 8. **Loader and bootstrap rungs.** The frozen loader page and the hub's setup page that picks a rung
    per device (see the ladder in [design.md](design.md)).
 9. **Cross-browser verification.** Safari (iOS and macOS) and Firefox for: the base flow, the SHA-1

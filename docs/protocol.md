@@ -333,6 +333,10 @@ devices in your hands are the two ends of the connection.
   someone who saw the code can start a connection to it. With derived credentials (one scan each)
   the password follows from the fingerprint, which isn't secret (DTLS 1.2 sends the certificate in
   the clear), so a check proves less. DTLS still authenticates both ends.
+- **Proximity.** A QR code can be photographed and shown somewhere else. With default settings the
+  copy is only usable from the same network, because pairing is LAN-only; with public STUN on, it
+  works from wherever NAT allows. FIDO's cross-device sign-in adds a Bluetooth proximity check for
+  this reason; pair2peer relies on the network boundary and the check code.
 - **Network exposure.** With default settings no ICE servers are configured: the browser contacts
   nothing but the other device. With public STUN enabled, Google's STUN server learns each device's
   public IP address.
