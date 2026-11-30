@@ -53,6 +53,13 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
     assert.deepEqual(roles, ['answerer', 'offerer']);
   });
 
+  await t.test('both screens flash on connect; one camera means no switch button', async () => {
+    for (const dev of [a, b]) {
+      assert.equal(await dev.page.$eval('#connect-flash', el => el.dataset.count), '1');
+      assert.equal(await dev.page.$eval('#switch-camera', el => el.hidden), true);
+    }
+  });
+
   await t.test('both screens show the same check code', async () => {
     const read = dev => dev.page.waitForFunction(() => /^[0-9A-Z]{3}-[0-9A-Z]{3}$/.test(document.getElementById('check-code').textContent))
       .then(() => dev.page.$eval('#check-code', el => el.textContent));

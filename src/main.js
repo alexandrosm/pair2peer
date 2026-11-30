@@ -79,6 +79,7 @@ async function startCamera() {
   if (scanner.running) return null;
   try {
     await scanner.start();
+    updateCameraSwitch();
     return null;
   } catch (err) {
     console.warn('Camera unavailable:', err.name, err.message);
@@ -86,6 +87,16 @@ async function startCamera() {
     return cameraProblem(err);
   }
 }
+
+// The switch button only makes sense with two or more cameras (device labels and the full list
+// are available once camera permission has been granted).
+async function updateCameraSwitch() {
+  try {
+    const cameras = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    $('switch-camera').hidden = cameras.length < 2;
+  } catch { /* keep the button */ }
+}
+navigator.mediaDevices?.addEventListener?.('devicechange', updateCameraSwitch);
 
 function drawCode(bytes, kind) {
   const { version, modules } = renderQR($('qr'), bytes);
@@ -182,9 +193,23 @@ function showLinkState(phase) {
   $('link-status').textContent = 'Connection interrupted. Waiting for it to come back…';
 }
 
+// Tell both people it worked, even though neither can see their own screen right now.
+let flashTimer = null;
+function celebrateConnection() {
+  const flash = $('connect-flash');
+  flash.dataset.count = String(Number(flash.dataset.count || 0) + 1);
+  flash.hidden = false;   // un-hiding restarts the CSS animation
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { flash.hidden = true; }, 1200);
+  // Haptics where the browser allows them: Android Chrome, after the person has touched the page.
+  // (iOS has no Vibration API.)
+  if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([40, 60, 40]);
+}
+
 function onOpen({ channel, pc }) {
   connection = { channel, pc, peerVersion: null };
   scanner?.stop();
+  celebrateConnection();
   $('view-pair').hidden = true;
   $('view-connected').hidden = false;
   showLinkState('connected');
@@ -336,11 +361,18 @@ $('debug').addEventListener('toggle', () => {
 onLogEntry(entry => { if ($('debug').open) appendLog(entry); });
 
 $('copy-log').addEventListener('click', async () => {
+  const button = $('copy-log');
+  const say = text => {
+    button.textContent = text;
+    setTimeout(() => { button.textContent = 'Copy log'; }, 1500);
+  };
+  if (!navigator.clipboard?.writeText) return say('Not available');
   try {
-    await navigator.clipboard?.writeText(logAsText());
-    $('copy-log').textContent = 'Copied';
-    setTimeout(() => { $('copy-log').textContent = 'Copy log'; }, 1500);
-  } catch { /* clipboard unavailable */ }
+    await navigator.clipboard.writeText(logAsText());
+    say('Copied');
+  } catch {
+    say('Copy failed');
+  }
 });
 $('clear-log').addEventListener('click', () => { clearLog(); logView.replaceChildren(); });
 

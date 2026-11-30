@@ -134,9 +134,13 @@ export class PairingSession extends EventTarget {
   }
 
   #closePc() {
-    this.#pc?.close();
+    const pc = this.#pc;
     this.#pc = null;
     this.#channel = null;
+    if (!pc) return;
+    pc.close();
+    // close() fires no events (by spec), so wake waitForGathering() on this connection ourselves.
+    pc.dispatchEvent(new Event('signalingstatechange'));
   }
 
   #publish(bytes, kind, pc) {

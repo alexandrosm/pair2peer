@@ -55,7 +55,9 @@ export class Scanner {
     }
     this.#stream = stream;
     this.#video.srcObject = stream;
-    this.#video.classList.toggle('mirrored', facing === 'user');
+    // Mirror front cameras only. Desktop webcams often report no facingMode: assume front.
+    const actual = stream.getVideoTracks()[0]?.getSettings?.().facingMode;
+    this.#video.classList.toggle('mirrored', (actual || facing) === 'user');
     await this.#video.play().catch(() => {});
     if (id !== this.#startId) return;
     this.#schedule(0);
