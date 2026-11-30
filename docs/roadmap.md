@@ -26,10 +26,12 @@ router's internet connection unplugged.
 3. **Persistent identity.** Keep each device's `RTCCertificate` in IndexedDB (it is storable) and
    remember paired peers' fingerprints. Reconnecting then needs no scan at all on the same network,
    or a ~6-byte code otherwise. Mind certificate expiry and storage eviction.
-4. **One scan each in symmetric mode.** Use the derived-credential tier (ICE credentials computed
-   from the fingerprint, as QWBP also does) with one-sided candidates, so the answerer doesn't
-   have to show a second code. Verified in Chrome in the lab; needs checking in Safari and Firefox,
-   because it relies on munging the local description.
+4. **One scan each in symmetric mode.** Built on the `exp/one-scan` branch ([protocol
+   1.1](protocol.md#11-one-scan-each-experimental)): derived offer credentials, a DTLS-passive
+   answerer with its own HKDF-derived credentials, and the offerer finding the answerer as
+   peer-reflexive. Works in Chrome in either scan order, including second scans up to 45 s after
+   the first. Next: Debug → Run self-test on an iPhone and in Firefox, because it relies on
+   rewriting the local description. Merge to master if they support it or fall back cleanly.
 5. **`rpc` and `transfer`.** Request/response over the data channel with 64 KB chunks and flow
    control (`bufferedAmountLowThreshold`); bundles as signed manifests plus content-addressed blobs;
    resumable; a phone can serve what it has to another phone.
