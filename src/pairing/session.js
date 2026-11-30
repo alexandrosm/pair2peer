@@ -1,10 +1,13 @@
-// PairingSession: the symmetric two-QR handshake.
+// PairingSession: symmetric QR handshake (1-scan-each on LAN with derived creds, automatic 2-QR fallback).
 //
-// Both devices show an offer and scan each other. When a device scans an offer, the fingerprint
-// rule in roles.js decides whether it answers (it then shows its answer code) or keeps showing its
-// offer and waits to scan the other side's answer. Whoever scans first, both converge on one
-// offerer and one answerer. If a half-finished attempt fails, the session starts over with a fresh
-// offer by itself, so two people holding their phones up to each other just see it connect.
+// On a LAN when both peers support derived ICE credentials (38 B / QR v3, SHA-256):
+//   - The answerer sets a=setup:passive (DTLS server) and keeps its initial QR on screen in phase
+//     'waiting' so it never sends a premature DTLS ClientHello before the offerer has scanned it.
+//   - The offerer synthesizes the answer SDP with a=setup:passive (making itself DTLS client) so
+//     DTLS starts only once both devices have scanned each other, eliminating the DTLS backoff tail
+//     and answer-then-reload stalls.
+//   - A DTLS/data-channel watchdog retries with standard 2-QR (fresh random ICE credentials) if
+//     ICE connects without the data channel opening, preventing any silent hang.
 //
 // Events (CustomEvent, details in brackets):
 //   code   { bytes, kind }   a new code to display ('offer' or 'answer')
@@ -14,12 +17,13 @@
 //   retry  { reason, failures }  an attempt failed before connecting; a new offer is on its way
 //   closed { reason }        an established connection ended
 
-import { encodeSDP, decode, parseSDP, toSDP } from '../codec/sdp-codec-v3.js';
+import { encodeSDP, decode, parseSDP, toSDP, deriveCreds, withDerivedCreds } from '../codec/sdp-codec-v3.js';
 import { sameBytes, shouldAnswer } from './roles.js';
 
 const GATHER_TIMEOUT_MS = 2500;
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 const SLOW_AFTER_MS = 12000;
+const DTLS_WATCHDOG_MS = 5000;
 
 /** One certificate per page, so every code this device shows carries the same fingerprint. */
 export async function makeCertificate() {
@@ -48,9 +52,39 @@ export function waitForGathering(pc, ms = GATHER_TIMEOUT_MS) {
   });
 }
 
+/**
+ * Applies `desc` as the local description, optionally munging derived ICE credentials (saving 21 B,
+ * dropping a typical LAN code from 58 B / QR v4 to 38 B / QR v3) and/or DTLS setup role (`passive`
+ * for 1-scan answerers). Falls back transparently to the original unmunged description on rejection.
+ */
+export async function setLocalWithOptionalDerivedCreds(pc, desc, { useDerived = true, setup = null } = {}) {
+  if (useDerived && desc?.sdp) {
+    try {
+      const { fp } = parseSDP(desc.sdp);
+      const expected = deriveCreds(fp);
+      let sdp = withDerivedCreds(desc.sdp, fp);
+      if (setup) sdp = sdp.replace(/a=setup:\S+/g, `a=setup:${setup}`);
+      await pc.setLocalDescription({ type: desc.type, sdp });
+      const localSdp = pc.localDescription?.sdp || '';
+      const actual = localSdp ? parseSDP(localSdp) : null;
+      const setupOk = !setup || new RegExp(`a=setup:${setup}\\b`).test(localSdp);
+      if (actual && actual.ufrag === expected.ufrag && actual.pwd === expected.pwd && setupOk) {
+        return { derived: true, setupMatched: true };
+      }
+      return { derived: false, setupMatched: false };
+    } catch {
+      // Browser refused local SDP munging; fall back to standard unmunged description below.
+    }
+  }
+  await pc.setLocalDescription(desc);
+  return { derived: false, setupMatched: false };
+}
+
 export class PairingSession extends EventTarget {
   #iceServers;
   #certificate;
+  #derivedSupported;
+  #dtlsWatchdogMs;
   #pc = null;
   #channel = null;
   #phase = 'starting';
@@ -66,13 +100,16 @@ export class PairingSession extends EventTarget {
   #failures = 0;
   #failedPc = null;
   #slowTimer = null;
+  #dtlsTimer = null;
   #queue = Promise.resolve();
   #closed = false;
 
-  constructor({ iceServers = [], certificate = null } = {}) {
+  constructor({ iceServers = [], certificate = null, useDerivedCreds = true, dtlsWatchdogMs = DTLS_WATCHDOG_MS } = {}) {
     super();
     this.#iceServers = iceServers;
     this.#certificate = certificate;
+    this.#derivedSupported = useDerivedCreds;
+    this.#dtlsWatchdogMs = dtlsWatchdogMs;
   }
 
   get phase() { return this.#phase; }
@@ -101,6 +138,7 @@ export class PairingSession extends EventTarget {
   close() {
     this.#closed = true;
     clearTimeout(this.#slowTimer);
+    clearTimeout(this.#dtlsTimer);
     this.#closePc();
     this.#setPhase('closed');
   }
@@ -121,7 +159,25 @@ export class PairingSession extends EventTarget {
     if (phase === this.#phase) return;
     this.#phase = phase;
     if (phase !== 'connecting') clearTimeout(this.#slowTimer);
+    if (phase === 'connected' || phase === 'closed') clearTimeout(this.#dtlsTimer);
     this.#emit('phase', { phase });
+  }
+
+  #startSlowTimer() {
+    clearTimeout(this.#slowTimer);
+    this.#slowTimer = setTimeout(() => { if (this.#phase === 'connecting') this.#emit('slow'); }, SLOW_AFTER_MS);
+  }
+
+  // If ICE reaches connected/completed (or we're in 'connecting') but DTLS never opens the data
+  // channel, trigger a clean retry (which falls back to 2-QR with fresh random ICE credentials).
+  #armDtlsWatchdog(pc) {
+    clearTimeout(this.#dtlsTimer);
+    if (!this.#dtlsWatchdogMs) return;
+    this.#dtlsTimer = setTimeout(() => {
+      if (pc === this.#pc && !this.#closed && this.#phase !== 'connected' && this.#phase !== 'interrupted') {
+        this.#fail('DTLS handshake timed out');
+      }
+    }, this.#dtlsWatchdogMs);
   }
 
   #newPc() {
@@ -134,6 +190,7 @@ export class PairingSession extends EventTarget {
   }
 
   #closePc() {
+    clearTimeout(this.#dtlsTimer);
     const pc = this.#pc;
     this.#pc = null;
     this.#channel = null;
@@ -150,9 +207,20 @@ export class PairingSession extends EventTarget {
     this.#emit('code', { bytes, kind });
   }
 
+  #shouldUseDerived() {
+    // On retry (#failures > 0), fall back to fresh random ICE credentials so stale packets from a
+    // prior connection can never tangle with the new attempt.
+    return this.#derivedSupported && this.#failures === 0;
+  }
+
+  #canSingleScan(peerInfo, localDerived = this.#shouldUseDerived()) {
+    return localDerived && peerInfo.derived && this.#iceServers.length === 0 && this.#failures === 0;
+  }
+
   #watchChannel(pc, dc) {
     dc.addEventListener('open', () => {
       if (pc !== this.#pc || this.#closed) return;
+      clearTimeout(this.#dtlsTimer);
       this.#channel = dc;
       this.#failures = 0;
       this.#setPhase('connected');
@@ -171,12 +239,14 @@ export class PairingSession extends EventTarget {
     else if (state === 'failed' || state === 'closed') this.#fail(`connection ${state}`);
   }
 
-  // Fallback for browsers where iceConnectionState reports failure/interruption before connectionState.
+  // Fallback for browsers where iceConnectionState reports failure/interruption before connectionState,
+  // and DTLS watchdog trigger when ICE connects while the data channel has not opened yet.
   #onIceConnectionState(pc) {
     if (pc !== this.#pc || this.#closed) return;
     const state = pc.iceConnectionState;
     if (state === 'disconnected' && this.#phase === 'connected') this.#setPhase('interrupted');
     else if ((state === 'connected' || state === 'completed') && this.#phase === 'interrupted') this.#setPhase('connected');
+    else if ((state === 'connected' || state === 'completed') && this.#phase === 'connecting') this.#armDtlsWatchdog(pc);
     else if (state === 'failed') this.#fail('ICE connection failed');
   }
 
@@ -217,15 +287,19 @@ export class PairingSession extends EventTarget {
     this.#setPhase('starting');
     const pc = this.#pc = this.#newPc();
     this.#watchChannel(pc, pc.createDataChannel('pair2peer'));
+    let derived = false;
     try {
-      await pc.setLocalDescription(await pc.createOffer());
+      const offer = await pc.createOffer();
+      const useDerived = this.#shouldUseDerived();
+      ({ derived } = await setLocalWithOptionalDerivedCreds(pc, offer, { useDerived }));
+      if (useDerived && !derived) this.#derivedSupported = false;
       await waitForGathering(pc);
     } catch (err) {
       if (this.#closed || pc !== this.#pc) return;
       throw err;
     }
     if (this.#closed || pc !== this.#pc || !pc.localDescription?.sdp) return;
-    this.#publish(encodeSDP(pc.localDescription.sdp, 'offer'), 'offer', pc);
+    this.#publish(encodeSDP(pc.localDescription.sdp, 'offer', { derived }), 'offer', pc);
     this.#setPhase('offering');
   }
 
@@ -243,7 +317,7 @@ export class PairingSession extends EventTarget {
   }
 
   async #onOffer(info, bytes) {
-    if (sameBytes(bytes, this.#answered)) return { result: 'duplicate' };
+    if (sameBytes(bytes, this.#answered) || sameBytes(bytes, this.#appliedAnswer)) return { result: 'duplicate' };
     if (!shouldAnswer(this.#fp, info.fp)) {
       // They have the smaller fingerprint, so they will answer our offer.
       if (this.#pc?.signalingState !== 'have-local-offer') {
@@ -251,9 +325,29 @@ export class PairingSession extends EventTarget {
         // offer we already used. Put up a fresh offer for them to answer.
         this.#resetAttempt();
         await this.#makeOffer();
-      } else if (this.#phase === 'offering') {
-        this.#setPhase('waiting');
+        return { result: 'waiting' };
       }
+      // 1-scan-each fast path: on a LAN with derived ICE credentials, synthesize the answer with
+      // a=setup:passive (so this offerer initiates DTLS only after scanning the peer).
+      if (this.#canSingleScan(info)) {
+        const pc = this.#pc;
+        this.#role = 'offerer';
+        this.#peerFp = info.fp;
+        this.#appliedAnswer = bytes;
+        try {
+          await pc.setRemoteDescription({ type: 'answer', sdp: toSDP({ ...info, type: 'answer', setup: 'passive' }) });
+        } catch (error) {
+          this.#role = null;
+          this.#peerFp = null;
+          this.#appliedAnswer = null;
+          return { result: 'error', error };
+        }
+        this.#setPhase('connecting');
+        this.#startSlowTimer();
+        if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') this.#armDtlsWatchdog(pc);
+        return { result: 'connecting' };
+      }
+      if (this.#phase === 'offering') this.#setPhase('waiting');
       return { result: 'waiting' };
     }
     this.#closePc();
@@ -263,9 +357,18 @@ export class PairingSession extends EventTarget {
     this.#setPhase('starting');
     const pc = this.#pc = this.#newPc();
     pc.addEventListener('datachannel', e => this.#watchChannel(pc, e.channel));
+    const trySingleScan = this.#canSingleScan(info);
+    let derived = false;
+    let setupMatched = false;
     try {
       await pc.setRemoteDescription({ type: 'offer', sdp: toSDP(info) });
-      await pc.setLocalDescription(await pc.createAnswer());
+      const answer = await pc.createAnswer();
+      const useDerived = this.#shouldUseDerived();
+      ({ derived, setupMatched } = await setLocalWithOptionalDerivedCreds(pc, answer, {
+        useDerived,
+        setup: trySingleScan ? 'passive' : null,
+      }));
+      if (useDerived && !derived) this.#derivedSupported = false;
       await waitForGathering(pc);
     } catch (error) {
       if (!this.#closed && pc === this.#pc) {
@@ -275,7 +378,13 @@ export class PairingSession extends EventTarget {
       return { result: 'error', error };
     }
     if (this.#closed || pc !== this.#pc || !pc.localDescription?.sdp) return { result: 'ignored' };
-    this.#publish(encodeSDP(pc.localDescription.sdp, 'answer'), 'answer', pc);
+    // In 1-scan-each mode, keep our initial QR on screen and show 'waiting' (not 'connecting')
+    // because the other phone may not have scanned us yet.
+    if (trySingleScan && derived && setupMatched) {
+      this.#setPhase('waiting');
+      return { result: 'waiting' };
+    }
+    this.#publish(encodeSDP(pc.localDescription.sdp, 'answer', { derived }), 'answer', pc);
     // Stay in 'answered' until the channel opens: ICE checks start right away on this side, but
     // nothing can connect until the other device has scanned the answer.
     this.#setPhase('answered');
@@ -311,8 +420,8 @@ export class PairingSession extends EventTarget {
       return { result: 'error', error };
     }
     this.#setPhase('connecting');
-    clearTimeout(this.#slowTimer);
-    this.#slowTimer = setTimeout(() => { if (this.#phase === 'connecting') this.#emit('slow'); }, SLOW_AFTER_MS);
+    this.#startSlowTimer();
+    if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') this.#armDtlsWatchdog(pc);
     return { result: 'connecting' };
   }
 }
