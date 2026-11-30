@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  encodeSDP, encodeInfo, decode, parseSDP, toSDP, selectCandidates, withDerivedCreds, deriveCreds,
+  encodeSDP, encodeInfo, decode, parseSDP, toSDP, selectCandidates, withDerivedCreds, withIceCreds, deriveCreds,
   InvalidCodeError, UnsupportedFormatError, hexToBytes,
 } from '../../src/codec/sdp-codec-v3.js';
 
@@ -62,6 +62,9 @@ test('derived credentials and SHA-1 tiers round trip', () => {
   const d = decode(bytes);
   assert.deepEqual({ ufrag: d.ufrag, pwd: d.pwd }, deriveCreds(fp));
   assert.throws(() => encodeSDP(sdp, 'offer', { derived: true }), /not munged/);
+  assert.equal(munged, withIceCreds(sdp, deriveCreds(fp)));
+  const custom = parseSDP(withIceCreds(sdp, { ufrag: 'abcd', pwd: 'abcdefghijklmnopqrstuvwx' }));
+  assert.deepEqual({ ufrag: custom.ufrag, pwd: custom.pwd }, { ufrag: 'abcd', pwd: 'abcdefghijklmnopqrstuvwx' });
 
   const sha1 = hexToBytes('77:74:2C:1B:4D:3E:9F:00:11:22:33:44:55:66:77:88:99:AA:BF:DE');
   const both = encodeSDP(withDerivedCreds(sdp, sha1), 'answer', { derived: true, sha1, policy: 'none' });

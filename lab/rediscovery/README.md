@@ -8,7 +8,8 @@ The hub listens on a fixed UDP port with ICE credentials derived from its finger
 derived-credential codes do, [protocol](../../docs/protocol.md) 2.2), so a phone that knows the
 fingerprint can reach it at any address. The phone tries its last-known address on a connection of
 its own, and every other address of that /24 as remote host candidates spread over many
-`RTCPeerConnection`s ([`find-hub.js`](find-hub.js)). The stand-in hub
+`RTCPeerConnection`s ([`src/net/find-hub.js`](../../src/net/find-hub.js), shared with the app's
+browser report). The stand-in hub
 ([`stand-in-hub.mjs`](stand-in-hub.mjs)) is an ICE-lite STUN responder, as the Go/Pion hub would be;
 it never completes DTLS, so these numbers are for finding the hub, not for using it.
 
@@ -67,6 +68,8 @@ sudo lab/rediscovery/setup-netns.sh down
 ```
 
 On a real phone: run the stand-in hub on a laptop on the same Wi-Fi and open the link it prints.
+Or open the app's browser report (`…/pair2peer/?test`) and enter the laptop's address under "Hub
+search"; that runs the same search from the live HTTPS site.
 
 ```bash
 npm run lab:hub -- --page 8080            # UDP 4433 for ICE, HTTP 8080 for the page

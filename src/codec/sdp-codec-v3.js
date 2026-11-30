@@ -108,11 +108,15 @@ export function deriveCreds(fpBytes) {
   return { ufrag: b64(fpBytes.slice(0, 3)), pwd: b64(fpBytes.slice(3, 20)) };
 }
 
+// Rewrites every ICE ufrag and password in an SDP. Call before setLocalDescription.
+export function withIceCreds(sdp, { ufrag, pwd }) {
+  return sdp.replace(/a=ice-ufrag:\S+/g, `a=ice-ufrag:${ufrag}`).replace(/a=ice-pwd:\S+/g, `a=ice-pwd:${pwd}`);
+}
+
 // Call on the SDP from createOffer()/createAnswer() BEFORE setLocalDescription.
 // fpBytes = the fingerprint bytes you will transmit (sha-256 from the SDP, or your cert's sha-1).
 export function withDerivedCreds(sdp, fpBytes) {
-  const { ufrag, pwd } = deriveCreds(fpBytes);
-  return sdp.replace(/a=ice-ufrag:\S+/g, `a=ice-ufrag:${ufrag}`).replace(/a=ice-pwd:\S+/g, `a=ice-pwd:${pwd}`);
+  return withIceCreds(sdp, deriveCreds(fpBytes));
 }
 
 // ---------- candidate selection ----------
@@ -291,7 +295,7 @@ export function decode(input) {
 
 // ---------- rebuild SDP (a minimal data-channel template browsers accept) ----------
 
-export function toSDP({ type, ufrag, pwd, fpAlg, fp, cands }) {
+export function toSDP({ type, ufrag, pwd, fpAlg, fp, cands, setup }) {
   const prio = { host: 2122260223, srflx: 1686052607, relay: 41885439 };
   const lines = [
     'v=0', `o=- ${Date.now()} 2 IN IP4 127.0.0.1`, 's=-', 't=0 0',
@@ -299,7 +303,7 @@ export function toSDP({ type, ufrag, pwd, fpAlg, fp, cands }) {
     'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'c=IN IP4 0.0.0.0',
     `a=ice-ufrag:${ufrag}`, `a=ice-pwd:${pwd}`, 'a=ice-options:trickle',
     `a=fingerprint:${fpAlg} ${bytesToFp(fp)}`,
-    `a=setup:${type === 'answer' ? 'active' : 'actpass'}`,
+    `a=setup:${setup || (type === 'answer' ? 'active' : 'actpass')}`,
     'a=mid:0', 'a=sctp-port:5000', 'a=max-message-size:262144',
   ];
   cands.forEach((c, i) => {

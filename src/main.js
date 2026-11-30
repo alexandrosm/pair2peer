@@ -5,6 +5,7 @@ import './app.css';
 import { installLogCapture, onLogEntry, logEntries, clearLog, logAsText, formatEntry } from './debug/log.js';
 import { VERSION, COMMIT, BUILD_DATE, DEV } from './build-info.js';
 import { loadSettings, saveSettings, iceServersFor } from './settings.js';
+import { EXPERIMENTS, loadFlags, saveFlags, describeFlags } from './flags.js';
 import { PairingSession, makeCertificate } from './pairing/session.js';
 import { checkCode } from './pairing/check-code.js';
 import { Scanner } from './qr/scanner.js';
@@ -22,6 +23,9 @@ installLogCapture();
 
 const $ = id => document.getElementById(id);
 const settings = loadSettings();
+const flags = loadFlags();
+const params = new URLSearchParams(location.search);
+const testMode = params.has('test');   // ?test: the browser report instead of pairing
 const certificate = makeCertificate();
 
 let session = null;
@@ -125,7 +129,12 @@ async function startPairing(note = '') {
   const problem = await startCamera();
   const cert = await certificate;
   if (gen !== generation) return;
-  const s = session = new PairingSession({ iceServers: iceServersFor(settings), certificate: cert });
+  // Experiments stay out of the way unless flagged: with one-scan off, pairing is the two-code flow,
+  // with no DTLS watchdog, exactly as before the experiment existed.
+  const oneScan = flags.has('one-scan');
+  const s = session = new PairingSession({
+    iceServers: iceServersFor(settings), certificate: cert, useDerivedCreds: oneScan, dtlsWatchdogMs: oneScan ? undefined : 0,
+  });
   s.addEventListener('code', e => { if (s === session) drawCode(e.detail.bytes, e.detail.kind); });
   s.addEventListener('phase', e => {
     if (s !== session) return;
@@ -134,8 +143,10 @@ async function startPairing(note = '') {
     else showPhase();
   });
   s.addEventListener('open', e => { if (s === session) onOpen(e.detail); });
-  s.addEventListener('slow', () => {
-    if (s === session) setStatus('Still connecting… Both devices need to be on the same network; guest Wi-Fi often keeps devices apart.', 'warn', 10000);
+  s.addEventListener('slow', e => {
+    if (s !== session) return;
+    if (e.detail?.stage === 'waiting') setStatus('Still waiting. Make sure their camera can see your code, and that both phones are on the same Wi-Fi.', 'warn', 10000);
+    else setStatus('Still connecting… Both devices need to be on the same network; guest Wi-Fi often keeps devices apart.', 'warn', 10000);
   });
   s.addEventListener('retry', e => {
     if (s !== session) return;
@@ -344,6 +355,79 @@ $('public-stun').addEventListener('change', () => {
   else startPairing('Network setting changed, so here is a new code.');
 });
 
+// ---------- experiments ----------
+
+function showFlags() {
+  const on = describeFlags(flags);
+  $('flags-badge').hidden = !on;
+  $('flags-badge').textContent = on ? `Experiments on: ${on}` : '';
+}
+
+$('experiment-list').replaceChildren(...Object.entries(EXPERIMENTS).map(([name, { label, about }]) => {
+  const wrap = document.createElement('div');
+  wrap.className = 'experiment';
+  wrap.innerHTML = '<label class="toggle"><input type="checkbox"><span></span></label><p class="fine"></p>';
+  const box = wrap.querySelector('input');
+  box.checked = flags.has(name);
+  box.dataset.flag = name;
+  wrap.querySelector('span').textContent = label;
+  wrap.querySelector('p').textContent = about;
+  box.addEventListener('change', () => {
+    if (box.checked) flags.add(name); else flags.delete(name);
+    saveFlags(flags);
+    showFlags();
+    if (testMode) return;
+    if (connection) chat.note('The experiment setting applies from the next pairing.');
+    else startPairing('Experiment setting changed, so here is a new code.');
+  });
+  return wrap;
+}));
+showFlags();
+
+// ---------- browser report (?test) ----------
+
+const report = { done: false, text: '' };
+
+async function startReport() {
+  $('view-pair').hidden = true;
+  $('view-connected').hidden = true;
+  $('view-report').hidden = false;
+  const status = (text, tone = 'info') => { $('report-status').textContent = text; $('report-status').dataset.tone = tone; };
+  const show = text => { report.text = text; $('report-text').textContent = text; };
+  const { runReport, runHubSearch } = await import('./debug/report.js');
+  const t0 = performance.now();
+  status('Running the checks…');
+  const result = await runReport({ flags, onProgress: (text, step) => { show(text); status(`Running: ${step}…`); } });
+  show(result.text);
+  report.done = true;
+  status(`Done in ${((performance.now() - t0) / 1000).toFixed(1)} s. Copy the report and paste it in the chat.`, result.failures ? 'warn' : 'ok');
+  console.log(result.text);
+  $('report-copy').disabled = false;
+  if (navigator.share) { $('report-share').hidden = false; $('report-share').disabled = false; }
+
+  $('report-hub-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const address = $('report-hub-address').value.trim();
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) { status('Enter the IPv4 address the stand-in hub printed, like 192.168.1.20.', 'warn'); return; }
+    status(`Searching for the stand-in hub at ${address}…`);
+    show(`${report.text}\n${await runHubSearch(address)}`);
+    status('Done. Copy the report and paste it in the chat.', 'ok');
+  });
+  const hub = params.get('hub');
+  if (hub) { $('report-hub-address').value = hub; $('report-hub').open = true; $('report-hub-form').requestSubmit(); }
+}
+
+$('report-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(report.text);
+    $('report-copy').textContent = 'Copied';
+  } catch {
+    getSelection().selectAllChildren($('report-text'));   // copy by hand
+    $('report-copy').textContent = 'Selected: copy it';
+  }
+});
+$('report-share').addEventListener('click', () => navigator.share({ title: 'pair2peer browser report', text: report.text }).catch(() => {}));
+
 // ---------- debug ----------
 
 const logView = $('log');
@@ -383,16 +467,19 @@ $('run-selftest').addEventListener('click', async () => {
   const { ok, results } = await runSelfTest({ iceServers: iceServersFor(settings) });
   $('selftest-results').replaceChildren(...results.map(r => {
     const li = document.createElement('li');
-    li.className = r.ok ? 'pass' : 'fail';
+    // An optional check that fails isn't an error: pairing just takes two codes instead of one scan each.
+    li.className = r.ok ? 'pass' : (r.optional ? 'na' : 'fail');
     li.textContent = `${r.name}: ${r.detail}`;
     return li;
   }));
-  console.log(`Self-test ${ok ? 'passed' : 'FAILED'}:`, results);
+  const oneScan = results.filter(r => r.optional);
+  const oneScanNote = oneScan.length ? `; one-scan pairing ${oneScan.every(r => r.ok) ? 'works' : 'unavailable, so two codes'}` : '';
+  console.log(`Self-test ${ok ? 'passed' : 'FAILED'}${oneScanNote} (${navigator.userAgent}):`, results);
   button.disabled = false;
   button.textContent = 'Run self-test';
 });
 
-if (new URLSearchParams(location.search).has('debug')) $('debug').open = true;
+if (params.has('debug')) $('debug').open = true;
 
 // ---------- page lifecycle ----------
 
@@ -444,7 +531,17 @@ window.pair2peer = {
   diagnostics: () => (connection ? collectDiagnostics(connection.pc) : null),
   selfTest: () => runSelfTest({ iceServers: iceServersFor(settings) }),
   get wakeLock() { return wakeLock; },
+  get flags() { return [...flags]; },
+  report,
 };
 
-keepAwake();
-startPairing();
+if (testMode) {
+  startReport().catch(err => {
+    console.error('Browser report failed:', err);
+    $('report-status').textContent = `The report stopped: ${err?.message || err}`;
+    $('report-status').dataset.tone = 'error';
+  });
+} else {
+  keepAwake();
+  startPairing();
+}

@@ -36,18 +36,20 @@ router's internet connection unplugged.
 5. **Persistent identity.** Keep each device's `RTCCertificate` in IndexedDB (it is storable) and
    remember paired peers' fingerprints. Reconnecting then needs no scan at all on the same network,
    or a ~6-byte code otherwise. Mind certificate expiry and storage eviction.
-6. **One scan each in symmetric mode.** Use the derived-credential tier (ICE credentials computed
-   from the fingerprint, as QWBP also does) with one-sided candidates, so the answerer doesn't
-   have to show a second code. Verified in Chrome in the lab; needs checking in Safari and Firefox,
-   because it relies on munging the local description.
+6. **One scan each in symmetric mode.** On master behind the `one-scan` experiment flag ([protocol
+   1.1](protocol.md#11-one-scan-each-experimental)): derived offer credentials, a DTLS-passive
+   answerer with its own HKDF-derived credentials, and the offerer finding the answerer as
+   peer-reflexive. Works in Chrome in either scan order, including second scans up to 45 s after
+   the first. Next: the browser report (`?test`) on an iPhone and in Firefox, because it relies on
+   rewriting the local description. Turn it on by default if they support it or fall back cleanly.
 7. **`rpc` and `transfer`.** Request/response over the data channel with 64 KB chunks and flow
    control (`bufferedAmountLowThreshold`); bundles as signed manifests plus content-addressed blobs;
    resumable; a phone can serve what it has to another phone.
 8. **Loader and bootstrap rungs.** The frozen loader page and the hub's setup page that picks a rung
    per device (see the ladder in [design.md](design.md)).
 9. **Cross-browser verification.** Safari (iOS and macOS) and Firefox for: the base flow, the SHA-1
-   and derived-credential tiers, and the rebuilt SDP template. Add a second browser to CI if a
-   headless one can do WebRTC there.
+   and derived-credential tiers, and the rebuilt SDP template. The browser report (`?test`) covers
+   most of it from the live site. Add a second browser to CI if a headless one can do WebRTC there.
 
 ## Later
 

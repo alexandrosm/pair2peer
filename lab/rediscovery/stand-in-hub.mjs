@@ -19,10 +19,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deriveCreds, bytesToFp } from '../../src/codec/sdp-codec-v3.js';
+import { LAB_HUB_FINGERPRINT, LAB_HUB_PORT } from '../../src/net/find-hub.js';
 
-const LAB_FINGERPRINT = Uint8Array.from({ length: 32 }, (_, i) => (i * 37 + 11) & 0xff);
-export const HUB = { ...deriveCreds(LAB_FINGERPRINT), fingerprint: bytesToFp(LAB_FINGERPRINT) };
-export const HUB_PORT = 4433;
+export const HUB = { ...deriveCreds(LAB_HUB_FINGERPRINT), fingerprint: bytesToFp(LAB_HUB_FINGERPRINT) };
+export const HUB_PORT = LAB_HUB_PORT;
 
 const COOKIE = 0x2112a442;
 
@@ -88,18 +88,19 @@ export function startStandInHub({ address, port = HUB_PORT, hub = HUB, log = con
 
 function servePage({ address, port, pagePort }) {
   const dir = path.dirname(fileURLToPath(import.meta.url));
-  const files = { '/phone.html': 'text/html', '/find-hub.js': 'text/javascript' };
+  const files = { '/phone.html': ['text/html', path.join(dir, 'phone.html')], '/find-hub.js': ['text/javascript', path.join(dir, '../../src/net/find-hub.js')] };
   const query = new URLSearchParams({ hub: address, port, ufrag: HUB.ufrag, pwd: HUB.pwd, fp: HUB.fingerprint });
   http.createServer((req, res) => {
     const { pathname } = new URL(req.url, 'http://x');
     if (pathname === '/') { res.writeHead(302, { location: `/phone.html?${query}` }).end(); return; }
     if (!files[pathname]) { res.writeHead(404).end(); return; }
-    res.writeHead(200, { 'content-type': files[pathname], 'cache-control': 'no-store' });
-    fs.createReadStream(path.join(dir, pathname.slice(1))).pipe(res);
+    const [type, file] = files[pathname];
+    res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
+    fs.createReadStream(file).pipe(res);
   }).listen(pagePort, address, () => console.log(`phone test page: http://${address}:${pagePort}/`));
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const arg = name => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : undefined; };
   const address = arg('address') || Object.values(os.networkInterfaces()).flat().find(i => i.family === 'IPv4' && !i.internal)?.address;
   const port = Number(arg('port') || HUB_PORT);

@@ -1,0 +1,316 @@
+// The browser report (?test): what pair2peer needs from this browser, checked on this device and
+// written up as plain text to copy or share. Each section answers a question on the roadmap: can
+// it pair, can it do one scan each, how fast could it find the hub, can it remember a pairing,
+// which permissions apply, and which camera and feedback features it has.
+//
+// Everything runs on the device: connections to itself, and checks sent to ports on its own address
+// that nothing listens on. Only the optional hub search sends packets to the local network.
+
+import { VERSION, COMMIT } from '../build-info.js';
+import { runSelfTest } from './selftest.js';
+import { oneScanAnswerCreds } from '../pairing/session.js';
+import { deriveCreds, bytesToFp } from '../codec/sdp-codec-v3.js';
+import { describeFlags } from '../flags.js';
+import { findHub, searchOrder, LAB_HUB_FINGERPRINT, LAB_HUB_PORT } from '../net/find-hub.js';
+
+const MARK = { ok: ' ok ', no: ' no ', fail: 'FAIL', info: '    ' };
+const fmt = (mark, name, detail) => `  ${MARK[mark]}  ${name}${detail ? `: ${detail}` : ''}`;
+const errName = err => err?.name && err.name !== 'Error' ? `${err.name}${err.message ? `: ${err.message}` : ''}` : (err?.message || String(err));
+const yes = v => (v ? 'yes' : 'no');
+const ifaces = n => `${n} interface${n === 1 ? '' : 's'}`;
+const rowName = name => { const n = name.replace(/^One-scan:?\s*/, '') || 'One scan each'; return n[0].toUpperCase() + n.slice(1); };
+
+function withTimeout(promise, ms, what) {
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} within ${ms / 1000} s`)), ms); });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function permission(name) {
+  try { return (await navigator.permissions.query({ name })).state; } catch { return 'not supported'; }
+}
+
+// Two connections on this page, connected to each other with trickled candidates.
+async function selfConnect(config = {}, timeoutMs = 10000) {
+  const a = new RTCPeerConnection(config);
+  const b = new RTCPeerConnection();
+  try {
+    const channel = a.createDataChannel('report');
+    const got = new Promise(resolve => { b.ondatachannel = e => { e.channel.onmessage = m => resolve(m.data); }; });
+    channel.onopen = () => channel.send('ping');
+    a.onicecandidate = e => { if (e.candidate) b.addIceCandidate(e.candidate).catch(() => {}); };
+    b.onicecandidate = e => { if (e.candidate) a.addIceCandidate(e.candidate).catch(() => {}); };
+    await a.setLocalDescription(await a.createOffer());
+    await b.setRemoteDescription(a.localDescription);
+    await b.setLocalDescription(await b.createAnswer());
+    await a.setRemoteDescription(b.localDescription);
+    if ((await withTimeout(got, timeoutMs, 'no connection')) !== 'ping') throw new Error('wrong data received');
+    return a.localDescription.sdp;
+  } finally {
+    a.close();
+    b.close();
+  }
+}
+
+const sdpFingerprint = sdp => /a=fingerprint:\S+ (\S+)/.exec(sdp)?.[1]?.toUpperCase() ?? null;
+
+// How often this browser sends connectivity checks, which sets how long a hub search takes. One
+// connection to itself is timed twice: once plainly, once with `silent` extra candidates ranked
+// first that point at ports on its own address where nothing listens. The other side gets no
+// candidates of ours, so it can only answer our checks, never jump the queue with its own. Nothing
+// waits for ICE gathering to finish (without camera permission it can take seconds): the first host
+// candidate of the answering side is all this needs.
+function firstHostCandidate(pc, timeoutMs) {
+  const match = text => /candidate:\S+ 1 udp \d+ (\S+) (\d+) typ host/i.exec(text || '');
+  const inSdp = (pc.localDescription?.sdp || '').split('\r\n').map(match).find(Boolean);
+  if (inSdp) return Promise.resolve(inSdp);
+  return new Promise((resolve, reject) => {
+    const done = (fn, value) => { clearTimeout(timer); pc.removeEventListener('icecandidate', on); fn(value); };
+    const on = e => { const m = match(e.candidate?.candidate); if (m) done(resolve, m); };
+    const timer = setTimeout(() => done(reject, new Error('no host candidate to measure against')), timeoutMs);
+    pc.addEventListener('icecandidate', on);
+  });
+}
+
+async function connectWithSilent(silent, timeoutMs = 20000) {
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  try {
+    a.createDataChannel('pacing');
+    await a.setLocalDescription(await a.createOffer());
+    const offer = a.localDescription.sdp.split('\r\n').filter(l => !l.startsWith('a=candidate:')).join('\r\n');
+    await b.setRemoteDescription({ type: 'offer', sdp: offer });
+    await b.setLocalDescription(await b.createAnswer());
+    const [, address, port] = await firstHostCandidate(b, 5000);
+    // Ports 20000+ are below every common ephemeral range, so nothing should be listening there.
+    const prio = j => 126 * 2 ** 24 + ((65535 - j) << 8) + 255;
+    const candidates = [
+      ...Array.from({ length: silent }, (_, j) => `a=candidate:s${j} 1 udp ${prio(j)} ${address} ${20000 + j} typ host`),
+      `a=candidate:r0 1 udp ${prio(silent)} ${address} ${port} typ host`,
+    ];
+    const answer = b.localDescription.sdp.split('\r\n').filter(l => l && !l.startsWith('a=candidate:') && l !== 'a=end-of-candidates');
+    const t0 = performance.now();
+    const connected = new Promise(resolve => a.addEventListener('iceconnectionstatechange', () => {
+      if (a.iceConnectionState === 'connected' || a.iceConnectionState === 'completed') resolve();
+    }));
+    await a.setRemoteDescription({ type: 'answer', sdp: [...answer, ...candidates].join('\r\n') + '\r\n' });
+    await withTimeout(connected, timeoutMs, 'no connection');
+    const ms = performance.now() - t0;
+    const hosts = [...(await a.getStats()).values()].filter(s => s.type === 'local-candidate' && /udp/i.test(s.protocol || '') && s.candidateType === 'host');
+    return { ms, interfaces: hosts.length, hidden: hosts.length > 0 && hosts.every(h => !h.address || /\.local$/i.test(h.address)) };
+  } finally {
+    a.close();
+    b.close();
+  }
+}
+
+export async function measurePacing(silent = 16) {
+  const base = await connectWithSilent(0);
+  const loaded = await connectWithSilent(silent);
+  const perCheck = (loaded.ms - base.ms) / silent;
+  return { perCheck, measured: perCheck >= 5, interfaces: loaded.interfaces, hidden: loaded.hidden };
+}
+
+function connectionLimit(max) {
+  const pcs = [];
+  try {
+    for (let i = 0; i < max; i++) pcs.push(new RTCPeerConnection());
+    return { opened: max, error: null };
+  } catch (err) {
+    return { opened: pcs.length, error: err?.name || String(err) };
+  } finally {
+    for (const pc of pcs) pc.close();
+  }
+}
+
+const idb = request => new Promise((resolve, reject) => {
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+
+// Remembering a pairing needs this device's certificate to survive in storage, private key included.
+async function certificateCheck() {
+  const asked = 365;
+  const cert = await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256', expires: asked * 864e5 });
+  const days = Math.round((cert.expires - Date.now()) / 864e5);
+  const valid = `valid for ${days} days (asked for ${asked})`;
+  if (!globalThis.indexedDB) return ['no', `no IndexedDB; a new certificate is ${valid}`];
+  const name = 'pair2peer-browser-report';
+  let restored;
+  try {
+    const open = indexedDB.open(name, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('certs');
+    const db = await idb(open);
+    try {
+      await idb(db.transaction('certs', 'readwrite').objectStore('certs').put(cert, 'test'));
+      restored = await idb(db.transaction('certs').objectStore('certs').get('test'));
+    } finally {
+      db.close();
+    }
+  } catch (err) {
+    return ['no', `can't be stored (${errName(err)}), so a reload would forget every pairing`];
+  } finally {
+    indexedDB.deleteDatabase(name);
+  }
+  if (!(restored instanceof RTCCertificate)) return ['no', 'came back from storage as something other than a certificate'];
+  const original = new RTCPeerConnection({ certificates: [cert] });
+  original.createDataChannel('fp');
+  const fp = sdpFingerprint((await original.createOffer()).sdp);
+  original.close();
+  const usedFp = sdpFingerprint(await selfConnect({ certificates: [restored] }));   // proves the private key came back
+  if (!fp || usedFp !== fp) return ['fail', 'the restored certificate connected with a different fingerprint'];
+  return ['ok', `stored, read back and connected with it; ${valid}`];
+}
+
+function header(flags) {
+  const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+  return [
+    'pair2peer browser report',
+    `${VERSION} (${COMMIT}) · ${now} UTC · experiments: ${describeFlags(flags) || 'none'}`,
+    navigator.userAgent,
+    `${screen.width}×${screen.height} @${devicePixelRatio}x · ${navigator.language} · ${location.origin}${location.pathname}`,
+  ];
+}
+
+export async function runReport({ flags = new Set(), onProgress = () => {} } = {}) {
+  const lines = header(flags);
+  const facts = {};
+  let failures = 0;
+  const add = (mark, name, detail) => { if (mark === 'fail') failures++; lines.push(fmt(mark, name, detail)); };
+  const section = async (title, fn) => {
+    lines.push('', title);
+    onProgress(lines.join('\n'), title.toLowerCase());
+    try { await fn(); } catch (err) { add('fail', 'stopped', errName(err)); }
+  };
+
+  await section('Pairing', async () => {
+    const { results } = await runSelfTest({ oneScan: true });
+    const required = results.filter(r => !r.optional);
+    for (const r of required) add(r.ok ? 'ok' : 'fail', r.name, r.detail);
+    facts.pairing = required.length === 3 && required.every(r => r.ok);
+    facts.oneScanRows = results.filter(r => r.optional);
+  });
+
+  await section('One scan each', async () => {
+    const rows = facts.oneScanRows || [];
+    for (const r of rows) add(r.ok ? 'ok' : 'no', rowName(r.name), r.detail);
+    facts.oneScan = rows.length > 0 && rows.every(r => r.ok);
+    if (globalThis.crypto?.subtle) {
+      const creds = await oneScanAnswerCreds(Uint8Array.from({ length: 32 }, (_, i) => i));
+      const right = creds.ufrag === '2UcX' && creds.pwd === 'EKvGMXLCf8VVKx5nNkhQjEQ';
+      add(right ? 'ok' : 'fail', 'Answer credentials (HKDF test vector)', right ? 'match' : `got ${creds.ufrag}/${creds.pwd}`);
+    }
+    add('info', 'Flag on this device', flags.has('one-scan') ? 'on' : 'off (turn on in Experiments to pair this way)');
+  });
+
+  await section('Permissions', async () => {
+    facts.cameraBefore = await permission('camera');
+    add('info', 'Secure context', yes(globalThis.isSecureContext));
+    add('info', 'crypto.subtle', yes(globalThis.crypto?.subtle));
+    add('info', 'Local network permission', await permission('local-network'));
+    add('info', 'Camera permission', facts.cameraBefore);
+    add('info', 'Home-screen app', yes(matchMedia('(display-mode: standalone)').matches || navigator.standalone === true));
+  });
+
+  await section('Finding the hub', async () => {
+    const already = facts.cameraBefore === 'granted';
+    const p = await measurePacing();
+    facts.pacing = p;
+    add('info', already ? 'Check pacing (camera already allowed)' : 'Check pacing without camera permission',
+      p.measured ? `one check every ${Math.round(p.perCheck)} ms; ${ifaces(p.interfaces)}${p.hidden ? ', addresses hidden' : ''}`
+        : `couldn't measure (${ifaces(p.interfaces)}${p.hidden ? ', addresses hidden' : ''})`);
+    const c = connectionLimit(100);
+    facts.connections = c;
+    add(c.error ? 'no' : 'ok', 'Connections a page can open', c.error ? `stopped at ${c.opened} (${c.error})` : 'at least 100');
+  });
+
+  await section('Camera', async () => {
+    if (!navigator.mediaDevices?.getUserMedia) { add('no', 'Camera', 'not available on this page'); return; }
+    onProgress(lines.join('\n'), 'waiting for camera permission');
+    let stream;
+    try {
+      stream = await withTimeout(navigator.mediaDevices.getUserMedia({ video: true }), 60000, 'no answer to the camera prompt');
+    } catch (err) {
+      add('no', 'Camera', `${errName(err)}; skipped the checks that need it`);
+      return;
+    }
+    try {
+      add('ok', 'Camera', 'allowed');
+      if (facts.cameraBefore !== 'granted') {
+        const p = await measurePacing();
+        facts.pacing = p.measured ? p : facts.pacing;
+        add('info', 'Check pacing with camera allowed', p.measured
+          ? `one check every ${Math.round(p.perCheck)} ms; ${ifaces(p.interfaces)}${p.hidden ? ', addresses hidden' : ''}`
+          : `couldn't measure (${ifaces(p.interfaces)})`);
+      }
+    } finally {
+      for (const t of stream.getTracks()) t.stop();
+    }
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    add('info', 'Cameras', String(cams.length));
+    try {
+      const rear = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: 'environment' } } });
+      for (const t of rear.getTracks()) t.stop();
+      add('ok', 'Rear camera can be chosen', 'yes');
+    } catch (err) {
+      add('no', 'Rear camera can be chosen', err?.name === 'OverconstrainedError' ? 'no rear camera' : errName(err));
+    }
+  });
+
+  await section('Remembered pairings', async () => {
+    const [mark, detail] = await certificateCheck();
+    facts.certificate = mark === 'ok';
+    add(mark, 'Certificate in IndexedDB', detail);
+    const persisted = await navigator.storage?.persisted?.();
+    const estimate = await navigator.storage?.estimate?.().catch(() => null);
+    add('info', 'Persistent storage', `${persisted === undefined ? 'not supported' : persisted ? 'granted' : 'not granted yet'}${estimate?.quota ? `; quota ${Math.round(estimate.quota / 1048576)} MB` : ''}`);
+  });
+
+  await section('Feedback and sharing', async () => {
+    let qr = 'no';
+    if ('BarcodeDetector' in globalThis) {
+      try { qr = (await globalThis.BarcodeDetector.getSupportedFormats()).includes('qr_code') ? 'yes' : 'no QR format'; } catch (err) { qr = errName(err); }
+    }
+    add('info', 'Built-in QR detection (BarcodeDetector)', qr);
+    add('info', 'Vibration', yes('vibrate' in navigator));
+    let wake = 'no';
+    if (navigator.wakeLock) {
+      try { await (await navigator.wakeLock.request('screen')).release(); wake = 'yes'; } catch (err) { wake = `no (${errName(err)})`; }
+    }
+    add('info', 'Keep screen on (Wake Lock)', wake);
+    let files = false;
+    try { files = !!navigator.canShare?.({ files: [new File(['x'], 'x.txt', { type: 'text/plain' })] }); } catch { files = false; }
+    add('info', 'Share sheet', navigator.share ? `yes; files ${yes(files)}` : 'no');
+  });
+
+  lines.push('', 'Summary');
+  lines.push(`  Pairing: ${facts.pairing ? 'works' : 'FAILED, see above'}`);
+  const firstNo = (facts.oneScanRows || []).find(r => !r.ok);
+  lines.push(`  One scan each: ${facts.oneScan ? 'works here' : `not here (${firstNo ? rowName(firstNo.name).toLowerCase() : 'not checked'}), so pairing uses two codes`}`);
+  const p = facts.pacing;
+  if (p?.measured) {
+    const whole = (253 * p.perCheck * Math.max(1, p.interfaces)) / 32 / 1000;
+    lines.push(`  Hub search: about ${whole.toFixed(1)} s for a whole /24 with 32 connections (${Math.round(p.perCheck)} ms per check, ${ifaces(p.interfaces)})`);
+  }
+  lines.push(`  Remembered pairings: ${facts.certificate ? 'a certificate can be stored and reused' : 'not possible here yet'}`);
+  return { text: lines.join('\n'), failures };
+}
+
+// An optional real search for the lab's stand-in hub (npm run lab:hub on a computer on this Wi-Fi).
+export async function runHubSearch(address) {
+  const hub = { ...deriveCreds(LAB_HUB_FINGERPRINT), fingerprint: bytesToFp(LAB_HUB_FINGERPRINT) };
+  const out = ['', `Hub search (stand-in hub at ${address}, UDP ${LAB_HUB_PORT})`];
+  const describe = r => `${r.address ? `found in ${r.ms} ms` : `not found within ${(r.ms / 1000).toFixed(1)} s`}; ${r.connections} connections${r.interfaces ? `, ${ifaces(r.interfaces)}` : ''}`;
+  const first = await findHub({ addresses: searchOrder(address), port: LAB_HUB_PORT, hub, connections: 32, firstOnItsOwn: true, timeoutMs: 8000 });
+  out.push(fmt(first.address ? 'ok' : 'no', 'Last-known address right', first.address ? describe(first) : `${describe(first)}. Is the stand-in hub running, on this Wi-Fi, with UDP ${LAB_HUB_PORT} allowed?`));
+  if (!first.address) return out.join('\n');
+  // Worst case: pretend the hub used to be 77 addresses away, so its real address is tried last.
+  const [p1, p2, p3, last] = address.split('.');
+  const pretend = `${p1}.${p2}.${p3}.${((Number(last) + 76) % 254) + 1}`;
+  const addresses = [...searchOrder(pretend, [address]), address];
+  for (const connections of [32, 64]) {
+    const r = await findHub({ addresses, port: LAB_HUB_PORT, hub, connections, firstOnItsOwn: false, timeoutMs: 40000 });
+    out.push(fmt(r.address ? 'ok' : 'no', `Hub tried last of ${addresses.length}`, describe(r)));
+  }
+  return out.join('\n');
+}
