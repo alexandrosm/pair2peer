@@ -11,7 +11,7 @@ import { Scanner } from './qr/scanner.js';
 import { renderQR } from './qr/render.js';
 import { codeToText, textToCode } from './codec/text.js';
 import { bytesToFp } from './codec/sdp-codec-v3.js';
-import { encodeMessage, decodeMessage } from './net/protocol.js';
+import { MAX_MESSAGE_BYTES, encodeMessage, decodeMessage, utf8ByteLength } from './net/protocol.js';
 import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
 import { mountChat } from './apps/chat.js';
 import { mountCanvas } from './apps/canvas.js';
@@ -79,6 +79,7 @@ async function startCamera() {
   if (scanner.running) return null;
   try {
     await scanner.start();
+    updateCameraSwitch();
     return null;
   } catch (err) {
     console.warn('Camera unavailable:', err.name, err.message);
@@ -86,6 +87,16 @@ async function startCamera() {
     return cameraProblem(err);
   }
 }
+
+// The switch button only makes sense with two or more cameras (device labels and the full list
+// are available once camera permission has been granted).
+async function updateCameraSwitch() {
+  try {
+    const cameras = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+    $('switch-camera').hidden = cameras.length < 2;
+  } catch { /* keep the button */ }
+}
+navigator.mediaDevices?.addEventListener?.('devicechange', updateCameraSwitch);
 
 function drawCode(bytes, kind) {
   const { version, modules } = renderQR($('qr'), bytes);
@@ -133,7 +144,13 @@ async function startPairing(note = '') {
     setStatus(`That attempt didn't connect, so here is a fresh code.${hint}`, 'warn', 6000);
   });
   s.addEventListener('closed', e => { if (s === session) startPairing(`Disconnected: ${e.detail.reason}. Scan again to reconnect.`); });
-  await s.start();
+  try {
+    await s.start();
+  } catch (err) {
+    console.error('Failed to start pairing:', err);
+    if (gen === generation) setStatus(`Couldn't prepare a pairing code (${err?.message || err}).`, 'error');
+    return;
+  }
   if (problem && gen === generation) setStatus(problem, 'warn', 15000);
 }
 
@@ -154,8 +171,18 @@ async function acceptCode(bytes) {
 function send(msg) {
   const ch = connection?.channel;
   if (!ch || ch.readyState !== 'open') return false;
-  ch.send(encodeMessage(msg));
-  return true;
+  const payload = encodeMessage(msg);
+  if (utf8ByteLength(payload) > MAX_MESSAGE_BYTES) {
+    console.warn('Refusing to send oversized message:', msg?.type);
+    return false;
+  }
+  try {
+    ch.send(payload);
+    return true;
+  } catch (err) {
+    console.warn('Failed to send message:', err);
+    return false;
+  }
 }
 
 const chat = mountChat({ list: $('messages'), form: $('chat-form'), input: $('chat-input'), send });
@@ -166,9 +193,23 @@ function showLinkState(phase) {
   $('link-status').textContent = 'Connection interrupted. Waiting for it to come back…';
 }
 
+// Tell both people it worked, even though neither can see their own screen right now.
+let flashTimer = null;
+function celebrateConnection() {
+  const flash = $('connect-flash');
+  flash.dataset.count = String(Number(flash.dataset.count || 0) + 1);
+  flash.hidden = false;   // un-hiding restarts the CSS animation
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { flash.hidden = true; }, 1200);
+  // Haptics where the browser allows them: Android Chrome, after the person has touched the page.
+  // (iOS has no Vibration API.)
+  if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([40, 60, 40]);
+}
+
 function onOpen({ channel, pc }) {
   connection = { channel, pc, peerVersion: null };
   scanner?.stop();
+  celebrateConnection();
   $('view-pair').hidden = true;
   $('view-connected').hidden = false;
   showLinkState('connected');
@@ -192,7 +233,7 @@ function onMessage(data) {
   if (!msg) return;
   if (msg.type === 'hello') {
     const theirs = String(msg.version ?? 'unknown').slice(0, 40);
-    connection.peerVersion = theirs;
+    if (connection) connection.peerVersion = theirs;
     if (theirs !== VERSION && theirs !== 'dev' && VERSION !== 'dev') chat.note(`The other device runs pair2peer ${theirs}; this one runs ${VERSION}.`);
     return;
   }
@@ -201,8 +242,10 @@ function onMessage(data) {
 }
 
 async function refreshDetails() {
-  if (!connection) return;
-  const d = await collectDiagnostics(connection.pc);
+  const conn = connection;
+  if (!conn) return;
+  const d = await collectDiagnostics(conn.pc);
+  if (conn !== connection) return;
   const rows = [
     ['Path', d.path],
     ['Round trip', d.rttMs != null ? `${d.rttMs} ms` : 'measuring…'],
@@ -211,7 +254,7 @@ async function refreshDetails() {
     ['Encryption', [d.dtls?.version, d.dtls?.cipher].filter(Boolean).join(', ') || 'DTLS'],
     ['Outside servers', settings.publicStun ? "Google's STUN server (address discovery only)" : 'none'],
     ['Their fingerprint', session?.peerFingerprint ? `${bytesToFp(session.peerFingerprint).slice(0, 23)}…` : 'unknown'],
-    ['Their app version', connection.peerVersion || 'unknown'],
+    ['Their app version', conn.peerVersion || 'unknown'],
   ];
   $('diagnostics').replaceChildren(...rows.flatMap(([k, v]) => {
     const dt = document.createElement('dt');
@@ -259,15 +302,29 @@ $('paste-form').addEventListener('submit', async event => {
   const result = await acceptCode(bytes);
   if (['answered', 'waiting', 'connecting'].includes(result)) input.value = '';
   if (result === 'answered') setStatus('Got their code. Send them your new code (it changed) and they paste it.', 'info', 15000);
-  if (result === 'waiting') setStatus('Got their code. Now they paste yours.', 'info', 15000);
+  else if (result === 'waiting') setStatus('Got their code. Now they paste yours.', 'info', 15000);
+  else if (result === 'own-code') setStatus("That's your own code. Paste the code from the other device.", 'warn', 4000);
+  else if (result === 'duplicate') setStatus('You already used that code.', 'info', 3000);
 });
 
-for (const [tab, panel] of [['tab-chat', 'panel-chat'], ['tab-draw', 'panel-draw']]) {
-  $(tab).addEventListener('click', () => {
-    for (const [t, p] of [['tab-chat', 'panel-chat'], ['tab-draw', 'panel-draw']]) {
-      $(t).setAttribute('aria-selected', String(t === tab));
-      $(p).hidden = p !== panel;
-    }
+const TABS = [['tab-chat', 'panel-chat'], ['tab-draw', 'panel-draw']];
+function selectTab(tabId, { focus = false } = {}) {
+  for (const [t, p] of TABS) {
+    const active = t === tabId;
+    $(t).setAttribute('aria-selected', String(active));
+    $(t).tabIndex = active ? 0 : -1;
+    $(p).hidden = !active;
+  }
+  if (focus) $(tabId).focus();
+}
+for (const [index, [tab]] of TABS.entries()) {
+  $(tab).tabIndex = index === 0 ? 0 : -1;
+  $(tab).addEventListener('click', () => selectTab(tab));
+  $(tab).addEventListener('keydown', e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const next = (index + (e.key === 'ArrowRight' ? 1 : -1) + TABS.length) % TABS.length;
+    selectTab(TABS[next][0], { focus: true });
   });
 }
 
@@ -303,7 +360,20 @@ $('debug').addEventListener('toggle', () => {
 });
 onLogEntry(entry => { if ($('debug').open) appendLog(entry); });
 
-$('copy-log').addEventListener('click', () => navigator.clipboard?.writeText(logAsText()).catch(() => {}));
+$('copy-log').addEventListener('click', async () => {
+  const button = $('copy-log');
+  const say = text => {
+    button.textContent = text;
+    setTimeout(() => { button.textContent = 'Copy log'; }, 1500);
+  };
+  if (!navigator.clipboard?.writeText) return say('Not available');
+  try {
+    await navigator.clipboard.writeText(logAsText());
+    say('Copied');
+  } catch {
+    say('Copy failed');
+  }
+});
 $('clear-log').addEventListener('click', () => { clearLog(); logView.replaceChildren(); });
 
 $('run-selftest').addEventListener('click', async () => {
@@ -339,7 +409,15 @@ const pwa = DEV ? { applyUpdate() {} } : registerServiceWorker({
 // Keep the screen on while the app is in front: phones held up to each other shouldn't dim.
 let wakeLock = null;
 async function keepAwake() {
-  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { wakeLock = null; }
+  if (wakeLock && !wakeLock.released) return;
+  try {
+    const lock = await navigator.wakeLock?.request('screen');
+    if (!lock) return;
+    wakeLock = lock;
+    lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+  } catch {
+    wakeLock = null;
+  }
 }
 
 document.addEventListener('visibilitychange', () => {

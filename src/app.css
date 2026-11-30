@@ -203,6 +203,27 @@ input:not([type]), input[type="text"] {
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 
+/* A single full-screen flash on connect (one flash, so no photosensitivity concern). */
+.connect-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  background: var(--ok);
+  color: #fff;
+  pointer-events: none;
+  animation: connect-flash 1.2s ease-out forwards;
+}
+@keyframes connect-flash {
+  0% { opacity: 0; }
+  10%, 70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .connect-flash { animation: none; }
+}
+
 /* --- footer --- */
 
 footer { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }

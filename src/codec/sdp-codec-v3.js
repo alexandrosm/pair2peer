@@ -22,12 +22,13 @@
 //     port      first candidate: 16 bits; later ones: 1 = same as previous, 0 + 16 bits
 //   padding     zero bits up to the next byte boundary; nothing after that
 //
-// decode() rejects truncated input, trailing bytes, non-zero padding, port 0 and impossible
-// credential lengths, so a random QR code (a URL, say) is reported as "not a pair2peer code"
-// instead of turning into a broken connection attempt.
+// decode() rejects truncated input, trailing bytes, non-zero padding, port 0, control/whitespace
+// characters in generic credentials, and impossible credential lengths, so a random QR code
+// (a URL, say) is reported as "not a pair2peer code" instead of turning into a broken connection attempt.
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const HEX = '0123456789abcdef';
+const PRINTABLE_TOKEN = /^[\x21-\x7e]+$/;
 
 /** The bytes are not a pair2peer code (or are damaged). */
 export class InvalidCodeError extends Error {
@@ -83,7 +84,9 @@ export function parseSDP(sdp) {
     if (!line.startsWith('a=candidate:')) continue;
     const p = line.slice(12).split(' ');
     if (p.length < 8 || p[2].toLowerCase() !== 'udp') continue;   // TCP candidates add nothing here
-    cands.push({ kind: p[7], addr: p[4], port: +p[5] });
+    const port = Number(p[5]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) continue;
+    cands.push({ kind: p[7], addr: p[4], port });
   }
   return { ufrag, pwd, fpAlg: fpLine[1].toLowerCase(), fp: hexToBytes(fpLine[2]), cands };
 }
@@ -115,7 +118,12 @@ export function withDerivedCreds(sdp, fpBytes) {
 // ---------- candidate selection ----------
 
 const isMdns = a => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.local$/i.test(a);
-const isV4 = a => /^\d+\.\d+\.\d+\.\d+$/.test(a);
+const isV4 = a => {
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(a)) return false;
+  return a.split('.').every(o => Number(o) >= 0 && Number(o) <= 255);
+};
+const isV6 = a => ipv6ToBig(a) !== null;
+const CAND_RANK = { host: 0, srflx: 1, prflx: 1, relay: 2 };
 
 // policy: 'all'  host + srflx + relay (IPv6 only with includeIPv6)
 //         'lan'  host candidates only
@@ -123,12 +131,21 @@ const isV4 = a => /^\d+\.\d+\.\d+\.\d+$/.test(a);
 //                OTHER side sends candidates and both are on the same network.
 export function selectCandidates(cands, { policy = 'all', includeIPv6 = false } = {}) {
   if (policy === 'none') return [];
-  let out = cands.filter(c => isV4(c.addr) || isMdns(c.addr) || (includeIPv6 && c.addr.includes(':')));
+  let out = cands.filter(c =>
+    c && Object.hasOwn(CAND_RANK, c.kind) && Number.isInteger(c.port) && c.port >= 1 && c.port <= 65535 &&
+    (isV4(c.addr) || isMdns(c.addr) || (includeIPv6 && isV6(c.addr))));
   if (policy === 'lan') out = out.filter(c => c.kind === 'host');
   // An mDNS name costs 128 bits; skip it when a real IPv4 host candidate exists.
   if (out.some(c => c.kind === 'host' && isV4(c.addr))) out = out.filter(c => !isMdns(c.addr));
-  const rank = { host: 0, srflx: 1, prflx: 1, relay: 2 };
-  return out.sort((a, b) => rank[a.kind] - rank[b.kind]);
+  // Deduplicate identical candidates so we never waste QR capacity on repeats.
+  const seen = new Set();
+  out = out.filter(c => {
+    const key = `${c.kind}|${c.addr.toLowerCase()}|${c.port}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return out.sort((a, b) => CAND_RANK[a.kind] - CAND_RANK[b.kind]);
 }
 
 // ---------- encode ----------
@@ -144,14 +161,23 @@ function writeAddr(w, addr) {
   } else if (isMdns(addr)) {
     w.write(0b110, 3); w.write(BigInt('0x' + addr.slice(0, 36).replace(/-/g, '')), 128);
   } else {
-    w.write(0b111, 3); w.write(ipv6ToBig(addr), 128);
+    const v6 = ipv6ToBig(addr);
+    if (v6 === null) throw new Error(`invalid IPv6 address: ${addr}`);
+    w.write(0b111, 3); w.write(v6, 128);
   }
 }
 
-function ipv6ToBig(a) {
-  const [head, tail = ''] = a.split('::');
-  const h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];
-  const groups = a.includes('::') ? [...h, ...Array(8 - h.length - t.length).fill('0'), ...t] : h;
+function ipv6ToBig(raw) {
+  if (typeof raw !== 'string' || !raw.includes(':')) return null;
+  const a = raw.split('%')[0];   // strip optional zone index (e.g. fe80::1%eth0)
+  const parts = a.split('::');
+  if (parts.length > 2) return null;
+  const h = parts[0] ? parts[0].split(':') : [];
+  const t = parts[1] ? parts[1].split(':') : [];
+  const groups = parts.length === 2
+    ? (h.length + t.length <= 8 ? [...h, ...Array(8 - h.length - t.length).fill('0'), ...t] : null)
+    : (h.length === 8 ? h : null);
+  if (!groups || !groups.every(g => /^[0-9a-fA-F]{1,4}$/.test(g))) return null;
   return groups.reduce((acc, g) => (acc << 16n) | BigInt(parseInt(g, 16)), 0n);
 }
 
@@ -174,6 +200,9 @@ export function encodeInfo(info, type, { policy = 'all', includeIPv6 = false, de
     // RFC 8839: ufrag 4-256 chars, pwd 22-256 chars. Length 0 would collide with the escape.
     if (info.ufrag.length < 4 || info.ufrag.length > 255 || info.pwd.length < 22 || info.pwd.length > 255) {
       throw new Error('ICE ufrag/pwd length out of range');
+    }
+    if (!PRINTABLE_TOKEN.test(info.ufrag) || !PRINTABLE_TOKEN.test(info.pwd)) {
+      throw new Error('ICE ufrag/pwd contains invalid characters');
     }
     w.write(0b111, 3);
     w.write(info.ufrag.length, 8); w.write(info.pwd.length, 8);
@@ -235,7 +264,12 @@ export function decode(input) {
     if (ul === 0) throw new UnsupportedFormatError(r.read(4));
     const pl = r.read(8);
     if (ul < 4 || pl < 22) throw new InvalidCodeError('ICE credentials too short');
-    for (let i = 0; i < ul + pl; i++) { const ch = String.fromCharCode(r.read(7)); if (i < ul) ufrag += ch; else pwd += ch; }
+    for (let i = 0; i < ul + pl; i++) {
+      const code = r.read(7);
+      if (code < 0x21 || code > 0x7e) throw new InvalidCodeError('invalid character in ICE credentials');
+      const ch = String.fromCharCode(code);
+      if (i < ul) ufrag += ch; else pwd += ch;
+    }
   }
   const fpAlg = r.read(1) ? 'sha-1' : 'sha-256';
   const fp = new Uint8Array(fpAlg === 'sha-1' ? 20 : 32).map(() => r.read(8));
@@ -252,7 +286,7 @@ export function decode(input) {
     prevPort = port;
   }
   r.finish();
-  return { type, ufrag, pwd, fpAlg, fp, cands };
+  return { type, ufrag, pwd, derived, fpAlg, fp, cands };
 }
 
 // ---------- rebuild SDP (a minimal data-channel template browsers accept) ----------
