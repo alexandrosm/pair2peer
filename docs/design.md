@@ -93,7 +93,9 @@ which picks the best rung for that phone:
 | 4 | any browser, guests | A plain HTTP session: works, but no camera, offline cache or install | none |
 
 On every rung, the short code shown on both screens doubles as device approval: "Pixel 8 wants to
-join, code 4F7Q".
+join, code 4F7Q". Scanning the hub's code is a one-way visual channel, which on its own only proves
+the phone reached the hub; comparing the short code is what lets the hub trust the phone (see
+Seeing-Is-Believing in [prior art](prior-art.md#pairing-research)).
 
 **The decisive open test** is rung 1 on an iPhone: a home-screen web app connecting to an ICE-lite
 hub using only data from a QR code.
@@ -124,7 +126,8 @@ search, done entirely with WebRTC:
 5. **Nothing found** means the hub is off or this isn't the same network: fall back to the hub's
    code. The search assumes a /24, which almost every home router uses.
 
-It needs no mDNS (often filtered), no DHCP reservation and no camera permission. With camera
+It needs no mDNS (often filtered), no DHCP reservation and no camera permission. LocalSend, a
+native app, falls back to the same kind of subnet scan over HTTP when its multicast discovery fails. With camera
 permission (the app has it, for scanning) Chrome sends from every interface, cellular included,
 which is why the times above come in pairs. Each search sends one STUN request to every address of
 the /24 on the hub's port, and nothing but the hub answers. Measurements and a phone test page are
