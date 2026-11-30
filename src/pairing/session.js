@@ -26,6 +26,8 @@ const SLOW_AFTER_MS = 12000;
 const DTLS_WATCHDOG_MS = 5000;
 // One-scan: how long after scanning their code to wait before suggesting what to check.
 const WAITING_HINT_MS = 15000;
+// One-scan offerer: how long to wait to be scanned before starting over with two codes.
+const ONE_SCAN_PATIENCE_MS = 60000;
 
 /** One certificate per page, so every code this device shows carries the same fingerprint. */
 export async function makeCertificate() {
@@ -107,6 +109,7 @@ export class PairingSession extends EventTarget {
   #certificate;
   #derivedSupported;
   #dtlsWatchdogMs;
+  #oneScanPatienceMs;
   #pc = null;
   #channel = null;
   #phase = 'starting';
@@ -123,16 +126,21 @@ export class PairingSession extends EventTarget {
   #failedPc = null;
   #slowTimer = null;
   #dtlsTimer = null;
+  #patienceTimer = null;
   #oneScan = false;   // the current attempt is a one-scan attempt (no answer code shown)
   #queue = Promise.resolve();
   #closed = false;
 
-  constructor({ iceServers = [], certificate = null, useDerivedCreds = true, dtlsWatchdogMs = DTLS_WATCHDOG_MS } = {}) {
+  constructor({
+    iceServers = [], certificate = null, useDerivedCreds = true,
+    dtlsWatchdogMs = DTLS_WATCHDOG_MS, oneScanPatienceMs = ONE_SCAN_PATIENCE_MS,
+  } = {}) {
     super();
     this.#iceServers = iceServers;
     this.#certificate = certificate;
     this.#derivedSupported = useDerivedCreds;
     this.#dtlsWatchdogMs = dtlsWatchdogMs;
+    this.#oneScanPatienceMs = oneScanPatienceMs;
   }
 
   get phase() { return this.#phase; }
@@ -200,6 +208,14 @@ export class PairingSession extends EventTarget {
     this.#oneScan = true;
     this.#setPhase('waiting');
     this.#startSlowTimer('waiting');
+    if (this.#role === 'offerer') {
+      // Riding out ICE failure (#waitingToBeScanned) has to end somewhere: if the other phone's
+      // checks never get through, start over with two codes rather than wait forever.
+      clearTimeout(this.#patienceTimer);
+      this.#patienceTimer = setTimeout(() => {
+        if (pc === this.#pc && this.#waitingToBeScanned()) this.#fail(`not scanned within ${this.#oneScanPatienceMs / 1000} s`);
+      }, this.#oneScanPatienceMs);
+    }
     const ice = pc.iceConnectionState;
     if (ice === 'connected' || ice === 'completed') this.#onIceConnectionState(pc);
   }
@@ -227,6 +243,7 @@ export class PairingSession extends EventTarget {
 
   #closePc() {
     clearTimeout(this.#dtlsTimer);
+    clearTimeout(this.#patienceTimer);
     this.#oneScan = false;
     const pc = this.#pc;
     this.#pc = null;
@@ -280,7 +297,8 @@ export class PairingSession extends EventTarget {
   // A one-scan offerer applies the answer as soon as it scans, so its ICE checks go unanswered
   // until the other phone scans it too, and the browser declares ICE failed after about 15 s.
   // That failure isn't final: the other phone's checks, once it scans, bring ICE back. So until
-  // ICE has connected, keep waiting rather than restarting (which would change our code).
+  // ICE has connected, keep waiting rather than restarting (which would change our code), for
+  // up to ONE_SCAN_PATIENCE_MS.
   #waitingToBeScanned() {
     return this.#oneScan && this.#role === 'offerer' && this.#phase === 'waiting';
   }

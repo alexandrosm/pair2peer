@@ -124,10 +124,12 @@ the offerer had an answer; after a reload, that left pairings hanging.
 - The answerer can't tell when it has been scanned: the offerer's connection answers its checks
   before the offerer has scanned anything, so the answerer's ICE connects at once. It stays
   `waiting` until the data channel opens.
-- Until its ICE connects, an offerer ignores ICE failure. Its checks go unanswered until the other
-  device scans, Chrome declares ICE failed after about 15 s, and the other device's checks bring it
-  back. Restarting instead would change its code under the other device's camera. Tested with
-  second scans up to 45 s after the first.
+- Until its ICE connects, an offerer ignores ICE failure, for up to 60 s after its scan. Its checks
+  go unanswered until the other device scans, Chrome declares ICE failed after about 15 s, and the
+  other device's checks bring it back. Restarting instead would change its code under the other
+  device's camera. Tested with second scans up to 45 s after the first. After 60 s it starts over
+  with two codes, so checks that never get through (devices computing different answer
+  credentials, say) can't leave both devices waiting.
 - After 15 s in `waiting`, the app suggests checking that the other camera can see the code and that
   both devices are on the same Wi-Fi.
 - Once the offerer's ICE has connected, DTLS must finish within 5 s. If it doesn't, the offerer starts

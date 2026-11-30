@@ -173,3 +173,24 @@ test('1-scan LAN pairing uses passive DTLS on answerer, stays in waiting until s
     b.close();
   });
 });
+
+test('a one-scan offerer that is never scanned starts over with two codes when its patience runs out', async () => {
+  // Riding out ICE failure while waiting to be scanned must end: if the other phone's checks never
+  // get through (say, it computes different answer credentials), both phones would wait forever.
+  await withMockWebRTC(async () => {
+    const a = new PairingSession({ certificate: { fp256: Uint8Array.from({ length: 32 }, () => 0x10) }, oneScanPatienceMs: 50 });
+    const b = new PairingSession({ certificate: { fp256: Uint8Array.from({ length: 32 }, () => 0x90) }, oneScanPatienceMs: 50 });
+    await Promise.all([a.start(), b.start()]);
+    const retried = new Promise(resolve => b.addEventListener('retry', e => resolve(e.detail)));
+    assert.equal((await b.accept(a.code)).result, 'waiting');   // b has the larger fingerprint and scans first
+    b.peerConnection.iceConnectionState = 'failed';
+    b.peerConnection.dispatchEvent(new Event('iceconnectionstatechange'));
+    assert.equal(b.phase, 'waiting');
+    const detail = await retried;
+    assert.match(detail.reason, /not scanned within/);
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(decode(b.code).derived, false, 'the fresh code is for the two-code flow');
+    a.close();
+    b.close();
+  });
+});
