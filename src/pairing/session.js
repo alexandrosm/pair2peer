@@ -17,7 +17,7 @@
 //   retry  { reason, failures }  an attempt failed before connecting; a new offer is on its way
 //   closed { reason }        an established connection ended
 
-import { encodeSDP, decode, parseSDP, toSDP, deriveCreds, withDerivedCreds } from '../codec/sdp-codec-v3.js';
+import { encodeSDP, decode, parseSDP, toSDP, deriveCreds } from '../codec/sdp-codec-v3.js';
 import { sameBytes, shouldAnswer } from './roles.js';
 
 const GATHER_TIMEOUT_MS = 2500;
@@ -53,16 +53,29 @@ export function waitForGathering(pc, ms = GATHER_TIMEOUT_MS) {
 }
 
 /**
+ * ICE credentials for a one-scan answer. They differ from the credentials derived for the code
+ * itself, so the answerer's previous connection (which used those) can't answer checks meant for
+ * the new one.
+ */
+export async function oneScanAnswerCreds(fp) {
+  const label = new TextEncoder().encode('pair2peer one-scan answer');
+  const data = new Uint8Array(label.length + fp.length);
+  data.set(label);
+  data.set(fp, label.length);
+  return deriveCreds(new Uint8Array(await crypto.subtle.digest('SHA-256', data)));
+}
+
+/**
  * Applies `desc` as the local description, optionally munging derived ICE credentials (saving 21 B,
  * dropping a typical LAN code from 58 B / QR v4 to 38 B / QR v3) and/or DTLS setup role (`passive`
  * for 1-scan answerers). Falls back transparently to the original unmunged description on rejection.
  */
-export async function setLocalWithOptionalDerivedCreds(pc, desc, { useDerived = true, setup = null } = {}) {
+export async function setLocalWithOptionalDerivedCreds(pc, desc, { useDerived = true, setup = null, creds = null } = {}) {
   if (useDerived && desc?.sdp) {
     try {
       const { fp } = parseSDP(desc.sdp);
-      const expected = deriveCreds(fp);
-      let sdp = withDerivedCreds(desc.sdp, fp);
+      const expected = creds || deriveCreds(fp);
+      let sdp = desc.sdp.replace(/a=ice-ufrag:\S+/g, `a=ice-ufrag:${expected.ufrag}`).replace(/a=ice-pwd:\S+/g, `a=ice-pwd:${expected.pwd}`);
       if (setup) sdp = sdp.replace(/a=setup:\S+/g, `a=setup:${setup}`);
       await pc.setLocalDescription({ type: desc.type, sdp });
       const localSdp = pc.localDescription?.sdp || '';
@@ -335,7 +348,8 @@ export class PairingSession extends EventTarget {
         this.#peerFp = info.fp;
         this.#appliedAnswer = bytes;
         try {
-          await pc.setRemoteDescription({ type: 'answer', sdp: toSDP({ ...info, type: 'answer', setup: 'passive' }) });
+          const creds = await oneScanAnswerCreds(info.fp);
+          await pc.setRemoteDescription({ type: 'answer', sdp: toSDP({ ...info, ...creds, type: 'answer', setup: 'passive' }) });
         } catch (error) {
           this.#role = null;
           this.#peerFp = null;
@@ -367,6 +381,7 @@ export class PairingSession extends EventTarget {
       ({ derived, setupMatched } = await setLocalWithOptionalDerivedCreds(pc, answer, {
         useDerived,
         setup: trySingleScan ? 'passive' : null,
+        creds: trySingleScan ? await oneScanAnswerCreds(this.#fp) : null,
       }));
       if (useDerived && !derived) this.#derivedSupported = false;
       await waitForGathering(pc);

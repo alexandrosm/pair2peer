@@ -153,6 +153,28 @@ test('pairing recovers when the answerer reloads before the offerer has scanned 
   assert.equal(rounds, 4, 'not enough rounds where the first scanner became the answerer');
 });
 
+test('one scan each connects when the offering phone scans first', async () => {
+  // The offerer's checks meet the other phone's old (offer) connection before it answers: the
+  // one-scan answer must use credentials that old connection can't respond to.
+  let rounds = 0;
+  for (let attempt = 0; rounds < 4 && attempt < 40; attempt++) {
+    const a = await openApp(browser, server.url);
+    const b = await openApp(browser, server.url);
+    const [sa, sb] = await Promise.all([state(a), state(b)]);
+    await a.page.evaluate(c => pair2peer.accept(c), sb.code);
+    if ((await state(a)).role === 'offerer') {
+      rounds++;
+      await sleep(1000);
+      await b.page.evaluate(c => pair2peer.accept(c), sa.code);
+      await waitFor(a, () => pair2peer.connected, undefined, 3000);
+      await waitFor(b, () => pair2peer.connected, undefined, 3000);
+    }
+    await a.context.close();
+    await b.context.close();
+  }
+  assert.equal(rounds, 4, 'not enough rounds where the first scanner became the offerer');
+});
+
 test('pairing by copy and paste, without cameras', async () => {
   const a = await openApp(browser, server.url);
   const b = await openApp(browser, server.url);
