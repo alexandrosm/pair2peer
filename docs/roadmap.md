@@ -2,7 +2,7 @@
 
 Where pair2peer is, and the order of the next steps. The why is in [design.md](design.md).
 
-## Now: a solid two-phone pairing app (3.1)
+## Now: a solid two-phone pairing app (3.2)
 
 - Two QR codes, one on each screen, pair two browsers on the same network with no servers involved
   (public STUN only if the user switches it on).
@@ -20,22 +20,32 @@ router's internet connection unplugged.
 
 1. **Hub peer (`hub/`, Go + Pion).** An ICE-lite listener that a browser can connect to from QR data
    alone: the hub's code carries its fingerprint and address, the browser's checks reach the hub as
-   peer-reflexive, so no second code is needed. This is the asymmetric "invite" mode.
+   peer-reflexive, so no second code is needed. This is the asymmetric "invite" mode. It keeps its
+   key across restarts, listens on a fixed UDP port and derives its ICE credentials from its
+   fingerprint, so phones can find it again after DHCP moves it.
 2. **The iPhone test.** A home-screen web app on iOS connecting to that hub. Everything else depends
-   on the answer.
-3. **Persistent identity.** Keep each device's `RTCCertificate` in IndexedDB (it is storable) and
+   on the answer. Run the rediscovery phone page from `lab/rediscovery` there too.
+3. **Finding the hub again.** The phone side of [the search](design.md#finding-the-hub-again):
+   last-known address first, then the rest of the /24 over 32 connections with the hub's candidates
+   ranked below the phone's own, accepted only once DTLS verifies the fingerprint. Then the NFC
+   sticker: a link holding a v3 code that opens the app and starts the search. Measured in Chrome
+   (about a second for a whole /24); measure Safari before relying on it.
+4. **Local network permission.** Detect a pending or denied "local network" permission
+   (`navigator.permissions.query({ name: 'local-network' })`) and explain it, before Chrome turns
+   that prompt on for WebRTC; until then pairing would stall without an error.
+5. **Persistent identity.** Keep each device's `RTCCertificate` in IndexedDB (it is storable) and
    remember paired peers' fingerprints. Reconnecting then needs no scan at all on the same network,
    or a ~6-byte code otherwise. Mind certificate expiry and storage eviction.
-4. **One scan each in symmetric mode.** Use the derived-credential tier (ICE credentials computed
+6. **One scan each in symmetric mode.** Use the derived-credential tier (ICE credentials computed
    from the fingerprint, as QWBP also does) with one-sided candidates, so the answerer doesn't
    have to show a second code. Verified in Chrome in the lab; needs checking in Safari and Firefox,
    because it relies on munging the local description.
-5. **`rpc` and `transfer`.** Request/response over the data channel with 64 KB chunks and flow
+7. **`rpc` and `transfer`.** Request/response over the data channel with 64 KB chunks and flow
    control (`bufferedAmountLowThreshold`); bundles as signed manifests plus content-addressed blobs;
    resumable; a phone can serve what it has to another phone.
-6. **Loader and bootstrap rungs.** The frozen loader page and the hub's setup page that picks a rung
+8. **Loader and bootstrap rungs.** The frozen loader page and the hub's setup page that picks a rung
    per device (see the ladder in [design.md](design.md)).
-7. **Cross-browser verification.** Safari (iOS and macOS) and Firefox for: the base flow, the SHA-1
+9. **Cross-browser verification.** Safari (iOS and macOS) and Firefox for: the base flow, the SHA-1
    and derived-credential tiers, and the rebuilt SDP template. Add a second browser to CI if a
    headless one can do WebRTC there.
 

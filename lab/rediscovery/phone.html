@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pair2peer lab: find the hub</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 16px; max-width: 40rem; color: #e9ecf2; background: #0b0d12; }
+  fieldset { border: 1px solid #2b3346; border-radius: 10px; margin: 0 0 12px; }
+  label { display: block; margin: 4px 0; }
+  input { font: inherit; width: 100%; box-sizing: border-box; background: #151922; color: inherit; border: 1px solid #2b3346; border-radius: 6px; padding: 4px 6px; }
+  button { font: inherit; margin: 4px 4px 4px 0; padding: 8px 12px; border: 0; border-radius: 8px; background: #4f8cff; color: #fff; }
+  button:disabled { opacity: .5; }
+  pre { white-space: pre-wrap; background: #151922; padding: 8px; border-radius: 8px; font-size: 13px; }
+  .fine { color: #9aa3b5; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>Find the hub</h1>
+<p class="fine">Run <code>node lab/rediscovery/stand-in-hub.mjs --page 8080</code> on a laptop on this Wi-Fi and open the
+link it prints. Each search sends one STUN request to every other address in this /24 on the hub's UDP port;
+only the stand-in hub answers.</p>
+<fieldset>
+  <legend>Stand-in hub</legend>
+  <label>Address <input id="hub"></label>
+  <label>UDP port <input id="port" inputmode="numeric"></label>
+  <label>ICE ufrag <input id="ufrag"></label>
+  <label>ICE password <input id="pwd"></label>
+  <label>Fingerprint <input id="fp"></label>
+</fieldset>
+<div>
+  <button data-case="last">Last address right</button>
+  <button data-case="worst" data-n="8">Hub tried last, 8 conn.</button>
+  <button data-case="worst" data-n="32">…32 conn.</button>
+  <button data-case="worst" data-n="64">…64 conn.</button>
+  <button data-case="trap">Host-rank trap (1 conn.)</button>
+</div>
+<div>
+  <button id="camera">Allow camera (all interfaces)</button>
+  <button id="copy">Copy results</button>
+</div>
+<pre id="out"></pre>
+<script type="module">
+import { findHub, searchOrder } from './find-hub.js';
+
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search);
+for (const [id, key] of [['hub', 'hub'], ['port', 'port'], ['ufrag', 'ufrag'], ['pwd', 'pwd'], ['fp', 'fp']]) $(id).value = q.get(key) || '';
+const out = $('out');
+const say = line => { out.textContent += line + '\n'; };
+
+say(navigator.userAgent);
+say(`secure context: ${isSecureContext}`);
+navigator.permissions?.query({ name: 'local-network' }).then(p => say(`local-network permission: ${p.state}`), () => say('local-network permission: not supported'));
+if (!isSecureContext) { $('camera').disabled = true; $('camera').textContent = 'Camera needs https'; }
+
+$('camera').onclick = async () => {
+  try { window.cam = await navigator.mediaDevices.getUserMedia({ video: true }); say('camera granted: searches now use every interface'); }
+  catch (e) { say(`camera: ${e.name}`); }
+};
+$('copy').onclick = () => navigator.clipboard?.writeText(out.textContent).then(() => say('(copied)'), () => say('(copy failed)'));
+
+for (const button of document.querySelectorAll('[data-case]')) {
+  button.onclick = async () => {
+    const hubAddress = $('hub').value.trim();
+    const hub = { ufrag: $('ufrag').value, pwd: $('pwd').value, fingerprint: $('fp').value };
+    const port = Number($('port').value);
+    const kind = button.dataset.case;
+    const n = Number(button.dataset.n || 32);
+    // Worst case: pretend the hub used to be 77 addresses away, and put its real address last.
+    const prefix = hubAddress.split('.').slice(0, 3).join('.');
+    const pretend = `${prefix}.${((Number(hubAddress.split('.')[3]) + 76) % 254) + 1}`;
+    const addresses = kind === 'worst' ? [...searchOrder(pretend, [hubAddress]), hubAddress] : searchOrder(hubAddress);
+    const options = kind === 'last' ? { connections: 32, firstOnItsOwn: true, rankBelowLocal: true }
+      : kind === 'worst' ? { connections: n, firstOnItsOwn: false, rankBelowLocal: true }
+      : { connections: 1, firstOnItsOwn: false, rankBelowLocal: false };
+    for (const b of document.querySelectorAll('button')) b.disabled = true;
+    try {
+      const r = await findHub({ addresses, port, hub, timeoutMs: 40000, ...options });
+      say(`${button.textContent.padEnd(26)} ${r.address ? `found ${r.address} in ${r.ms} ms` : `not found within ${r.ms} ms`}; ${r.connections} conn., ${r.interfaces ?? '?'} interface(s)`);
+    } catch (e) {
+      say(`${button.textContent}: ${e.name}: ${e.message}`);
+    } finally {
+      for (const b of document.querySelectorAll('button')) b.disabled = false;
+      if (!isSecureContext) $('camera').disabled = true;
+    }
+  };
+}
+</script>
+</body>
+</html>

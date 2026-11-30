@@ -18,6 +18,8 @@
     "test:stress": "node scripts/build.mjs && node test/stress/pairing.mjs",
     "lab": "node lab/v3-codec/harness.mjs",
     "lab:sizes": "node lab/v3-codec/sizes.mjs",
+    "lab:rediscovery": "node lab/rediscovery/sweep-headless.mjs",
+    "lab:hub": "node lab/rediscovery/stand-in-hub.mjs",
     "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {

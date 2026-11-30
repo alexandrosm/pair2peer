@@ -69,6 +69,7 @@ test/unit/             Node tests: codec (with golden vectors from 3.0), QR, pai
 test/e2e/              two browser contexts pairing in headless Chrome
 test/stress/           randomized pairing rounds (npm run test:stress)
 lab/v3-codec/          browser experiments behind the codec's design
+lab/rediscovery/       finding the hub again after DHCP moves it: stand-in hub, search, phone page
 docs/                  protocol, design, roadmap, prior art
 ```
 
@@ -100,7 +101,9 @@ builds and deploys to GitHub Pages. The version comes from GitVersion: commit me
 `ln -s ../../scripts/validate-commit.sh .git/hooks/commit-msg`.
 
 **Other scripts.** `npm run lab -- <experiment>` runs a browser experiment from
-`lab/v3-codec/lab-tests.js`, `npm run lab:sizes` prints payload sizes per codec tier, and
+`lab/v3-codec/lab-tests.js`, `npm run lab:sizes` prints payload sizes per codec tier,
+`npm run lab:rediscovery` measures finding the hub in a test LAN (Linux, root) and `npm run lab:hub`
+runs a stand-in hub for phone tests (see [its README](lab/rediscovery/README.md)), and
 `npm run icons` re-renders the icons from `icons/icon.svg`.
 
 ## Documentation
@@ -110,3 +113,4 @@ builds and deploys to GitHub Pages. The version comes from GitVersion: commit me
 - [Roadmap](docs/roadmap.md): what comes next and what "done" means for it
 - [Prior art](docs/prior-art.md): serverless-webrtc, QWBP, libp2p WebRTC Direct, Matter
 - [Codec lab](lab/v3-codec/README.md): measurements and browser-behaviour experiments
+- [Rediscovery lab](lab/rediscovery/README.md): how fast a phone finds the hub after its address changes
