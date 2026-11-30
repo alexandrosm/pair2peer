@@ -17,7 +17,9 @@ comes next.
 \*The honest asterisks:
 
 1. Networks with client isolation (most guest Wi-Fi) or blocked UDP keep devices apart.
-2. Two browsers need a reply step: the answer has to travel back, today as a second QR code.
+2. Two browsers need a reply step: the answer has to travel back, today as a second QR code. One
+   scan each (an experiment, protocol 1.1) removes it where browsers allow rewriting their own
+   ICE credentials.
 3. Each device needs a camera or a screen (copy and paste is the fallback).
 4. Browser support varies. Automated tests run in Chrome; Safari and Firefox are not yet verified.
 5. A browser peer is reachable only while the page is open.

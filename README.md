@@ -94,6 +94,14 @@ LAN address won't scan. Options: a pull request merged to master (it deploys), a
 `npm run dev`, Chrome on Android with `chrome://flags/#unsafely-treat-insecure-origin-as-secure` set
 to your dev address, or the copy/paste path, which needs no camera.
 
+**Experiments and the browser report.** Unfinished features go to master behind a flag, off by
+default, so they can be tried on the live site rather than on a branch. Turn one on in Debug →
+Experiments or with a link such as `…/pair2peer/?flags=one-scan` (`?flags=none` turns them all off);
+the choice is kept per device, and a home-screen app keeps its own. `…/pair2peer/?test` (also in the
+Debug panel) runs the browser report: pairing, one scan each, hub-search timing, whether a
+certificate can be stored, permissions, cameras. It takes a few seconds and produces text to copy
+or share. Flags live in [`src/flags.js`](src/flags.js).
+
 **Releases.** Every pull request runs the unit and browser tests. A push to master that passes
 builds and deploys to GitHub Pages. The version comes from GitVersion: commit messages follow
 [Conventional Commits](https://www.conventionalcommits.org/), and `+semver: minor` or

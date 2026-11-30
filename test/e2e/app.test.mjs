@@ -6,6 +6,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, launchBrowser, openApp, sleep } from './helpers.mjs';
+import { decode } from '../../src/codec/sdp-codec-v3.js';
+
+// Experiments are off by default; these tests turn one scan each on with its flag.
+const ONE_SCAN = '?flags=one-scan';
+const MODES = [['', ''], [' (one scan each)', ONE_SCAN]];
 
 let server;
 let browser;
@@ -114,10 +119,10 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
   await b.context.close();
 });
 
-test('pairing recovers when the other device reloads halfway through', async () => {
+for (const [label, query] of MODES) test(`pairing recovers when the other device reloads halfway through${label}`, async () => {
   for (let round = 0; round < 3; round++) {
-    const a = await openApp(browser, server.url);
-    const b = await openApp(browser, server.url);
+    const a = await openApp(browser, server.url + query);
+    const b = await openApp(browser, server.url + query);
     // one exchange: one of them has now answered (or is waiting for an answer)
     const [sa, sb] = await Promise.all([state(a), state(b)]);
     await Promise.all([a.page.evaluate(c => pair2peer.accept(c), sb.code), b.page.evaluate(c => pair2peer.accept(c), sa.code)]);
@@ -131,12 +136,12 @@ test('pairing recovers when the other device reloads halfway through', async () 
   }
 });
 
-test('pairing recovers when the answerer reloads before the offerer has scanned it', async () => {
+for (const [label, query] of MODES) test(`pairing recovers when the answerer reloads before the offerer has scanned it${label}`, async () => {
   // Timing matters: the answer's connectivity checks must reach the offerer before the reload.
   let rounds = 0;
   for (let attempt = 0; rounds < 4 && attempt < 40; attempt++) {
-    const a = await openApp(browser, server.url);
-    const b = await openApp(browser, server.url);
+    const a = await openApp(browser, server.url + query);
+    const b = await openApp(browser, server.url + query);
     await a.page.evaluate(c => pair2peer.accept(c), (await state(b)).code);
     if ((await state(a)).role === 'answerer') {
       rounds++;
@@ -158,8 +163,8 @@ test('one scan each connects when the offering phone scans first', async () => {
   // one-scan answer must use credentials that old connection can't respond to.
   let rounds = 0;
   for (let attempt = 0; rounds < 4 && attempt < 40; attempt++) {
-    const a = await openApp(browser, server.url);
-    const b = await openApp(browser, server.url);
+    const a = await openApp(browser, server.url + ONE_SCAN);
+    const b = await openApp(browser, server.url + ONE_SCAN);
     const [sa, sb] = await Promise.all([state(a), state(b)]);
     await a.page.evaluate(c => pair2peer.accept(c), sb.code);
     if ((await state(a)).role === 'offerer') {
@@ -184,8 +189,8 @@ test('one scan each still connects when the second scan comes much later', async
   const gaps = { answerer: 6000, offerer: 17000 };
   const pairs = [];
   for (let attempt = 0; pairs.length < 2 && attempt < 20; attempt++) {
-    const a = await openApp(browser, server.url);
-    const b = await openApp(browser, server.url);
+    const a = await openApp(browser, server.url + ONE_SCAN);
+    const b = await openApp(browser, server.url + ONE_SCAN);
     await a.page.evaluate(c => pair2peer.accept(c), (await state(b)).code);
     const { role, code } = await state(a);
     if (role in gaps && !pairs.some(p => p.role === role)) pairs.push({ a, b, role, code, t0: Date.now() });
@@ -246,6 +251,55 @@ test('the built-in self-test passes, one-scan checks included', async () => {
   // Chrome reaches the other side as peer-reflexive, the way it does when two phones pair this way.
   assert.match(results[5].text, /\(other side found as prflx, DTLS 1\.[23]\)/);
   await a.context.close();
+});
+
+test('experiments are off by default; a ?flags= link turns one on and the device remembers it', async () => {
+  const derived = async dev => decode(Uint8Array.from((await state(dev)).code)).derived;
+  const go = async (dev, query) => {
+    await dev.page.goto(server.url + query, { waitUntil: 'load' });
+    await dev.page.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
+  };
+  const a = await openApp(browser, server.url);
+  assert.equal(await derived(a), false, 'two-code offer by default');
+  assert.equal(await a.page.$eval('#flags-badge', el => el.hidden), true);
+
+  await go(a, ONE_SCAN);
+  assert.equal(await derived(a), true, 'one-scan offer with the flag');
+  assert.match(await a.page.$eval('#flags-badge', el => el.textContent), /One scan each/);
+  assert.equal(await a.page.$eval('[data-flag="one-scan"]', el => el.checked), true);
+  await go(a, '');
+  assert.equal(await derived(a), true, 'remembered without the link');
+
+  await go(a, '?flags=none');
+  assert.equal(await derived(a), false);
+  assert.equal(await a.page.$eval('#flags-badge', el => el.hidden), true);
+
+  // The switch in Experiments restarts pairing with a code for the new mode.
+  await a.page.click('#experiments summary');
+  await a.page.click('[data-flag="one-scan"]');
+  await a.page.waitForFunction(() => window.pair2peer?.flags?.includes('one-scan') && window.pair2peer?.code?.length > 0, { timeout: 15000 });
+  await waitFor(a, () => pair2peer.phase === 'offering');
+  assert.equal(await derived(a), true);
+  await a.context.close();
+});
+
+test('the browser report runs here, finds nothing broken, and leaves pairing off', async () => {
+  const context = await browser.createBrowserContext();
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  await page.goto(server.url + '?test', { waitUntil: 'load' });
+  await page.waitForFunction(() => window.pair2peer?.report?.done, { timeout: 60000 });
+  const text = await page.evaluate(() => pair2peer.report.text);
+  assert.doesNotMatch(text, /FAIL/, text);
+  for (const re of [/^pair2peer browser report/, /ok {3}Connection to itself/, /ok {3}Passive DTLS answer/,
+    /Check pacing.*one check every \d+ ms/, /ok {3}Connections a page can open: at least 100/,
+    /ok {3}Certificate in IndexedDB/, /Summary\n {2}Pairing: works\n {2}One scan each: works here/]) assert.match(text, re, text);
+  assert.equal(await page.evaluate(() => pair2peer.code), null, 'test mode must not start pairing');
+  assert.equal(await page.$eval('#view-pair', el => el.hidden), true);
+  assert.equal(await page.$eval('#report-copy', el => el.disabled), false);
+  assert.deepEqual(errors, []);
+  await context.close();
 });
 
 test('after one visit the app starts with the server gone', async () => {

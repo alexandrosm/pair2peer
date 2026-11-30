@@ -10,6 +10,7 @@ import { startServer, launchBrowser, openApp, sleep } from '../e2e/helpers.mjs';
 const ROUNDS = Number(process.argv[2]) || 20;
 const LAG_MS = Number(process.env.LAG_MS) || 300;
 const RELOAD_CHANCE = Number(process.env.RELOAD_CHANCE) || 0.35;   // per round
+const FLAGS = process.env.FLAGS ? `?flags=${process.env.FLAGS}` : '';   // e.g. FLAGS=one-scan
 const TIMEOUT_MS = 30000;
 
 const server = await startServer();
@@ -34,8 +35,8 @@ function seenBy(dev) {
 
 try {
   for (let round = 1; round <= ROUNDS; round++) {
-    const a = Object.assign(await openApp(browser, server.url), { history: [] });
-    const b = Object.assign(await openApp(browser, server.url), { history: [] });
+    const a = Object.assign(await openApp(browser, server.url + FLAGS), { history: [] });
+    const b = Object.assign(await openApp(browser, server.url + FLAGS), { history: [] });
     const reloadAt = Math.random() < RELOAD_CHANCE ? 50 + Math.random() * 600 : Infinity;
     const who = Math.random() < 0.5 ? a : b;
     const t0 = Date.now();

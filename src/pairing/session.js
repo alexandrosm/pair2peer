@@ -1,19 +1,21 @@
-// PairingSession: symmetric QR handshake (1-scan-each on LAN with derived creds, automatic 2-QR fallback).
+// PairingSession: the symmetric QR handshake.
 //
-// On a LAN when both peers support derived ICE credentials (38 B / QR v3, SHA-256):
-//   - The answerer sets a=setup:passive (DTLS server) and keeps its initial QR on screen in phase
-//     'waiting' so it never sends a premature DTLS ClientHello before the offerer has scanned it.
-//   - The offerer synthesizes the answer SDP with a=setup:passive (making itself DTLS client) so
-//     DTLS starts only once both devices have scanned each other, eliminating the DTLS backoff tail
-//     and answer-then-reload stalls.
-//   - A DTLS/data-channel watchdog retries with standard 2-QR (fresh random ICE credentials) if
-//     ICE connects without the data channel opening, preventing any silent hang.
+// Both devices show an offer and scan each other. When a device scans an offer, the fingerprint
+// rule in roles.js decides whether it answers or keeps offering. Whoever scans first, both converge
+// on one offerer and one answerer, and an attempt that fails before connecting starts over by itself.
+//
+// Two codes (the default): the answerer shows an answer code, which the offerer scans.
+// One scan each (useDerivedCreds, both offers derived, no ICE servers; experimental, behind the
+// app's one-scan flag): each side builds what it needs from the other's offer, the answerer is
+// DTLS-passive with HKDF-derived credentials, and nobody shows a second code (protocol 1.1). If
+// ICE connects but DTLS doesn't finish within dtlsWatchdogMs, it starts over with two codes.
 //
 // Events (CustomEvent, details in brackets):
 //   code   { bytes, kind }   a new code to display ('offer' or 'answer')
 //   phase  { phase }         starting | offering | waiting | answered | connecting | connected | interrupted | closed
 //   open   { channel, pc }   the data channel is open
-//   slow   {}                still not connected some seconds after the codes were exchanged
+//   slow   { stage }         still not connected: 'connecting' after the codes were exchanged,
+//                            or 'waiting' for the other phone's scan (one scan each)
 //   retry  { reason, failures }  an attempt failed before connecting; a new offer is on its way
 //   closed { reason }        an established connection ended
 

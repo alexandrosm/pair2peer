@@ -69,7 +69,7 @@ before building anything commercial on this approach; this note is not legal adv
 ## Worth borrowing
 
 - **HKDF with domain separation** for derived credentials (QWBP). Adopted for the one-scan answer
-  credentials (`exp/one-scan`). The offer's derived tier still slices the fingerprint: every 3.x
+  credentials (one scan each, behind its flag). The offer's derived tier still slices the fingerprint: every 3.x
   decoder already rebuilds offers that way, so changing it would need a new format.
 - **A session timeout** for unanswered codes (QWBP uses 30 s), so a stale code on screen can't be
   used much later.

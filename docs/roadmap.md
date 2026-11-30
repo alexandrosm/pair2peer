@@ -48,8 +48,8 @@ router's internet connection unplugged.
 8. **Loader and bootstrap rungs.** The frozen loader page and the hub's setup page that picks a rung
    per device (see the ladder in [design.md](design.md)).
 9. **Cross-browser verification.** Safari (iOS and macOS) and Firefox for: the base flow, the SHA-1
-   and derived-credential tiers, and the rebuilt SDP template. Add a second browser to CI if a
-   headless one can do WebRTC there.
+   and derived-credential tiers, and the rebuilt SDP template. The browser report (`?test`) covers
+   most of it from the live site. Add a second browser to CI if a headless one can do WebRTC there.
 
 ## Later
 

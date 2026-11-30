@@ -64,7 +64,8 @@ Rules that keep the exchange converging without user action:
 
 ### 1.1 One scan each (experimental)
 
-On the `exp/one-scan` branch. With derived ICE credentials (2.2) a device can build the other
+Behind the `one-scan` experiment flag, off by default (Debug → Experiments, or a link ending in
+`?flags=one-scan`). With derived ICE credentials (2.2) a device can build the other
 device's answer itself, so each device scans the other once, in either order, and no answer code is
 shown. It is used only when all of these hold; otherwise the flow above runs unchanged:
 

@@ -54,7 +54,9 @@ export async function runSelfTest({ iceServers = [], timeoutMs = 10000, oneScan 
     const answer = encodeSDP(b.localDescription.sdp, 'answer');
     await a.setRemoteDescription({ type: 'answer', sdp: toSDP(decode(answer)) });
     if ((await received) !== 'ping') throw new Error('wrong data received');
-    pass(`answer ${answer.length} bytes; data flowed after ${Math.round(performance.now() - t0)} ms`);
+    const ms = Math.round(performance.now() - t0);
+    const dtls = (await collectDiagnostics(a).catch(() => null))?.dtls?.version;
+    pass(`answer ${answer.length} bytes; data flowed after ${ms} ms${dtls ? `; ${dtls}` : ''}`);
   } catch (err) {
     results.push({ name: step, ok: false, detail: err.message || String(err) });
   } finally {

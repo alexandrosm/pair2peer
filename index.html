@@ -18,6 +18,7 @@
   <main id="app">
     <header class="top">
       <h1>pair2peer</h1>
+      <p id="flags-badge" class="badge" hidden></p>
     </header>
 
     <section id="view-pair" class="view" aria-label="Pair with another device">
@@ -51,6 +52,27 @@
           <button type="submit">Use</button>
         </form>
       </details>
+    </section>
+
+    <section id="view-report" class="view" hidden aria-label="Browser report">
+      <h2>Browser report</h2>
+      <p class="fine">Checks what this browser can do for pair2peer and writes it up to copy or share. Everything runs on this device. It asks for the camera once.</p>
+      <p id="report-status" class="status" role="status" aria-live="polite" data-tone="info">Starting…</p>
+      <div class="row wrap">
+        <button id="report-copy" type="button" disabled>Copy report</button>
+        <button id="report-share" type="button" class="secondary" disabled hidden>Share</button>
+        <a class="button secondary" href="?test">Run again</a>
+        <a class="button secondary" href="./">Back to pairing</a>
+      </div>
+      <details id="report-hub" class="panel">
+        <summary>Hub search (optional)</summary>
+        <p class="fine">With <span class="mono">npm run lab:hub</span> running on a computer on this Wi-Fi, enter the address it prints to time a real search for it.</p>
+        <form id="report-hub-form" class="row">
+          <input id="report-hub-address" placeholder="192.168.1.20" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Stand-in hub address">
+          <button type="submit">Search</button>
+        </form>
+      </details>
+      <pre id="report-text" class="report mono"></pre>
     </section>
 
     <section id="view-connected" class="view" hidden aria-label="Connected">
@@ -108,10 +130,17 @@
         <p class="fine">Asks Google's public STUN server for each device's public address, which sometimes lets devices on different networks connect. The server sees the devices' IP addresses, nothing else. Off by default: then nothing but the two devices takes part.</p>
       </details>
 
+      <details id="experiments" class="panel">
+        <summary>Experiments</summary>
+        <p class="fine">Features being tried out, off by default. Each switch changes only this device. A link ending in <span class="mono">?flags=one-scan</span> turns that one on; <span class="mono">?flags=none</span> turns them all off.</p>
+        <div id="experiment-list"></div>
+      </details>
+
       <details id="debug" class="panel">
         <summary>Debug</summary>
         <div class="row wrap">
-          <button id="run-selftest" type="button">Run self-test</button>
+          <a id="open-report" class="button" href="?test">Browser report</a>
+          <button id="run-selftest" type="button" class="secondary">Run self-test</button>
           <button id="copy-log" type="button" class="secondary">Copy log</button>
           <button id="clear-log" type="button" class="secondary">Clear log</button>
         </div>

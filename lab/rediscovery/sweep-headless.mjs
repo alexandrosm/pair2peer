@@ -12,6 +12,7 @@ import puppeteer from 'puppeteer-core';
 import { HUB, HUB_PORT } from './stand-in-hub.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
+const FIND_HUB = path.join(DIR, '../../src/net/find-hub.js');   // the search, shared with the app's browser report
 const CHROME = process.env.CHROME_PATH || '/usr/bin/google-chrome';
 const HUB_ADDRESS = '10.77.0.77';
 const RUNS = Number(process.env.RUNS || 3);
@@ -25,7 +26,7 @@ await new Promise((resolve, reject) => {
 
 // A localhost page is a secure context, so the camera can be granted (as in the app).
 const server = http.createServer((req, res) => {
-  if (req.url === '/find-hub.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); fs.createReadStream(path.join(DIR, 'find-hub.js')).pipe(res); return; }
+  if (req.url === '/find-hub.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); fs.createReadStream(FIND_HUB).pipe(res); return; }
   res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>find hub</title>');
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -60,7 +61,7 @@ async function measure(browser, camera, { label, addresses, connections, firstOn
   await page.browserContext().close();
 }
 
-const { searchOrder } = await import(path.join(DIR, 'find-hub.js'));
+const { searchOrder } = await import(FIND_HUB);
 const all = searchOrder(HUB_ADDRESS, ['10.77.0.2']);   // .2 is this machine
 const hubLast = last => [...searchOrder(last, ['10.77.0.2', HUB_ADDRESS]), HUB_ADDRESS];
 const moved = searchOrder('10.77.0.72', ['10.77.0.2']);  // the hub was at .72, now at .77

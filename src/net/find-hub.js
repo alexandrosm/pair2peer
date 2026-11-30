@@ -11,8 +11,14 @@
 // address from one network interface before the next, and if that interface can't reach the LAN
 // (cellular, a VPN), even the right address waits for the whole search.
 //
-// This lab version stops at ICE. Real use must accept the hub only when DTLS verifies its
-// fingerprint, and keep searching otherwise: the ICE password follows from a public fingerprint.
+// This version stops at ICE; the browser report and the rediscovery lab use it to time the search.
+// The app's search must accept the hub only when DTLS verifies its fingerprint, and keep searching
+// otherwise: the ICE password follows from a public fingerprint.
+
+// The identity of the rediscovery lab's stand-in hub (lab/rediscovery/stand-in-hub.mjs), so the
+// browser report can search for it. Its ICE credentials are deriveCreds(LAB_HUB_FINGERPRINT).
+export const LAB_HUB_FINGERPRINT = Uint8Array.from({ length: 32 }, (_, i) => (i * 37 + 11) & 0xff);
+export const LAB_HUB_PORT = 4433;
 
 const sdpOf = (lines) => lines.join('\r\n') + '\r\n';
 
