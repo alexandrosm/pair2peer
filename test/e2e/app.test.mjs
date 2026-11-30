@@ -125,25 +125,25 @@ test('pairing recovers when the other device reloads halfway through', async () 
 });
 
 test('pairing recovers when the answerer reloads before the offerer has scanned it', async () => {
-  for (let round = 0; round < 3; round++) {
+  // Timing matters: the answer's connectivity checks must reach the offerer before the reload.
+  let rounds = 0;
+  for (let attempt = 0; rounds < 4 && attempt < 40; attempt++) {
     const a = await openApp(browser, server.url);
     const b = await openApp(browser, server.url);
-    const [sa, sb] = await Promise.all([state(a), state(b)]);
-    // Feed only one direction until we find the answerer, leaving the offerer unscanned.
-    const ra = await a.page.evaluate(c => pair2peer.accept(c), sb.code);
-    let reloader = a;
-    if (ra !== 'answered' && ra !== 'connecting') {
-      await b.page.evaluate(c => pair2peer.accept(c), sa.code);
-      reloader = b;
+    await a.page.evaluate(c => pair2peer.accept(c), (await state(b)).code);
+    if ((await state(a)).role === 'answerer') {
+      rounds++;
+      await sleep(150);
+      await a.page.reload({ waitUntil: 'load' });
+      await a.page.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
+      const t0 = Date.now();
+      await pairFaceToFace(a, b, { timeoutMs: 15000 });
+      assert.ok(Date.now() - t0 < 10000, `took ${Date.now() - t0} ms`);
     }
-    await reloader.page.reload({ waitUntil: 'load' });
-    await reloader.page.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
-    const t0 = Date.now();
-    await pairFaceToFace(a, b, { timeoutMs: 15000 });
-    assert.ok(Date.now() - t0 < 10000, `took ${Date.now() - t0} ms`);
     await a.context.close();
     await b.context.close();
   }
+  assert.equal(rounds, 4, 'not enough rounds where the first scanner became the answerer');
 });
 
 test('pairing by copy and paste, without cameras', async () => {
