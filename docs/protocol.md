@@ -125,7 +125,9 @@ A decoder must reject, as not a pair2peer code:
 - bytes after the byte that holds the final bit,
 - non-zero padding bits,
 - a candidate port of 0,
-- generic credentials shorter than RFC 8839 allows (ufrag under 4, pwd under 22 characters).
+- generic credentials shorter than RFC 8839 allows (ufrag under 4, pwd under 22 characters), or
+  containing anything but printable ASCII (0x21-0x7e): a space or line break would let a crafted
+  code add lines to the rebuilt SDP.
 
 With these checks, about 1 in 450 random byte strings still decodes (measured over a million
 inputs); those would fail at `setRemoteDescription` or ICE. Ordinary QR contents (URLs, Wi-Fi
@@ -213,7 +215,9 @@ JSON object with a string `type`:
 | `state-sync` | `state: { canvas: { strokes } }` | reply to `request-state` |
 
 A message that is not a JSON object with a `type` is treated as `chat` text, which is how pair2peer
-3.0 sent chat. Unknown types are ignored. Messages over 256 KiB are dropped.
+3.0 sent chat. Unknown types are ignored. Messages over 256 KiB (measured in UTF-8 bytes) are refused
+by the sender and dropped by the receiver; a canvas `state-sync` that wouldn't fit keeps the newest
+strokes.
 
 ### 5.2 Check code
 
