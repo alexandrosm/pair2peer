@@ -99,14 +99,20 @@ Behind the `knock` flag, on both devices. The one that scans shows its reply as 
 A page can see the port of every connectivity check that reaches its offer, through `getStats()`,
 before it has any remote description (Chromium; the address is hidden). So:
 
-1. Every unpaired device opens 364 sockets in advance (audio sections of 8 unbundled connections).
-2. After scanning, it writes its reply as 43 bytes: ICE ufrag (3), ICE password (18), SHA-1 of its
-   certificate (20) and a check (2), the start of SHA-256(password length, the rest).
-3. Each port stands for the first 43 bytes of SHA-256(port, 0) ‖ SHA-256(port, 1). It picks the
-   sockets whose values XOR to the message, counting the port of the reply connection itself, and
-   sends checks from just those: about 170. Lost checks are repeated by the browser.
-4. The device showing the offer XORs the values of the ports it sees. Once the check fits, it has the
-   reply, and applies it as a provisional answer.
+1. After scanning, the device writes its reply as a message. *Short*, 22 bytes: SHA-1 of its
+   certificate (20) and a check (2), the start of SHA-256(the rest). *Long*, 43 bytes: the same with
+   its ICE ufrag (3) and password (18) in front. Short is for browsers that let a page choose its
+   ICE credentials: they are then the first 21 bytes of HMAC-SHA-256(`pair2peer reply`), keyed with
+   the ICE password from the code, which both sides can work out.
+2. A socket either knocks or doesn't, so it carries at most one bit. Every unpaired device therefore
+   opens one per bit in advance, and 12 to spare: 188 for a short message, 356 for a long one. They
+   are inactive audio sections of unbundled connections, the lightest kind.
+3. Each port stands for the first 43 bytes of SHA-256(port, 0) ‖ SHA-256(port, 1), cut to the length
+   of the message. It picks the sockets whose values XOR to the message, counting the port of the
+   reply connection itself, and sends checks from just those: about half. Lost checks are repeated
+   by the browser.
+4. The device showing the offer XORs the values of the ports it sees. Once the check of either kind
+   fits, it has the reply, and applies it as a provisional answer.
 5. The knocker's first message is `{"type":"knock-proof","mac":…}`: HMAC-SHA-256 over
    `pair2peer knock`, the offer's and the reply's SHA-256 fingerprints, keyed with the ICE password
    from the code. The offer's side doesn't treat
@@ -119,8 +125,8 @@ If nothing usable arrives within 2 seconds, the second scan is still there and w
 scan at once, only the one with the larger fingerprint listens. Knocking is skipped when STUN is on
 or the code has anything but IPv4 host addresses, since checks could then come from unexpected ports.
 
-No credentials are changed, only read, so it also works with Chrome's announced ban on changing them
-(field trial `WebRTC-NoSdpMangleUfrag`). Under that ban codes grow to about 61 bytes (2.2) and
+A long message only reads the browser's credentials, so knocking also works with Chrome's announced
+ban on changing them (field trial `WebRTC-NoSdpMangleUfrag`); devices switch to it by themselves. Under that ban codes grow to about 61 bytes (2.2) and
 remembered devices (1.2) need the second scan again, unless they knock. Measurements are in
 [lab/knock](../lab/knock/README.md).
 

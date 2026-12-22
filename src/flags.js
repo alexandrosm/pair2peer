@@ -10,7 +10,7 @@
 export const EXPERIMENTS = {
   knock: {
     label: 'Pair with one scan',
-    about: 'Turn this on on both phones. Whoever scans also sends its reply over the Wi-Fi, so the second scan is usually not needed. If it does not connect within a few seconds, scan the other screen as usual. It opens several hundred connections for a moment, which may be too much for some phones or routers.',
+    about: 'Turn this on on both phones. Whoever scans also sends its reply over the Wi-Fi, so the second scan is usually not needed. If it does not connect within a few seconds, scan the other screen as usual. It opens a few hundred connections for a moment, which may be too much for some phones or routers.',
   },
 };
 
