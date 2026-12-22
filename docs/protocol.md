@@ -91,7 +91,40 @@ Chromium browser. It doesn't matter whether it remembers the first. Measured in 
 machine: 40 to 60 ms for the most recent device, about 2 s for the last of 12, plus up to 250 ms to
 notice the scan.
 
-### 1.3 Earlier: one scan each
+### 1.3 Experiment: one scan between strangers
+
+Behind the `knock` flag, on both devices. The one that scans shows its reply as always, and also
+*knocks*: it sends the same reply over the network, before the other side can be connected to.
+
+A page can see the port of every connectivity check that reaches its offer, through `getStats()`,
+before it has any remote description (Chromium; the address is hidden). So:
+
+1. Every unpaired device opens 364 sockets in advance (audio sections of 8 unbundled connections).
+2. After scanning, it writes its reply as 43 bytes: ICE ufrag (3), ICE password (18), SHA-1 of its
+   certificate (20) and a check (2), the start of SHA-256(password length, the rest).
+3. Each port stands for the first 43 bytes of SHA-256(port, 0) ‖ SHA-256(port, 1). It picks the
+   sockets whose values XOR to the message, counting the port of the reply connection itself, and
+   sends checks from just those: about 170. Lost checks are repeated by the browser.
+4. The device showing the offer XORs the values of the ports it sees. Once the check fits, it has the
+   reply, and applies it as a provisional answer.
+5. The knocker's first message is `{"type":"knock-proof","mac":…}`: HMAC-SHA-256 over
+   `pair2peer knock`, the offer's and the reply's SHA-256 fingerprints, keyed with the ICE password
+   from the code. The offer's side doesn't treat
+   the connection as open until it has it. It is sent twice, 0.4 s apart, because Chrome sometimes
+   loses the first message on a new channel; receivers ignore a proof they don't need. Without this, anyone on the network
+   could repeat checks they overheard from ports of their own choosing. For the same reason such an
+   offer always uses the browser's random password, never a derived one.
+
+If nothing usable arrives within 2 seconds, the second scan is still there and works the same. If both
+scan at once, only the one with the larger fingerprint listens. Knocking is skipped when STUN is on
+or the code has anything but IPv4 host addresses, since checks could then come from unexpected ports.
+
+No credentials are changed, only read, so it also works with Chrome's announced ban on changing them
+(field trial `WebRTC-NoSdpMangleUfrag`). Under that ban codes grow to about 61 bytes (2.2) and
+remembered devices (1.2) need the second scan again, unless they knock. Measurements are in
+[lab/knock](../lab/knock/README.md).
+
+### 1.4 Earlier: one scan each
 
 3.4 had a separate mode in which each phone wrote the other's answer from its offer. It took the
 same two scans, and needed its own credentials, DTLS role, timeouts and fallback. The rule above

@@ -8,6 +8,7 @@
 
 import { VERSION, COMMIT } from '../build-info.js';
 import { runSelfTest } from './selftest.js';
+import { PairingSession, makeCertificate } from '../pairing/session.js';
 import { canDerive } from '../pairing/identity.js';
 import { deriveCreds, bytesToFp } from '../codec/sdp-codec-v3.js';
 import { describeFlags } from '../flags.js';
@@ -120,6 +121,26 @@ function connectionLimit(max) {
     return { opened: pcs.length, error: err?.name || String(err) };
   } finally {
     for (const pc of pcs) pc.close();
+  }
+}
+
+// Two sessions on this page, one scan: the reply has to arrive in the ports of the checks (knock.js).
+async function knockCheck() {
+  const sessions = [];
+  try {
+    for (let i = 0; i < 2; i++) sessions.push(new PairingSession({ certificate: await makeCertificate(), useDerivedCreds: false, knock: true }));
+    const [a, b] = sessions;
+    const open = Promise.all(sessions.map(s => new Promise(resolve => s.addEventListener('open', resolve, { once: true }))));
+    await Promise.all([a.start(), b.start()]);
+    const t0 = performance.now();
+    const { result } = await b.accept(a.code);
+    if (result !== 'answered') return ['no', `the code was not accepted (${result})`];
+    await withTimeout(open, 20000, 'no connection');
+    return ['ok', `connected in ${((performance.now() - t0) / 1000).toFixed(1)} s, including opening the sockets`];
+  } catch (err) {
+    return ['no', errName(err)];
+  } finally {
+    for (const s of sessions) s.close();
   }
 }
 
@@ -250,6 +271,12 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
     } catch (err) {
       add('no', 'Rear camera can be chosen', err?.name === 'OverconstrainedError' ? 'no rear camera' : errName(err));
     }
+  });
+
+  // After the camera, so that addresses aren't hidden: this is how a phone that scans has it.
+  await section('Pairing with one scan (experiment)', async () => {
+    const [mark, detail] = await knockCheck();
+    add(mark, 'A reply sent by knocking', detail);
   });
 
   await section('Remembered pairings', async () => {
