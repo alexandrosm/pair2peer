@@ -84,8 +84,9 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
       await t.test('someone who knocks without having read the code is turned away', async () => {
         const a = await open();
         const b = await open('?flags=knock', { as: page => page.evaluateOnNewDocument(() => {
+          // Spoils only the proof, which is the long one.
           const sign = SubtleCrypto.prototype.sign;
-          SubtleCrypto.prototype.sign = async function (...args) { const mac = new Uint8Array(await sign.apply(this, args)); mac[0] ^= 1; return mac.buffer; };
+          SubtleCrypto.prototype.sign = async function (...args) { const mac = new Uint8Array(await sign.apply(this, args)); if (args[2].length > 60) mac[0] ^= 1; return mac.buffer; };
         }) });
         const before = await code(a);
         await accept(b, before);

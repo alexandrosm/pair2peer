@@ -27,13 +27,13 @@
 
 import { encodeSDP, decode, parseSDP, toSDP, deriveCreds, withIceCreds, hexToBytes, bytesToFp, offerId } from '../codec/sdp-codec-v3.js';
 import { compareBytes, sameBytes } from './bytes.js';
-import { Knocker, KnockReader, canKnock, isProof, knockTargets, ownSha1, peerSha256, proof, proves } from './knock.js';
+import { Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, isProof, knockTargets, ownSha1, peerSha256, proof, proves } from './knock.js';
 
 const GATHER_TIMEOUT_MS = 2500;
 const SLOW_AFTER_MS = 12000;
 const STALL_MS = 10000;          // the network path works but the encrypted channel doesn't open
 const KNOCK_POLL_MS = 250;       // how often to look for someone connecting to our offer
-const LISTEN_POLL_MS = 40;       // the same, when knocks may carry a reply
+const LISTEN_POLL_MS = 25;       // the same, when knocks may carry a reply
 const FEW_KNOCKS = 8;            // more than this is someone sending a reply
 const KNOCKS_SETTLE_MS = 400;    // how long to tell the two apart
 const KNOCKS_LOST_MS = 2000;     // nothing new for this long: the reply isn't coming that way
@@ -79,9 +79,8 @@ export function waitForGathering(pc, ms = GATHER_TIMEOUT_MS) {
  * then needn't be sent: 21 bytes less, and a reply that a device knowing the fingerprint can write
  * itself. Falls back to the browser's own credentials if it refuses. Resolves to whether it worked.
  */
-export async function setLocalDerived(pc, desc) {
+export async function setLocalDerived(pc, desc, expected = deriveCreds(parseSDP(desc.sdp).fp)) {
   try {
-    const expected = deriveCreds(parseSDP(desc.sdp).fp);
     await pc.setLocalDescription({ type: desc.type, sdp: withIceCreds(desc.sdp, expected) });
     const actual = parseSDP(pc.localDescription.sdp);
     return actual.ufrag === expected.ufrag && actual.pwd === expected.pwd;
@@ -113,6 +112,7 @@ export class PairingSession extends EventTarget {
   #closed = false;
   #knocking;
   #knocker = null;
+  #canAgree = null;    // resolves to whether we can use the credentials agreed for knocking
 
   constructor({ iceServers = [], certificate = null, useDerivedCreds = true, knownPeers = () => [], knock = false } = {}) {
     super();
@@ -228,10 +228,12 @@ export class PairingSession extends EventTarget {
   // After a failure use the browser's own random credentials, so that nothing left over from the
   // last attempt can get mixed up with the next.
   // An offer that listens for knocks needs them too: its password is what the knocker proves to know.
-  async #setLocal(pc, desc) {
+  // A reply sent by knocking uses the credentials `agreed` for that instead, if the browser allows it.
+  async #setLocal(pc, desc, agreed = null) {
     let derived = false;
     const secret = this.#knocking && desc.type === 'offer';
-    if (!secret && this.#canDerive && this.#failures === 0) derived = this.#canDerive = await setLocalDerived(pc, desc);
+    if (agreed && await this.#agreeable()) await setLocalDerived(pc, desc, agreed);
+    else if (!secret && !agreed && this.#canDerive && this.#failures === 0) derived = this.#canDerive = await setLocalDerived(pc, desc);
     else await pc.setLocalDescription(desc);
     this.#noteFingerprint(pc);   // before anything can connect
     return derived;
@@ -242,12 +244,13 @@ export class PairingSession extends EventTarget {
   async #makeOffer() {
     if (this.#closed || this.#link) return;
     this.#drop(this.#offer);
-    const offer = this.#offer = this.#open({ code: null, derived: false, ids: new Set(), reply: null, knocks: new Set(), reader: this.#knocking ? new KnockReader() : null });
+    const offer = this.#offer = this.#open({ code: null, derived: false, ids: new Set(), reply: null, knocks: new Set(), reader: null });
     const { pc, until } = offer;
     this.#watchChannel(offer, pc.createDataChannel('pair2peer'));
     try {
       offer.derived = await until(this.#setLocal(pc, await until(pc.createOffer())));
       await until(waitForGathering(pc));
+      if (this.#knocking) offer.reader = new KnockReader(parseSDP(pc.localDescription.sdp).pwd);
     } catch (err) {
       if (offer === this.#offer) throw err;   // otherwise we connected or closed meanwhile
     }
@@ -372,12 +375,12 @@ export class PairingSession extends EventTarget {
   async #onOffer(info, bytes) {
     if (sameBytes(bytes, this.#reply?.to)) return { result: 'duplicate' };
     this.#drop(this.#reply);
-    const reply = this.#reply = this.#open({ code: null, to: bytes, fp: info.fp });
+    const reply = this.#reply = this.#open({ code: null, to: bytes, fp: info.fp, knocks: this.#canKnockAt(info) });
     const { pc, until } = reply;
     pc.addEventListener('datachannel', e => this.#watchChannel(reply, e.channel));
     try {
       await until(pc.setRemoteDescription({ type: 'offer', sdp: toSDP(info) }));
-      const derived = await until(this.#setLocal(pc, await until(pc.createAnswer())));
+      const derived = await until(this.#setLocal(pc, await until(pc.createAnswer()), reply.knocks ? await agreedCreds(info.pwd) : null));
       await until(waitForGathering(pc));
       if (this.#link) return { result: 'answered' };   // a device that knows us was that quick
       if (this.#closed || reply !== this.#reply) return { result: 'ignored' };
@@ -389,7 +392,7 @@ export class PairingSession extends EventTarget {
     }
     this.#show();
     this.#setPhase('answered');
-    this.#knock(reply, info).catch(err => console.warn('Knocking failed:', err));
+    if (reply.knocks) this.#knock(reply, info).catch(err => console.warn('Knocking failed:', err));
     return { result: 'answered' };
   }
 
@@ -397,12 +400,32 @@ export class PairingSession extends EventTarget {
   #prepareKnocker() {
     if (!this.#knocking || this.#closed || this.#link || (this.#knocker && [undefined, this.#reply].includes(this.#knocker.usedFor))) return;
     this.#knocker?.close();
-    this.#knocker = new Knocker({ certificate: this.#certificate, gathered: waitForGathering });
+    const knocker = this.#knocker = new Knocker({ certificate: this.#certificate, gathered: waitForGathering });
+    this.#agreeable().then(can => knocker.open(can ? SHORT : LONG)).catch(err => console.warn('Opening sockets failed:', err));
+  }
+
+  // Does this browser let us choose our ICE credentials? Ask it, on a connection we don't use.
+  #agreeable() {
+    return this.#canAgree ??= this.#canDerive ? this.#tryChoosing().catch(() => false) : Promise.resolve(false);
+  }
+
+  async #tryChoosing() {
+    const pc = new RTCPeerConnection();
+    try {
+      pc.createDataChannel('x');
+      return await setLocalDerived(pc, await pc.createOffer());
+    } finally {
+      pc.close();
+    }
+  }
+
+  // An offer with derived credentials comes from a device that isn't listening: its password is no secret.
+  #canKnockAt(info) {
+    return this.#knocking && info.fpAlg === 'sha-256' && !info.derived && knockTargets(info).length > 0;
   }
 
   // Send the reply we're showing in the ports we connect from as well.
   async #knock(reply, info) {
-    if (!this.#knocking || info.fpAlg !== 'sha-256' || !knockTargets(info).length) return;
     this.#prepareKnocker();
     const knocker = this.#knocker;
     knocker.usedFor = reply;

@@ -1,61 +1,65 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomInt } from 'node:crypto';
-import { encodeKnock, decodeKnock, chooseSubset, KnockReader, portToward, knockTargets, proof, proves, MESSAGE_BYTES } from '../../src/pairing/knock.js';
+import { encodeKnock, decodeKnock, agreedCreds, chooseSubset, vector, KnockReader, portToward, knockTargets, proof, proves, SHORT, LONG } from '../../src/pairing/knock.js';
 
 const rnd = n => new Uint8Array(randomBytes(n));
-const b64 = b => Buffer.from(b).toString('base64').replace(/=+$/, '');
-const reply = () => ({ ufrag: b64(rnd(3)), pwd: b64(rnd(18)), sha1: rnd(20) });
+const b64 = b => Buffer.from(b).toString('base64');
+const secret = b64(rnd(18));
+const agreed = await agreedCreds(secret);
+const long = () => ({ ufrag: b64(rnd(3)), pwd: b64(rnd(18)), sha1: rnd(20) });
+const short = () => ({ ...agreed, sha1: rnd(20) });
+const padded = message => Uint8Array.of(...message, ...rnd(LONG - message.length));
 
-test('a message carries the reply, with either length of password', async () => {
-  for (const pwd of [b64(rnd(18)), b64(rnd(17))]) {
-    const r = { ...reply(), pwd };
-    const message = await encodeKnock(r);
-    assert.equal(message.length, MESSAGE_BYTES);
-    const back = await decodeKnock(message);
-    assert.deepEqual([back.ufrag, back.pwd, back.fpAlg, back.fp], [r.ufrag, pwd, 'sha-1', r.sha1]);
+test('a message carries the reply, and leaves out credentials both sides know', async () => {
+  for (const [r, length] of [[long(), LONG], [short(), SHORT]]) {
+    const message = await encodeKnock(r, agreed);
+    assert.equal(message.length, length);
+    const back = await decodeKnock(padded(message), agreed);
+    assert.deepEqual([back.ufrag, back.pwd, back.fpAlg, back.fp], [r.ufrag, r.pwd, 'sha-1', r.sha1]);
     message[5] ^= 1;
-    assert.equal(await decodeKnock(message), null);
+    assert.equal(await decodeKnock(padded(message), agreed), null);
   }
-  assert.equal(await encodeKnock({ ...reply(), ufrag: 'deadbeef' }), null);   // Firefox
-  assert.equal(await encodeKnock({ ...reply(), sha1: null }), null);
+  assert.equal(await encodeKnock({ ...long(), ufrag: 'deadbeef' }, agreed), null);   // Firefox
+  assert.equal(await encodeKnock({ ...long(), sha1: null }, agreed), null);
 });
 
-// The page's own way of mapping ports to vectors isn't exported, so go through a reader.
-async function knocksFor(message, count = 364, from = 32768) {
-  const { createHash } = await import('node:crypto');
-  const vector = port => {
-    const h = n => createHash('sha256').update(Uint8Array.of(port >> 8, port & 255, n)).digest();
-    return BigInt('0x' + Buffer.concat([h(0), h(1)]).subarray(0, MESSAGE_BYTES).toString('hex'));
-  };
+test('the agreed credentials are valid, and different for every offer', async () => {
+  assert.match(agreed.ufrag, /^[A-Za-z0-9+/]{4}$/);
+  assert.match(agreed.pwd, /^[A-Za-z0-9+/]{24}$/);
+  assert.notEqual((await agreedCreds(b64(rnd(18)))).pwd, agreed.pwd);
+});
+
+async function knocksFor(message, { spare = 20, from = 32768 } = {}) {
   const ports = new Set();
-  while (ports.size < count) ports.add(randomInt(from, from + 14000));
+  while (ports.size < message.length * 8 + spare) ports.add(randomInt(from, from + 14000));
   const list = [...ports];
-  const chosen = chooseSubset(list.map(vector), BigInt('0x' + Buffer.from(message).toString('hex')));
+  const chosen = chooseSubset(await Promise.all(list.map(vector)), message);
   return chosen && chosen.map(i => list[i]);
 }
 
 test('the reply is heard once every knock has arrived, in any order', async () => {
-  const r = reply();
-  const ports = await knocksFor(await encodeKnock(r));
-  const reader = new KnockReader();
-  assert.equal(await reader.hear(ports.slice(0, 100)), null);
-  assert.equal(await reader.hear(ports.slice(50, -1).reverse()), null);
-  assert.equal((await reader.hear(ports)).pwd, r.pwd);
-  assert.equal(await reader.hear(ports), null, 'nothing new');
+  for (const r of [long(), short()]) {
+    const ports = await knocksFor(await encodeKnock(r, agreed));
+    const reader = new KnockReader(secret);
+    assert.equal(await reader.hear(ports.slice(0, 50)), null);
+    assert.equal(await reader.hear(ports.slice(20, -1).reverse()), null);
+    assert.deepEqual((await reader.hear(ports)).fp, r.sha1);
+    assert.equal(await reader.hear(ports), null, 'nothing new');
+  }
 });
 
 test('knocks left over from an earlier attempt do not spoil the next', async () => {
-  const [first, second] = [reply(), reply()];
-  const reader = new KnockReader();
-  const [a, b] = [await knocksFor(await encodeKnock(first)), await knocksFor(await encodeKnock(second), 364, 47000)];
+  const [first, second] = [long(), short()];
+  const reader = new KnockReader(secret);
+  const a = await knocksFor(await encodeKnock(first, agreed));
+  const b = await knocksFor(await encodeKnock(second, agreed), { from: 47000 });
   assert.equal(await reader.hear(a.slice(0, 60), 1000), null);
-  const heard = await reader.hear([...a.slice(0, 60), ...b], 9000);
-  assert.equal(heard.pwd, second.pwd);
+  assert.deepEqual((await reader.hear([...a.slice(0, 60), ...b], 9000)).fp, second.sha1);
 });
 
 test('too few sockets give no answer rather than a wrong one', async () => {
-  assert.equal(await knocksFor(await encodeKnock(reply()), 200), null);
+  assert.equal(await knocksFor(await encodeKnock(long(), agreed), { spare: -150 }), null);
 });
 
 test('it knocks from the port the other phone will see', () => {
