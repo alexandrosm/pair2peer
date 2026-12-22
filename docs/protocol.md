@@ -62,10 +62,10 @@ Rules that keep the exchange converging without user action:
 - After the data channel has opened, a failure or the channel closing ends the session; both devices
   go back to showing offers.
 
-### 1.1 One scan each (experimental)
+### 1.1 One scan each
 
-Behind the `one-scan` experiment flag, off by default (Debug → Experiments, or a link ending in
-`?flags=one-scan`). With derived ICE credentials (2.2) a device can build the other
+On by default in Chromium browsers, where it is tested; elsewhere behind the `one-scan` flag
+(Experiments, or a link ending in `?flags=one-scan`; `?flags=none` turns it off). With derived ICE credentials (2.2) a device can build the other
 device's answer itself, so each device scans the other once, in either order, and no answer code is
 shown. It is used only when all of these hold; otherwise the flow above runs unchanged:
 
@@ -73,6 +73,7 @@ shown. It is used only when all of these hold; otherwise the flow above runs unc
   description;
 - no ICE servers are configured: one scan each is for the local network;
 - no attempt has failed since the page loaded or last connected;
+- the scanning device doesn't remember the other one (1.3);
 - the page is a secure context. One-scan answers need `crypto.subtle`, which plain `http://` from a
   LAN address doesn't have, so there a device shows full credentials and pairs with two codes.
 
@@ -148,6 +149,44 @@ the connection without an answer code separately, so one tap shows which path a 
 
 **Compatibility.** Offers keep the 3.x format, so devices without one scan each pair with these
 devices through the two-code flow.
+
+### 1.2 Opening a code as a link
+
+An offer is shown as a link: the app's address, `#`, and the code's bytes as decimal digits.
+
+- The bytes are read as one big-endian number and padded with zeros to `ceil(8n · log10 2)` digits
+  for `n` bytes. Each length belongs to one byte count, so leading zeros survive; a digit count or
+  a value that fits no byte count is rejected.
+- The scheme and host are in capitals. QR codes store capitals and digits compactly, so a link
+  costs one QR version (four modules a side) more than the bare bytes. Answers are only read by the
+  app and stay as bytes.
+- Scanners accept both. 3.3 and earlier read only bytes and reject links until they update.
+
+**The device that opens a link answers at once**, whatever the fingerprint rule says: the one
+showing the offer hasn't seen it, and takes an answer from anyone. So the second phone needs no
+camera permission and no secure context. If its attempt fails, it goes back to the normal flow.
+
+### 1.3 Remembered devices: one scan in total
+
+Devices keep their certificate in IndexedDB. `hello` says so (`keeps: true`), and each then stores
+the other's fingerprint, up to 12 of them.
+
+An answer with derived credentials (2.2) and no addresses contains nothing but the answerer's
+fingerprint, so a device that remembers the fingerprint can write that answer itself:
+
+1. A shows its offer. B scans it or opens the link, and answers with derived credentials,
+   `a=setup:active`. If B remembers A, it does this instead of one scan each.
+2. B's checks reach A, which has no remote description yet. A sees them as a remote candidate in
+   `getStats()`. If it is offering one scan each, it first waits 0.7 s for a newcomer to be scanned.
+3. A sets the answer of each remembered device in turn as a provisional answer (`pranswer`), 150 ms
+   each. With the right one ICE connects, and DTLS verifies the certificate; with a wrong one
+   nothing does. A then sets it as the final answer.
+
+If nobody matches, A's offer stays valid and it takes a scanned answer as usual. A provisional
+answer fixes A's DTLS role, so if one scan each is needed after all (a newcomer, or a device that
+has forgotten A), A puts up a fresh offer. B must use derived answers, which today means a Chromium
+browser. Measured in Chrome on one machine: about 50 ms after the scan for the most recent device,
+about 2 s for the last of 12, plus the wait in step 2.
 
 ## 2. Code format v3
 
@@ -345,14 +384,23 @@ admit members.
 - **Network exposure.** With default settings no ICE servers are configured: the browser contacts
   nothing but the other device. With public STUN enabled, Google's STUN server learns each device's
   public IP address.
-- **Not covered yet.** Identities are per page load, so nothing is remembered between sessions
-  (no reconnect without scanning, but also nothing to steal). Someone who photographs both screens
+- **Not covered yet.** Someone who photographs both screens
   learns fingerprints and ICE credentials, but cannot complete DTLS without the private keys, which
   never leave the browser.
 
 - **The check code** is a 30-bit hash of both fingerprints. It confirms a pairing in which both
   devices scanned each other. It must not be the only thing that authenticates a device: with one
   side unscanned, a certificate giving the same code can be found in about 2^30 tries.
+
+- **Lasting identity.** A device keeps its certificate for up to a year, so that others can
+  recognise it. The browser never reveals the private key. The cost is that anyone who scans two of
+  its codes can tell they come from the same device. *Settings → Remember devices* turns this off
+  and *Forget all* replaces the identity.
+- **Links.** The code in a link comes after `#`, which browsers don't send to the server, and the
+  page removes it from the address at once. Whoever controls the page a link opens controls the
+  app on that phone: that is GitHub Pages normally, or a computer running `npm run serve`, over
+  plain http that others on the network could tamper with. An app only points its codes at such a
+  computer after asking, only at private addresses, and forgets it when closed.
 
 ## 7. Format history
 

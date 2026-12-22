@@ -2,7 +2,7 @@
 
 Where pair2peer is, and the order of the next steps. The why is in [design.md](design.md).
 
-## Now: a solid two-phone pairing app (3.3)
+## Now: a solid two-phone pairing app (3.4)
 
 - Two QR codes, one on each screen, pair two browsers on the same network with no servers involved
   (public STUN only if the user switches it on).
@@ -10,6 +10,10 @@ Where pair2peer is, and the order of the next steps. The why is in [design.md](d
   recognised (see [protocol](protocol.md)).
 - Role conflicts can't happen; failed half-finished attempts recover by themselves.
 - The app is a set of small modules, bundled into one file, cached for offline use.
+- Codes are links, so the second phone starts from its ordinary camera and needs no camera
+  permission; one scan each is on by default in Chromium; remembered devices reconnect with one scan
+  in total ([protocol 1.1 to 1.3](protocol.md#11-one-scan-each)); `npm run serve` hands out the app
+  without internet.
 - Experiments ship on master behind flags (`?flags=one-scan`), and the browser report (`?test`)
   checks any browser from the live site.
 - Unit tests and two-device browser tests run on every pull request; master deploys only if they pass.
@@ -46,9 +50,9 @@ router's internet connection unplugged.
 4. **Local network permission.** Detect a pending or denied "local network" permission
    (`navigator.permissions.query({ name: 'local-network' })`) and explain it, before Chrome turns
    that prompt on for WebRTC; until then pairing would stall without an error.
-5. **Persistent identity.** Keep each device's `RTCCertificate` in IndexedDB (the browser report
-   checks that it survives) and remember paired peers' fingerprints. Reconnecting then needs no scan
-   at all on the same network, or a ~6-byte code otherwise. Mind certificate expiry and storage
+5. **Persistent identity.** Done for two phones: the certificate and paired fingerprints are kept, and
+   a known device is recognised after one scan. Still to do: no scan at all, which needs a side that
+   can listen (the hub). Mind certificate expiry and storage
    eviction. Borrow ZRTP's key continuity: record whether each peer's check code was compared, and
    if a remembered device comes back with a different fingerprint, warn and ask to compare the check
    code again, saying what probably happened (it was reset). "Forget this device" on phones; revoke
@@ -58,12 +62,12 @@ router's internet connection unplugged.
    [security model](design.md#two-security-models) that admitted it (verified or printed, and who
    verified it), so apps can require a verified device for sensitive actions and an owner can
    verify a printed one later.
-6. **One scan each in symmetric mode.** On master behind the `one-scan` experiment flag ([protocol
-   1.1](protocol.md#11-one-scan-each-experimental)): derived offer credentials, a DTLS-passive
+6. **One scan each in symmetric mode.** On by default in Chromium ([protocol
+   1.1](protocol.md#11-one-scan-each)): derived offer credentials, a DTLS-passive
    answerer with its own HKDF-derived credentials, and the offerer finding the answerer as
    peer-reflexive. Works in Chrome in either scan order, including second scans up to 45 s after
    the first. Next: the browser report (`?test`) on an iPhone and in Firefox, because it relies on
-   rewriting the local description. Turn it on by default if they support it or fall back cleanly.
+   rewriting the local description. Turn it on there too if they support it or fall back cleanly.
    Codes now follow the phone when it changes networks
    ([lab](../lab/network-switch/switch.mjs)); check that Safari reports the new address too.
 7. **`rpc` and `transfer`.** Request/response over the data channel with 64 KB chunks and flow

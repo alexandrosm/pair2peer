@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
+    "serve": "node scripts/serve.mjs",
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "node --test \"test/unit/*.test.mjs\"",
     "test:e2e": "node scripts/build.mjs && node --test --test-concurrency=1 \"test/e2e/*.test.mjs\"",

@@ -10,6 +10,7 @@ import path from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { startServer, chromePath } from './helpers.mjs';
 import { qrPixels } from '../../src/qr/render.js';
+import { codeToLink } from '../../src/codec/link.js';
 
 const golden = JSON.parse(fs.readFileSync(new URL('../fixtures/v3-golden.json', import.meta.url), 'utf8')).vectors;
 const offer = Uint8Array.from(Buffer.from(golden[0].hex, 'hex'));   // a 58-byte offer from 3.0
@@ -32,10 +33,11 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p2p-camera-'));
 before(async () => { server = await startServer(); });
 after(async () => { await server?.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
-for (const lightOnDark of [false, true]) {
-  test(`the camera reads a ${lightOnDark ? 'light-on-dark (3.0)' : 'dark-on-light'} code`, async () => {
-    const file = path.join(dir, `code-${lightOnDark}.y4m`);
-    fs.writeFileSync(file, videoOf(offer, { lightOnDark }));
+const link = codeToLink(offer, 'https://alexandrosm.github.io/pair2peer/');
+for (const [name, content, lightOnDark] of [['light-on-dark (3.0)', offer, true], ['dark-on-light (3.1 to 3.3)', offer, false], ['link', link, false]]) {
+  test(`the camera reads a ${name} code`, async () => {
+    const file = path.join(dir, `code-${name.length}.y4m`);
+    fs.writeFileSync(file, videoOf(content, { lightOnDark }));
     const browser = await puppeteer.launch({
       executablePath: chromePath(),
       args: ['--headless=new', '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${file}`],

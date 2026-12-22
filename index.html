@@ -27,6 +27,14 @@
       </div>
       <p id="qr-caption" class="caption">Your code</p>
 
+      <div id="via" class="banner" hidden>
+        <p id="via-text"></p>
+        <div class="row">
+          <button id="via-use" type="button">Use it</button>
+          <button id="via-stop" type="button" class="secondary">Stop</button>
+        </div>
+      </div>
+
       <p id="status" class="status" role="status" aria-live="polite" data-tone="info">Starting…</p>
 
       <div class="camera" id="camera-wrap">
@@ -39,6 +47,8 @@
         </button>
         <p class="camera-label">Their code</p>
       </div>
+
+      <button id="use-camera" type="button" class="secondary wide" hidden>Use my camera</button>
 
       <details id="no-camera" class="panel">
         <summary>Can't scan?</summary>
@@ -128,11 +138,18 @@
           <span>Allow pairing across networks</span>
         </label>
         <p class="fine">Asks Google's public STUN server for each device's public address, which sometimes lets devices on different networks connect. The server sees the devices' IP addresses, nothing else. Off by default: then nothing but the two devices takes part.</p>
+        <label class="toggle">
+          <input type="checkbox" id="remember">
+          <span>Remember devices I pair with</span>
+        </label>
+        <p class="fine">Next time, scanning one screen can be enough. Kept only on this device. Turning it off forgets them all.</p>
+        <ul id="peers" class="peers"></ul>
+        <button id="forget-all" type="button" class="secondary" hidden>Forget all</button>
       </details>
 
       <details id="experiments" class="panel">
         <summary>Experiments</summary>
-        <p class="fine">Features being tried out, off by default. Each switch changes only this device. A link ending in <span class="mono">?flags=one-scan</span> turns that one on; <span class="mono">?flags=none</span> turns them all off.</p>
+        <p class="fine">Features being tried out. Each switch changes only this device. A link ending in <span class="mono">?flags=one-scan</span> turns that one on; <span class="mono">?flags=none</span> turns them all off.</p>
         <div id="experiment-list"></div>
       </details>
 

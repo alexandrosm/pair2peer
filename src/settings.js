@@ -4,6 +4,7 @@ const KEY = 'pair2peer.settings';
 const DEFAULTS = Object.freeze({
   publicStun: false,     // off: nothing but the two devices is involved in a connection
   facing: 'user',        // front camera: the phones face each other
+  remember: true,        // keep our identity and the devices we pair with (pairing/identity.js)
 });
 
 // Opt-in only. With it on, each device asks this server for its public address, so devices on

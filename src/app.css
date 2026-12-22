@@ -257,3 +257,7 @@ footer { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
 .log .warn { color: var(--warn); }
 .log .error { color: var(--error); }
 .log:empty::before { content: "No log entries yet."; color: var(--muted); }
+
+.banner .row { justify-content: center; }
+.peers { list-style: none; padding: 0; margin: 8px 0 0; font-size: .85rem; }
+.peers li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }

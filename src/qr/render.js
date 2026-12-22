@@ -1,12 +1,13 @@
-// QR codes for pairing codes: byte mode, error correction level L.
+// QR codes for pairing codes, error correction level L. Bytes go in byte mode; a link (a string)
+// is split into the modes that store it in the fewest modules.
 //
 // Level L keeps the version (and so the module count) as small as possible, which means bigger
 // modules on screen; the code is shown on a bright display at arm's length, where damage is rare.
 
 import { generate, mode, correction } from 'lean-qr';
 
-export function makeQR(bytes) {
-  return generate(mode.bytes(bytes), { minCorrectionLevel: correction.L, maxCorrectionLevel: correction.L });
+export function makeQR(content) {
+  return generate(typeof content === 'string' ? content : mode.bytes(content), { minCorrectionLevel: correction.L, maxCorrectionLevel: correction.L });
 }
 
 export const qrVersion = qr => (qr.size - 17) / 4;
@@ -15,11 +16,11 @@ const BLACK = [0, 0, 0, 255];
 const WHITE = [255, 255, 255, 255];
 
 /**
- * Draw `bytes` into `canvas` at one pixel per module, with the 4-module quiet zone the spec asks
+ * Draw `content` (bytes, or a link) into `canvas` at one pixel per module, with the 4-module quiet zone the spec asks
  * for. Scale it up with CSS (`image-rendering: pixelated`).
  */
-export function renderQR(canvas, bytes) {
-  const qr = makeQR(bytes);
+export function renderQR(canvas, content) {
+  const qr = makeQR(content);
   qr.toCanvas(canvas, { on: BLACK, off: WHITE, pad: 4 });
   return { version: qrVersion(qr), modules: qr.size };
 }

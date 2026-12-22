@@ -1,6 +1,7 @@
 // Messages on the data channel: one JSON object per message with a string `type`.
 //
-//   hello        { app: 'pair2peer', version }            sent by both sides on open
+//   hello        { app: 'pair2peer', version, device, keeps }   sent by both sides on open; keeps:
+//                the sender's identity will be the same next time, so it can be remembered
 //   chat         { text }
 //   add-stroke   { stroke: { color, points: [{x, y}] } }  canvas coordinates are 400x300
 //   clear-canvas {}
