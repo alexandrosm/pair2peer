@@ -6,7 +6,7 @@
 // browser that can't store certificates) we get a certificate for this visit and remember nobody.
 
 import { makeCertificate } from './session.js';
-import { sameBytes } from './roles.js';
+import { sameBytes } from './bytes.js';
 
 const DB = 'pair2peer';
 const STORE = 'identity';
@@ -103,6 +103,13 @@ export class Identity {
     if (this.#db) await transact(this.#db, 'readwrite', s => s.put(this.peers, 'peers')).catch(err => console.warn('Could not save devices:', err));
   }
 }
+
+/**
+ * Whether to use ICE credentials derived from the fingerprint (see session.js). It means rewriting
+ * what the browser generated, which is tested only in Chromium. iPhone browsers, Chrome included,
+ * are WebKit and say "CriOS" and the like.
+ */
+export const canDerive = (nav = navigator) => /Chrom(e|ium)\/\d/.test(nav.userAgent || '');
 
 /** What to call this device on the other one. Browsers don't reveal the owner's name for it. */
 export function deviceName(nav = navigator) {

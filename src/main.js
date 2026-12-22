@@ -5,9 +5,9 @@ import './app.css';
 import { installLogCapture, onLogEntry, logEntries, clearLog, logAsText, formatEntry } from './debug/log.js';
 import { VERSION, COMMIT, BUILD_DATE, DEV } from './build-info.js';
 import { loadSettings, saveSettings, iceServersFor } from './settings.js';
-import { EXPERIMENTS, loadFlags, saveFlags, defaultFlags, describeFlags } from './flags.js';
+import { EXPERIMENTS, loadFlags, saveFlags, describeFlags } from './flags.js';
 import { PairingSession } from './pairing/session.js';
-import { Identity, deviceName } from './pairing/identity.js';
+import { Identity, deviceName, canDerive } from './pairing/identity.js';
 import { checkCode } from './pairing/check-code.js';
 import { Scanner } from './qr/scanner.js';
 import { renderQR } from './qr/render.js';
@@ -77,7 +77,7 @@ function setVia(host) {
   via = host;
   try { if (host) sessionStorage.setItem(VIA_KEY, host); else sessionStorage.removeItem(VIA_KEY); } catch { /* this visit only */ }
   showVia();
-  if (session?.phase === 'offering' || session?.phase === 'waiting') drawCode(session.code, 'offer');
+  if ($('qr-card').dataset.kind === 'offer' && session?.code) drawCode(session.code, 'offer');
 }
 $('via-use').addEventListener('click', () => setVia($('via-use').dataset.host));
 $('via-stop').addEventListener('click', () => setVia(null));
@@ -86,9 +86,8 @@ $('via-stop').addEventListener('click', () => setVia(null));
 
 const PHASE_TEXT = {
   starting: 'Preparing your code…',
-  offering: 'Hold the two screens facing each other so each camera can see the other code. If the other phone hasn\'t opened the app, scan this code with its normal camera.',
-  waiting: 'Got their code. Keep your screen in view of their camera.',
-  answered: 'Got their code. Now let their camera see your new code.',
+  offering: 'Scan this with the other phone, or hold the two screens face to face.',
+  answered: 'Got it. Now let their camera see this code.',
   connecting: 'Connecting…',
 };
 
@@ -97,6 +96,10 @@ const GUEST_TEXT = {
   offering: 'Let the other phone scan this code, or turn on your camera to scan theirs.',
   answered: 'Almost there. Let the other phone scan this code.',
 };
+
+// Someone has scanned our code (we can tell, even before we have scanned theirs).
+const KNOCK_TEXT = 'Your turn: let this camera see their screen.';
+let knocked = false;
 
 let holdUntil = 0;
 let holdTimer = null;
@@ -117,7 +120,7 @@ function showPhase() {
     holdTimer = setTimeout(showPhase, wait + 20);
     return;
   }
-  const text = (!useCamera && GUEST_TEXT[session.phase]) || PHASE_TEXT[session.phase];
+  const text = (knocked && session.phase === 'offering' && KNOCK_TEXT) || (!useCamera && GUEST_TEXT[session.phase]) || PHASE_TEXT[session.phase];
   if (text) setStatus(text);
 }
 
@@ -191,11 +194,9 @@ async function startPairing(note = '') {
   const problem = useCamera ? await startCamera() : null;
   known = await identity;
   if (gen !== generation) return;
-  // With one-scan off (the default outside Chromium), pairing is the two-code flow,
-  // with no DTLS watchdog, exactly as before the experiment existed.
-  const oneScan = flags.has('one-scan');
+  knocked = false;
   const s = session = new PairingSession({
-    iceServers: iceServersFor(settings), certificate: known.certificate, useDerivedCreds: oneScan, dtlsWatchdogMs: oneScan ? undefined : 0,
+    iceServers: iceServersFor(settings), certificate: known.certificate, useDerivedCreds: canDerive(),
     knownPeers: () => known.peers.map(p => p.fp),
   });
   s.addEventListener('code', e => { if (s === session) drawCode(e.detail.bytes, e.detail.kind); });
@@ -206,14 +207,21 @@ async function startPairing(note = '') {
     else showPhase();
   });
   s.addEventListener('open', e => { if (s === session) onOpen(e.detail); });
-  s.addEventListener('slow', e => {
+  s.addEventListener('knock', () => {
     if (s !== session) return;
-    if (e.detail?.stage === 'waiting') setStatus('Still waiting. Make sure their camera can see your code, and that both phones are on the same Wi-Fi.', 'warn', 10000);
-    else setStatus('Still connecting… Both devices need to be on the same network; guest Wi-Fi often keeps devices apart.', 'warn', 10000);
+    console.log('Someone scanned our code');
+    knocked = true;
+    if (!useCamera && navigator.mediaDevices?.getUserMedia) turnOnCamera();
+    showPhase();
+  });
+  s.addEventListener('slow', () => {
+    if (s !== session) return;
+    setStatus('Still connecting… Both devices need to be on the same network; guest Wi-Fi often keeps devices apart.', 'warn', 10000);
   });
   s.addEventListener('retry', e => {
     if (s !== session) return;
     console.warn('Pairing attempt failed:', e.detail.reason);
+    knocked = false;
     const hint = e.detail.failures >= 2 ? ' Are both devices on the same Wi-Fi?' : '';
     if (!useCamera && navigator.mediaDevices?.getUserMedia) turnOnCamera();   // the link's code is used up: scan the new one here
     setStatus(`That attempt didn't connect, so here is a fresh code.${hint}`, 'warn', 6000);
@@ -314,7 +322,7 @@ function celebrateConnection() {
   if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([40, 60, 40]);
 }
 
-function onOpen({ channel, pc }) {
+function onOpen({ channel, pc, early }) {
   connection = { channel, pc, peerVersion: null };
   scanner?.stop();
   celebrateConnection();
@@ -322,6 +330,7 @@ function onOpen({ channel, pc }) {
   $('view-connected').hidden = false;
   showLinkState('connected');
   channel.addEventListener('message', e => onMessage(e.data));
+  queueMicrotask(() => early.forEach(onMessage));
   send({ type: 'hello', app: 'pair2peer', version: VERSION, device: deviceName(), keeps: known.kept });
   if (session.role === 'answerer') send({ type: 'request-state' });
   const again = known.find(session.peerFingerprint);
@@ -420,9 +429,8 @@ $('paste-form').addEventListener('submit', async event => {
     return;
   }
   const result = await acceptCode(bytes);
-  if (['answered', 'waiting', 'connecting'].includes(result)) input.value = '';
+  if (['answered', 'connecting'].includes(result)) input.value = '';
   if (result === 'answered') setStatus('Got their code. Send them your new code (it changed) and they paste it.', 'info', 15000);
-  else if (result === 'waiting') setStatus('Got their code. Now they paste yours.', 'info', 15000);
   else if (result === 'own-code') setStatus("That's your own code. Paste the code from the other device.", 'warn', 4000);
   else if (result === 'duplicate') setStatus('You already used that code.', 'info', 3000);
 });
@@ -504,8 +512,7 @@ $('remember').addEventListener('change', () => {
 // ---------- experiments ----------
 
 function showFlags() {
-  const usual = defaultFlags();
-  const on = describeFlags([...flags].filter(n => !usual.includes(n)));
+  const on = describeFlags(flags);
   $('flags-badge').hidden = !on;
   $('flags-badge').textContent = on ? `Experiments on: ${on}` : '';
 }
@@ -530,6 +537,7 @@ $('experiment-list').replaceChildren(...Object.entries(EXPERIMENTS).map(([name, 
   return wrap;
 }));
 showFlags();
+$('experiments').hidden = !Object.keys(EXPERIMENTS).length;
 
 // ---------- browser report (?test) ----------
 
@@ -614,19 +622,21 @@ $('run-selftest').addEventListener('click', async () => {
   const { ok, results } = await runSelfTest({ iceServers: iceServersFor(settings) });
   $('selftest-results').replaceChildren(...results.map(r => {
     const li = document.createElement('li');
-    // An optional check that fails isn't an error: pairing just takes two codes instead of one scan each.
+    // An optional check that fails isn't an error: this device is just not recognised after one scan.
     li.className = r.ok ? 'pass' : (r.optional ? 'na' : 'fail');
     li.textContent = `${r.name}: ${r.detail}`;
     return li;
   }));
-  const oneScan = results.filter(r => r.optional);
-  const oneScanNote = oneScan.length ? `; one-scan pairing ${oneScan.every(r => r.ok) ? 'works' : 'unavailable, so two codes'}` : '';
-  console.log(`Self-test ${ok ? 'passed' : 'FAILED'}${oneScanNote} (${navigator.userAgent}):`, results);
+  const extra = results.filter(r => r.optional);
+  const extraNote = extra.length ? `; recognising devices ${extra.every(r => r.ok) ? 'works' : 'unavailable'}` : '';
+  console.log(`Self-test ${ok ? 'passed' : 'FAILED'}${extraNote} (${navigator.userAgent}):`, results);
   button.disabled = false;
   button.textContent = 'Run self-test';
 });
 
-if (params.has('debug')) $('debug').open = true;
+// Tools for when something is wrong stay out of the way: the version at the bottom shows them.
+$('version').addEventListener('click', () => { $('debug').hidden = !$('debug').hidden; });
+if (params.has('debug')) { $('debug').hidden = false; $('debug').open = true; }
 
 // ---------- page lifecycle ----------
 
@@ -634,7 +644,7 @@ const built = BUILD_DATE ? ` · built ${new Date(BUILD_DATE).toISOString().slice
 $('version').textContent = `pair2peer ${VERSION} · ${COMMIT}${built}`;
 console.log(`pair2peer ${VERSION} (${COMMIT})${built}`);
 
-const busy = () => !!connection || !!linkCode || ['waiting', 'answered', 'connecting'].includes(session?.phase);
+const busy = () => !!connection || !!linkCode || knocked || ['answered', 'connecting'].includes(session?.phase);
 const pwa = DEV ? { applyUpdate() {} } : registerServiceWorker({
   isBusy: busy,
   onUpdateWaiting: () => { $('update-banner').hidden = false; },

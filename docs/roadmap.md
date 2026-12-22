@@ -2,7 +2,7 @@
 
 Where pair2peer is, and the order of the next steps. The why is in [design.md](design.md).
 
-## Now: a solid two-phone pairing app (3.4)
+## Now: a solid two-phone pairing app (3.5)
 
 - Two QR codes, one on each screen, pair two browsers on the same network with no servers involved
   (public STUN only if the user switches it on).
@@ -11,10 +11,10 @@ Where pair2peer is, and the order of the next steps. The why is in [design.md](d
 - Role conflicts can't happen; failed half-finished attempts recover by themselves.
 - The app is a set of small modules, bundled into one file, cached for offline use.
 - Codes are links, so the second phone starts from its ordinary camera and needs no camera
-  permission; one scan each is on by default in Chromium; remembered devices reconnect with one scan
-  in total ([protocol 1.1 to 1.3](protocol.md#11-one-scan-each)); `npm run serve` hands out the app
+  permission; one rule covers every case (whoever scans a code replies to it); remembered devices reconnect with
+  one scan in total ([protocol 1](protocol.md#1-pairing-flow)); `npm run serve` hands out the app
   without internet.
-- Experiments ship on master behind flags (`?flags=one-scan`), and the browser report (`?test`)
+- Experiments ship on master behind flags (none at the moment), and the browser report (`?test`)
   checks any browser from the live site.
 - Unit tests and two-device browser tests run on every pull request; master deploys only if they pass.
 
@@ -62,14 +62,10 @@ router's internet connection unplugged.
    [security model](design.md#two-security-models) that admitted it (verified or printed, and who
    verified it), so apps can require a verified device for sensitive actions and an owner can
    verify a printed one later.
-6. **One scan each in symmetric mode.** On by default in Chromium ([protocol
-   1.1](protocol.md#11-one-scan-each)): derived offer credentials, a DTLS-passive
-   answerer with its own HKDF-derived credentials, and the offerer finding the answerer as
-   peer-reflexive. Works in Chrome in either scan order, including second scans up to 45 s after
-   the first. Next: the browser report (`?test`) on an iPhone and in Firefox, because it relies on
-   rewriting the local description. Turn it on there too if they support it or fall back cleanly.
-   Codes now follow the phone when it changes networks
-   ([lab](../lab/network-switch/switch.mjs)); check that Safari reports the new address too.
+6. **iPhones recognising devices.** Meeting again with one scan needs derived credentials, used only in
+   Chromium so far. The browser report (`?test`) on an iPhone decides. Check there too that Safari
+   reports the new address when the phone changes networks
+   ([lab](../lab/network-switch/switch.mjs)).
 7. **`rpc` and `transfer`.** Request/response over the data channel with 64 KB chunks and flow
    control (`bufferedAmountLowThreshold`); bundles as signed manifests plus content-addressed blobs;
    resumable; a phone can serve what it has to another phone. First, behind a `transfer` flag: files

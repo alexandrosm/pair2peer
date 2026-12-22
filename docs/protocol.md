@@ -8,149 +8,58 @@ the app sends once connected. The reference implementation is
 
 ## 1. Pairing flow
 
-Both devices run the same code and start in the same state; there is no "host" or "guest" button.
+One phone shows a code; whoever scans it shows a reply; the first phone scans that. Two scans, in
+either order, with no "host" or "guest" button.
 
-1. Each device creates an `RTCPeerConnection` with no ICE servers (unless the user enabled public
-   STUN), opens a data channel, creates an offer, waits up to 2.5 s for ICE gathering, and shows the
-   encoded offer as a QR code. Every connection on a page uses the same generated ECDSA P-256
-   certificate, so the device's DTLS fingerprint stays the same across retries.
-2. Each device scans the other's screen. When a device reads an **offer**, it compares the two
-   SHA-256 fingerprints as byte strings:
-   - **smaller fingerprint: answer.** It sets the scanned offer as remote description, creates an
-     answer and replaces its QR code with the encoded answer.
-   - **larger fingerprint: offer.** It keeps showing its offer and waits to scan an answer.
-
-   Both devices reach the same decision whoever scans first, so two people scanning at the same
-   moment cannot both become answerers. QWBP (see [prior art](prior-art.md)) uses the same rule:
-   the greater fingerprint offers.
-3. The offerer scans the answer and sets it as remote description. ICE connectivity checks, the DTLS
-   handshake (which verifies each side's certificate against the fingerprint in the code it
-   scanned) and SCTP setup follow. The data channel opens on both sides.
+1. Every unpaired device keeps one **offer** connection open: an `RTCPeerConnection` with no ICE
+   servers (unless the user enabled public STUN) and a data channel. It waits up to 2.5 s for ICE
+   gathering and shows the encoded offer as a QR code. All of a device's connections use the same
+   ECDSA P-256 certificate, so its DTLS fingerprint is always the same.
+2. A device that scans an offer answers it on a **second** connection and shows the encoded reply.
+   Its own offer connection stays open behind it.
+3. A device that scans a reply sets it as the remote description of its offer connection. ICE, the
+   DTLS handshake (which checks each side's certificate against the fingerprint in the code) and
+   SCTP follow, and the data channel opens on both sides.
 
 ```mermaid
 sequenceDiagram
-    participant H as Device H (larger fingerprint)
-    participant L as Device L (smaller fingerprint)
-    Note over H,L: both show an offer code
-    L->>L: scans H's offer: smaller fingerprint, so answer
-    Note over L: shows its answer code
-    H->>H: scans L's offer (if it saw it): larger, so keep waiting
-    H->>H: scans L's answer: set remote description
-    H-->>L: ICE checks, DTLS (fingerprints from the codes), SCTP
-    Note over H,L: data channel open
+    participant A as First phone
+    participant B as Second phone
+    Note over A: shows its offer
+    B->>B: scans the offer, answers it
+    Note over B: shows its reply
+    B-->>A: ICE checks: A sees that someone has scanned its code
+    A->>A: scans the reply
+    A-->>B: ICE, DTLS (fingerprints from the codes), SCTP
+    Note over A,B: data channel open
 ```
 
-Rules that keep the exchange converging without user action:
+**Both scan at once.** Then both show a reply, both may scan it, and a connection can form each way.
+Both devices prefer the one whose offer came from the larger fingerprint (compared as byte strings).
+A device whose other connection opens first waits 350 ms for the preferred one before using it.
 
-- A code carrying one of the device's own fingerprints (its screen seen in a mirror or a window) is
-  ignored.
-- The same offer scanned twice is answered once.
-- A device that is showing an answer, or has already used its offer, and then scans a fresh offer
-  from a device with a smaller fingerprint, puts up a fresh offer of its own: what it was showing is
-  out of date (the other device restarted).
-- An offerer that has already applied an answer and then scans a *different* answer puts up a fresh
-  offer: the other device has started a new attempt (it reloaded, or answered a newer offer), and a
-  connection can't take a second answer. Without this, a device that reloads mid-pairing could
-  apply the stale answer still on the other screen and stall until ICE timed out.
-- Answers don't name the offer they answer, so each new offer marks every answer seen so far as
-  stale and ignores them: none of them can be for an offer that didn't exist yet. Together with the
-  previous rule this stops a livelock where a restarted offerer keeps grabbing the answer to its
-  previous offer, which stays on the other screen until that device rescans.
-- If a connection attempt fails before the data channel opens (`connectionState` becomes `failed`),
-  the device starts over with a fresh offer. The other device is still scanning, so the exchange
-  simply repeats.
-- After the data channel has opened, a failure or the channel closing ends the session; both devices
-  go back to showing offers.
+**Replies name their offer.** A reply carries the first candidate port of the offer it answers. A
+device ignores replies to an offer it no longer has, such as one still on the other screen after a
+reload. Replies from 3.4 and earlier don't carry it and are always tried.
 
-### 1.1 One scan each
+Other rules:
 
-On by default in Chromium browsers, where it is tested; elsewhere behind the `one-scan` flag
-(Experiments, or a link ending in `?flags=one-scan`; `?flags=none` turns it off). With derived ICE credentials (2.2) a device can build the other
-device's answer itself, so each device scans the other once, in either order, and no answer code is
-shown. It is used only when all of these hold; otherwise the flow above runs unchanged:
+- A code with one of the device's own fingerprints is ignored, and the same code scanned twice counts
+  once.
+- A second, different reply to the same offer means the other device started over (or a third one
+  joined in). A connection takes one answer, so the device puts up a fresh offer.
+- If the offer connection fails after a reply was applied, or the path works but the channel doesn't
+  open within 10 s, the device puts up a fresh offer. If its reply's connection fails, its own offer,
+  still open, goes back on screen. After a failure it uses the browser's random ICE credentials.
+- If the device changes networks, the offer on screen is redrawn with the new address. Connection
+  and credentials stay the same, so the earlier code still works.
+- After the channel has opened, a failure or a close ends the session and pairing starts again.
 
-- both offers carry derived credentials (`10`), meaning both browsers accepted a rewritten local
-  description;
-- no ICE servers are configured: one scan each is for the local network;
-- no attempt has failed since the page loaded or last connected;
-- the scanning device doesn't remember the other one (1.3);
-- the page is a secure context. One-scan answers need `crypto.subtle`, which plain `http://` from a
-  LAN address doesn't have, so there a device shows full credentials and pairs with two codes.
+**Noticing a scan.** The second device's checks reach the offer connection before it has a remote
+description. Chrome lists the sender as a remote candidate in `getStats()`, so the first device can
+say "your turn". A browser that doesn't show it only loses the hint.
 
-**Answerer** (smaller fingerprint), on scanning an offer: answers on a new connection as in step 2,
-but rewrites its local answer before `setLocalDescription`: `a=setup:passive`, and the one-scan
-answer credentials below. It doesn't show the answer; its offer code stays on screen.
-
-**Offerer** (larger fingerprint), on scanning the answerer's *offer*: sets as remote description an
-answer built from that offer, with the answerer's fingerprint and candidates, the one-scan answer
-credentials computed from that fingerprint, and `a=setup:passive`. Those candidates belong to the
-answerer's offer connection, which closes when it answers; the offerer finds the answering
-connection when its checks arrive, as a peer-reflexive candidate.
-
-```mermaid
-sequenceDiagram
-    participant H as Device H (larger fingerprint)
-    participant L as Device L (smaller fingerprint)
-    Note over H,L: both show an offer code with derived credentials
-    H->>H: scans L's offer: builds L's answer, sets it
-    Note over H: waiting (checks to L's offer connection go unanswered)
-    L->>L: scans H's offer: answers on a new connection, keeps its offer on screen
-    L-->>H: ICE checks: H finds L as peer-reflexive
-    Note over H: ICE connected: connecting
-    H-->>L: DTLS (H starts it), SCTP
-    Note over H,L: data channel open
-```
-
-**One-scan answer credentials.** HKDF-SHA-256 ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869))
-with the answerer's fingerprint bytes as input keying material, an empty salt, info
-`pair2peer v3 one-scan answer` (ASCII) and 20 bytes of output, cut into ufrag and pwd exactly as
-2.2 cuts the fingerprint. Test vector: fingerprint `00 01 02 … 1f` gives output
-`d9471710abc63172c27fc5552b1e673648508c44`, ufrag `2UcX`, pwd `EKvGMXLCf8VVKx5nNkhQjEQ`.
-
-- They differ from the offer's credentials because an offerer that scans first sends its checks to
-  the answerer's offer connection, which is still open. With the offer's credentials that connection
-  would answer, and the offerer could settle on a connection about to close: in tests, half of the
-  offerer-first pairings took longer than 3 s, up to about 7 s. With separate credentials it ignores
-  those checks.
-- The offer keeps the 2.2 formula because deployed 3.x decoders rebuild offer credentials that way.
-  Answer credentials are never sent, so they can use HKDF with a label of their own (domain
-  separation, as QWBP does). Both devices compute them, so changing them needs a new code format.
-
-**Why the answerer is DTLS-passive.** The offerer starts the handshake once it has the answer and ICE
-has connected, that is, after both scans. An active answerer would send handshake messages before
-the offerer had an answer; after a reload, that left pairings hanging.
-
-**Status and timeouts.**
-
-- Each device shows `waiting` after its own scan. The offerer moves to `connecting` when ICE connects:
-  its checks can only succeed against the connection the other device makes when it scans.
-  `checking` says nothing, since browsers enter it a few milliseconds after `setRemoteDescription`.
-- The answerer can't tell when it has been scanned: the offerer's connection answers its checks
-  before the offerer has scanned anything, so the answerer's ICE connects at once. It stays
-  `waiting` until the data channel opens.
-- Until its ICE connects, an offerer ignores ICE failure, for up to 60 s after its scan. Its checks
-  go unanswered until the other device scans, Chrome declares ICE failed after about 15 s, and the
-  other device's checks bring it back. Restarting instead would change its code under the other
-  device's camera. Tested with second scans up to 45 s after the first. After 60 s it starts over
-  with two codes, so checks that never get through (devices computing different answer
-  credentials, say) can't leave both devices waiting.
-- After 15 s in `waiting`, the app suggests checking that the other camera can see the code and that
-  both devices are on the same Wi-Fi.
-- Once the offerer's ICE has connected, DTLS must finish within 5 s. If it doesn't, the offerer starts
-  over with fresh random credentials, which means two codes, as do later attempts until one connects.
-
-**Fallback.** A browser that refuses the rewritten local description (throws, keeps its own
-credentials, or ignores `a=setup:passive`) shows non-derived offers from then on, so the other device
-uses two codes with it. One case costs extra scans: if the answerer's browser accepts rewritten
-credentials but refuses a passive answer and the offerer scans first, pairing takes five codes
-instead of two (simulated in Chrome). The self-test (Debug → Run self-test) runs a one-scan pairing
-between two connections on the device and reports the rewritten credentials, the passive answer and
-the connection without an answer code separately, so one tap shows which path a browser takes.
-
-**Compatibility.** Offers keep the 3.x format, so devices without one scan each pair with these
-devices through the two-code flow.
-
-### 1.2 Opening a code as a link
+### 1.1 Opening a code as a link
 
 An offer is shown as a link: the app's address, `#`, and the code's bytes as decimal digits.
 
@@ -158,35 +67,35 @@ An offer is shown as a link: the app's address, `#`, and the code's bytes as dec
   for `n` bytes. Each length belongs to one byte count, so leading zeros survive; a digit count or
   a value that fits no byte count is rejected.
 - The scheme and host are in capitals. QR codes store capitals and digits compactly, so a link
-  costs one QR version (four modules a side) more than the bare bytes. Answers are only read by the
+  costs one QR version (four modules a side) more than the bare bytes. Replies are only read by the
   app and stay as bytes.
 - Scanners accept both. 3.3 and earlier read only bytes and reject links until they update.
 
-**The device that opens a link answers at once**, whatever the fingerprint rule says: the one
-showing the offer hasn't seen it, and takes an answer from anyone. So the second phone needs no
-camera permission and no secure context. If its attempt fails, it goes back to the normal flow.
+The page answers the offer in the link, exactly as if it had scanned it. So the second phone needs
+no camera permission and no secure context.
 
-### 1.3 Remembered devices: one scan in total
+### 1.2 Remembered devices: one scan in total
 
 Devices keep their certificate in IndexedDB. `hello` says so (`keeps: true`), and each then stores
 the other's fingerprint, up to 12 of them.
 
-An answer with derived credentials (2.2) and no addresses contains nothing but the answerer's
-fingerprint, so a device that remembers the fingerprint can write that answer itself:
+A reply with derived credentials (2.2) says nothing its fingerprint doesn't, apart from addresses,
+which the first device doesn't need because the second one connects to it. So a device that
+remembers the fingerprint can write the reply itself. When it notices a scan, it sets the reply of
+each remembered device in turn as a provisional answer (`pranswer`), 150 ms each, up to three times
+over. With the right one ICE connects and DTLS verifies the certificate; a wrong one does nothing.
+If nobody matches, it waits for a scanned reply as usual.
 
-1. A shows its offer. B scans it or opens the link, and answers with derived credentials,
-   `a=setup:active`. If B remembers A, it does this instead of one scan each.
-2. B's checks reach A, which has no remote description yet. A sees them as a remote candidate in
-   `getStats()`. If it is offering one scan each, it first waits 0.7 s for a newcomer to be scanned.
-3. A sets the answer of each remembered device in turn as a provisional answer (`pranswer`), 150 ms
-   each. With the right one ICE connects, and DTLS verifies the certificate; with a wrong one
-   nothing does. A then sets it as the final answer.
+The second device needs no part in this beyond using derived credentials, which today means a
+Chromium browser. It doesn't matter whether it remembers the first. Measured in Chrome on one
+machine: 40 to 60 ms for the most recent device, about 2 s for the last of 12, plus up to 250 ms to
+notice the scan.
 
-If nobody matches, A's offer stays valid and it takes a scanned answer as usual. A provisional
-answer fixes A's DTLS role, so if one scan each is needed after all (a newcomer, or a device that
-has forgotten A), A puts up a fresh offer. B must use derived answers, which today means a Chromium
-browser. Measured in Chrome on one machine: about 50 ms after the scan for the most recent device,
-about 2 s for the last of 12, plus the wait in step 2.
+### 1.3 Earlier: one scan each
+
+3.4 had a separate mode in which each phone wrote the other's answer from its offer. It took the
+same two scans, and needed its own credentials, DTLS role, timeouts and fallback. The rule above
+replaced it.
 
 ## 2. Code format v3
 
@@ -211,6 +120,7 @@ of bytes. Every field is a prefix code; nothing is byte-aligned except the end.
 | | `110` + 128 bits | mDNS name `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.local` (the UUID) |
 | | `111` + 128 bits | IPv6 |
 | &nbsp;&nbsp;port | first candidate: 16 bits | later candidates: `1` = same port as the previous one, `0` + 16 bits |
+| offer id | 16 bits, answers only, since 3.5 | first candidate port of the offer being answered, 0 if it had none |
 | padding | zero bits to the byte boundary | |
 
 ### 2.1 What the encoder sends
@@ -232,8 +142,8 @@ instead of a 16-byte name, and avoids depending on multicast DNS, which many rou
 `ufrag = base64(fp[0..3))` (4 chars), `pwd = base64(fp[3..20))` (23 chars), using the alphabet
 `A-Za-z0-9+/` without padding. The sender must munge its local description with these values
 before `setLocalDescription` (`withDerivedCreds()`); Chrome accepts munged ICE credentials of at
-least 22 password characters. Saves 168 bits. Used by one scan each (1.1, experimental); the app on
-master doesn't send it yet, but every 3.x decoder accepts it.
+least 22 password characters. Saves 168 bits. The app sends it from Chromium browsers, where it is tested; every 3.x decoder accepts
+it.
 
 ### 2.3 SHA-1 fingerprints (`1`)
 
@@ -249,7 +159,7 @@ SHA-1 (browsers only report SHA-256), which the lab does with a loopback connect
 A decoder must reject, as not a pair2peer code:
 
 - input that ends before the last field (truncated),
-- bytes after the byte that holds the final bit,
+- bytes after the byte that holds the final bit (an answer may end before the offer id),
 - non-zero padding bits,
 - a candidate port of 0,
 - generic credentials shorter than RFC 8839 allows (ufrag under 4, pwd under 22 characters), or
@@ -275,10 +185,10 @@ For a Chrome peer with one 192.168 host candidate (QR byte mode, error correctio
 | Variant | Offer | Answer | QR version |
 |---|---|---|---|
 | v2, ASN.1 UPER (before v3) | 72 B (85 B with srflx) | 72 B | 4 (5) |
-| **v3, what the app sends** | **58 B** (63 B with srflx) | **58 B** | **4** |
+| **v3, iPhones and Firefox** | **58 B** (63 B with srflx) | **60 B** | **4** |
 | + one-sided candidates | 58 B | 54 B | 4 |
 | + SHA-1 fingerprint | 46 B | 42 B | 3 |
-| + derived credentials | 38 B | 33 B | 3 |
+| **+ derived credentials (Chromium)** | **38 B** | **40 B** | **3** |
 | + both | 26 B | 21 B | 2 |
 | known-peer reconnect (both sides already hold each other's fingerprint) | ~6 B | | 1 |
 
@@ -374,8 +284,7 @@ admit members.
   `TLS_AES_128_GCM_SHA256`.
 - **Reachability.** The ICE password travels only inside the QR code. ICE checks without it fail,
   and in the lab a peer without the password never even appeared in the other side's stats: only
-  someone who saw the code can start a connection to it. With derived credentials (one scan each)
-  the password follows from the fingerprint, which isn't secret (DTLS 1.2 sends the certificate in
+  someone who saw the code can start a connection to it. With derived credentials (2.2) the password follows from the fingerprint, which isn't secret (DTLS 1.2 sends the certificate in
   the clear), so a check proves less. DTLS still authenticates both ends.
 - **Proximity.** A QR code can be photographed and shown somewhere else. With default settings the
   copy is only usable from the same network, because pairing is LAN-only; with public STUN on, it

@@ -17,9 +17,9 @@ comes next.
 \*The honest asterisks:
 
 1. Networks with client isolation (most guest Wi-Fi) or blocked UDP keep devices apart.
-2. Two browsers need a reply step: the answer has to travel back, today as a second QR code. One
-   scan each (an experiment, protocol 1.1) removes it where browsers allow rewriting their own
-   ICE credentials.
+2. Two browsers need a reply step: the answer has to travel back, as a
+   second QR code the first time two devices meet. A device that has been remembered skips it
+   (protocol 1.2).
 3. Each device needs a camera or a screen, except a headless device, which carries a printed code
    instead (copy and paste is the fallback).
 4. Browser support varies. Automated tests run in Chrome; Safari and Firefox are not yet verified.
@@ -208,8 +208,8 @@ app in a secure context, which the camera and WebCrypto need.
 
 ### The verified model
 
-This is what the app does today between two browsers: each phone scans the other's code, or one
-scans and both show the check code. A hub with a screen works the same way if it has a camera;
+This is what the app does today between two browsers: each phone scans the other's code, or a phone
+opens the first one's code as a link and the first scans its reply. A hub with a screen works the same way if it has a camera;
 without one, someone types the phone's approval code on it. A headless hub gets it through an owner: the new phone scans the sticker, and an owner standing next to it approves on
 their own phone by typing the new phone's approval code. Approving never means tapping
 Allow on its own (see number matching in [prior art](prior-art.md#approving-devices)).

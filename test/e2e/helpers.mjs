@@ -49,10 +49,11 @@ export async function launchBrowser(extra = []) {
 
 // Opens the app in a fresh browser context (separate storage, like a second device). Records
 // every request the page makes and every console error.
-export async function openApp(browser, url, { context: existing = null, viewport = { width: 390, height: 844, deviceScaleFactor: 2 } } = {}) {
+export async function openApp(browser, url, { context: existing = null, as = null, viewport = { width: 390, height: 844, deviceScaleFactor: 2 } } = {}) {
   const context = existing ?? await browser.createBrowserContext();
   const page = await context.newPage();
   await page.setViewport(viewport);
+  if (as) await as(page);
   const requests = [];
   const errors = [];
   page.on('request', r => requests.push(r.url()));
@@ -62,5 +63,21 @@ export async function openApp(browser, url, { context: existing = null, viewport
   await page.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
   return { page, context, requests, errors };
 }
+
+// Other browsers, as far as pairing can tell. An iPhone keeps the credentials its browser made;
+// strict can't put a provisional reply on a connection, so a stale one can't be replaced.
+export const BROWSERS = {
+  chrome: null,
+  iphone: page => page.setUserAgent({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1' }),
+  strict: async page => {
+    await BROWSERS.iphone(page);
+    await page.evaluateOnNewDocument(() => {
+      const set = RTCPeerConnection.prototype.setRemoteDescription;
+      RTCPeerConnection.prototype.setRemoteDescription = function (d) {
+        return d?.type === 'pranswer' ? Promise.reject(new DOMException('not supported', 'NotSupportedError')) : set.call(this, d);
+      };
+    });
+  },
+};
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms));

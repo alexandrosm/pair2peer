@@ -45,11 +45,9 @@ for (const [name, content, lightOnDark] of [['light-on-dark (3.0)', offer, true]
     try {
       const page = await browser.newPage();
       await page.goto(server.url);
-      // The page either answers this offer or waits for the other side to answer, depending on
-      // whose fingerprint is smaller. Either way it has read the code from the camera.
-      await page.waitForFunction(() => ['answered', 'waiting'].includes(window.pair2peer?.phase), { timeout: 20000 });
+      await page.waitForFunction(() => window.pair2peer?.phase === 'answered', { timeout: 20000 });
       const status = await page.$eval('#status', el => el.textContent);
-      assert.match(status, /Got their code/);
+      assert.match(status, /Got it/);
     } finally {
       await browser.close();
     }

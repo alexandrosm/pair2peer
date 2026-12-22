@@ -4,7 +4,6 @@
 // being told "make sure both phones are on the same Wi-Fi". Then the phones scan each other.
 //
 //   npm run build && sudo node lab/network-switch/switch.mjs [--rounds 3] [--hide] [--both]
-//                                       [--query '?flags=one-scan']
 //
 // --hide puts another tab in front of A during the move, like opening the Wi-Fi settings.
 // --both starts B on a third network (10.80.0.0/24) and moves it too, so neither code is current.

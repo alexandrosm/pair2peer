@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   encodeSDP, encodeInfo, decode, parseSDP, toSDP, selectCandidates, withDerivedCreds, withIceCreds, deriveCreds,
-  InvalidCodeError, UnsupportedFormatError, hexToBytes,
+  InvalidCodeError, UnsupportedFormatError, hexToBytes, offerId,
 } from '../../src/codec/sdp-codec-v3.js';
 
 const golden = JSON.parse(readFileSync(new URL('../fixtures/v3-golden.json', import.meta.url), 'utf8')).vectors;
@@ -114,4 +114,17 @@ test('random bytes almost never decode', () => {
 
 test('parseSDP refuses an SDP without credentials or fingerprint', () => {
   assert.throws(() => parseSDP('v=0\r\na=ice-ufrag:abcd\r\n'), /no ICE credentials or DTLS fingerprint/);
+});
+
+test('an answer can name the offer it answers; older answers still decode', () => {
+  const info = parseSDP(golden.find(v => v.name.startsWith('chrome offer')).sdp);
+  const plain = encodeInfo(info, 'answer');
+  const named = encodeInfo(info, 'answer', { replyTo: 54321 });
+  assert.equal(named.length, plain.length + 2);
+  assert.equal(decode(named).replyTo, 54321);
+  assert.equal(decode(plain).replyTo, null);
+  assert.equal(decode(encodeInfo(info, 'offer', { replyTo: 5 })).replyTo, null, 'offers never do');
+  assert.throws(() => decode(Uint8Array.from([...named, 0])), InvalidCodeError);
+  assert.throws(() => decode(named.slice(0, -1)), InvalidCodeError);
+  assert.equal(offerId({ cands: [] }), 0);
 });

@@ -1,0 +1,154 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { encodeSDP, encodeInfo, decode, parseSDP, toSDP, deriveCreds, bytesToFp } from '../../src/codec/sdp-codec-v3.js';
+import { PairingSession, setLocalDerived, expectedReply } from '../../src/pairing/session.js';
+
+const golden = JSON.parse(readFileSync(new URL('../fixtures/v3-golden.json', import.meta.url), 'utf8')).vectors;
+const sdpOf = name => golden.find(v => v.name.startsWith(name)).sdp;
+
+function withMockWebRTC(fn) {
+  const prevRTC = globalThis.RTCPeerConnection;
+  const prevCustomEvent = globalThis.CustomEvent;
+  if (!globalThis.CustomEvent) {
+    globalThis.CustomEvent = class CustomEvent extends Event {
+      constructor(type, init = {}) { super(type); this.detail = init.detail; }
+    };
+  }
+  let portSeq = 52000;
+  class MockPeerConnection extends EventTarget {
+    constructor(cfg = {}) {
+      super();
+      this.cert = cfg.certificates?.[0] || { fp256: Uint8Array.from({ length: 32 }, (_, i) => i + 1) };
+      this.iceGatheringState = 'complete';
+      this.iceConnectionState = 'new';
+      this.signalingState = 'stable';
+      this.localDescription = null;
+      this.remoteDescription = null;
+    }
+    createDataChannel() { return new EventTarget(); }
+    async createOffer() {
+      const port = portSeq++;
+      const fp = bytesToFp(this.cert.fp256);
+      return {
+        type: 'offer',
+        sdp: `v=0\r\na=ice-ufrag:TIcR\r\na=ice-pwd:n8rkDYXwaKZDIfwboX43SJsC\r\na=fingerprint:sha-256 ${fp}\r\na=setup:actpass\r\na=candidate:0 1 udp 2122260223 192.168.1.10 ${port} typ host generation 0\r\n`,
+      };
+    }
+    async createAnswer() {
+      const port = portSeq++;
+      const fp = bytesToFp(this.cert.fp256);
+      return {
+        type: 'answer',
+        sdp: `v=0\r\na=ice-ufrag:TIcR\r\na=ice-pwd:n8rkDYXwaKZDIfwboX43SJsC\r\na=fingerprint:sha-256 ${fp}\r\na=setup:active\r\na=candidate:0 1 udp 2122260223 192.168.1.20 ${port} typ host generation 0\r\n`,
+      };
+    }
+    async setLocalDescription(desc) {
+      this.localDescription = desc;
+      this.signalingState = desc.type === 'offer' ? 'have-local-offer' : 'stable';
+    }
+    async setRemoteDescription(desc) {
+      this.remoteDescription = desc;
+      this.signalingState = { offer: 'have-remote-offer', pranswer: 'have-remote-pranswer', answer: 'stable' }[desc.type];
+    }
+    close() { this.signalingState = 'closed'; }
+  }
+  globalThis.RTCPeerConnection = MockPeerConnection;
+  return Promise.resolve().then(fn).finally(() => {
+    globalThis.RTCPeerConnection = prevRTC;
+    if (prevCustomEvent) globalThis.CustomEvent = prevCustomEvent;
+    else delete globalThis.CustomEvent;
+  });
+}
+
+test('derived credentials are used if the browser takes them, and make a LAN offer 38 bytes', async () => {
+  const offerSdp = sdpOf('chrome offer');
+  const pc = { async setLocalDescription(d) { this.localDescription = d; } };
+  assert.equal(await setLocalDerived(pc, { type: 'offer', sdp: offerSdp }), true);
+  const bytes = encodeSDP(pc.localDescription.sdp, 'offer', { derived: true });
+  assert.equal(bytes.length, 38);
+  assert.equal(decode(bytes).derived, true);
+
+  const strict = { async setLocalDescription(d) { if (d.sdp !== offerSdp) throw new Error('modified'); this.localDescription = d; } };
+  assert.equal(await setLocalDerived(strict, { type: 'offer', sdp: offerSdp }), false);
+  assert.equal(strict.localDescription.sdp, offerSdp);
+});
+
+test('the reply written for a remembered device is the one that device sends', () => {
+  const { fp } = parseSDP(sdpOf('chrome offer'));
+  const sent = decode(encodeInfo({ ...deriveCreds(fp), fpAlg: 'sha-256', fp, cands: [] }, 'answer', { derived: true }));
+  const { ufrag, pwd } = expectedReply(fp);
+  assert.deepEqual([ufrag, pwd], [sent.ufrag, sent.pwd]);
+  assert.match(toSDP(expectedReply(fp)), /a=setup:active/);
+});
+
+test('whoever scans an offer replies, whatever the fingerprints; our own offer stays open', async () => {
+  await withMockWebRTC(async () => {
+    const make = fill => new PairingSession({ certificate: { fp256: new Uint8Array(32).fill(fill) } });
+    for (const [x, y] of [[0x10, 0x90], [0x90, 0x10]]) {
+      const a = make(x);
+      const b = make(y);
+      await Promise.all([a.start(), b.start()]);
+      const offer = a.code;
+      assert.equal((await b.accept(offer)).result, 'answered');
+      assert.equal((await b.accept(offer)).result, 'duplicate');
+      assert.equal(decode(b.code).type, 'answer');
+      assert.equal((await a.accept(b.code)).result, 'connecting');
+      assert.equal((await a.accept(b.code)).result, 'duplicate');
+      assert.equal(a.phase, 'connecting');
+      assert.deepEqual(a.code, offer, 'the code on screen has not changed');
+      assert.equal((await a.accept(offer)).result, 'own-code');
+      a.close();
+      b.close();
+    }
+  });
+});
+
+test('a reply that fails brings back our offer, with the browser\'s own credentials next time', async () => {
+  await withMockWebRTC(async () => {
+    const a = new PairingSession({ certificate: { fp256: new Uint8Array(32).fill(1) } });
+    const b = new PairingSession({ certificate: { fp256: new Uint8Array(32).fill(2) } });
+    await Promise.all([a.start(), b.start()]);
+    const offer = b.code;
+    await b.accept(a.code);
+    const retries = [];
+    b.addEventListener('retry', e => retries.push(e.detail.failures));
+    const pc = b.peerConnection;
+    pc.iceConnectionState = pc.connectionState = 'failed';
+    pc.dispatchEvent(new Event('iceconnectionstatechange'));
+    pc.dispatchEvent(new Event('connectionstatechange'));
+    assert.deepEqual(retries, [1], 'reported once');
+    assert.deepEqual(b.code, offer, 'the same offer, still open');
+    assert.equal(b.phase, 'offering');
+    await b.accept(a.code);
+    assert.equal(decode(b.code).derived, false);
+    a.close();
+    b.close();
+  });
+});
+
+test('a new address found while the offer is on screen updates the code, keeping its credentials', async () => {
+  await withMockWebRTC(async () => {
+    const s = new PairingSession({ certificate: { fp256: new Uint8Array(32).fill(7) } });
+    const codes = [];
+    s.addEventListener('code', e => codes.push(e.detail));
+    await s.start();
+    const pc = s.peerConnection;
+    const found = line => {
+      if (line) pc.localDescription = { ...pc.localDescription, sdp: `${pc.localDescription.sdp}${line}\r\n` };
+      pc.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: line ? { candidate: line } : null }));
+    };
+    found(null);                                                                             // end of gathering
+    found('a=candidate:1 1 tcp 1518280447 10.0.0.5 9 typ host tcptype active generation 0'); // never encoded
+    assert.equal(codes.length, 1);
+    found('a=candidate:2 1 udp 2122260223 10.0.0.5 40000 typ host generation 0');
+    assert.equal(codes.length, 2);
+    const [before, after] = codes.map(c => decode(c.bytes));
+    assert.equal(after.type, 'offer');
+    assert.deepEqual([after.ufrag, after.pwd, after.derived], [before.ufrag, before.pwd, true]);
+    assert.deepEqual(after.cands.map(c => c.addr), ['192.168.1.10', '10.0.0.5']);
+    s.close();
+    found('a=candidate:3 1 udp 2122260223 10.0.0.6 40001 typ host generation 0');
+    assert.equal(codes.length, 2);
+  });
+});

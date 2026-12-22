@@ -149,11 +149,11 @@
 
       <details id="experiments" class="panel">
         <summary>Experiments</summary>
-        <p class="fine">Features being tried out. Each switch changes only this device. A link ending in <span class="mono">?flags=one-scan</span> turns that one on; <span class="mono">?flags=none</span> turns them all off.</p>
+        <p class="fine">Features being tried out, off by default. Each switch changes only this device. A link ending in <span class="mono">?flags=</span> and a name turns that one on; <span class="mono">?flags=none</span> turns them all off.</p>
         <div id="experiment-list"></div>
       </details>
 
-      <details id="debug" class="panel">
+      <details id="debug" class="panel" hidden>
         <summary>Debug</summary>
         <div class="row wrap">
           <a id="open-report" class="button" href="?test">Browser report</a>
@@ -167,7 +167,7 @@
       </details>
 
       <p id="update-banner" class="banner" hidden>A new version is ready. It loads when you disconnect.</p>
-      <p id="version" class="fine version"></p>
+      <button id="version" type="button" class="fine version" title="Show or hide the debug tools"></button>
     </footer>
   </main>
 
