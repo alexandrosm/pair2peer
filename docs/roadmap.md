@@ -2,7 +2,7 @@
 
 Where pair2peer is, and the order of the next steps. The why is in [design.md](design.md).
 
-## Now: a solid two-phone pairing app (3.2)
+## Now: a solid two-phone pairing app (3.3)
 
 - Two QR codes, one on each screen, pair two browsers on the same network with no servers involved
   (public STUN only if the user switches it on).
@@ -10,6 +10,8 @@ Where pair2peer is, and the order of the next steps. The why is in [design.md](d
   recognised (see [protocol](protocol.md)).
 - Role conflicts can't happen; failed half-finished attempts recover by themselves.
 - The app is a set of small modules, bundled into one file, cached for offline use.
+- Experiments ship on master behind flags (`?flags=one-scan`), and the browser report (`?test`)
+  checks any browser from the live site.
 - Unit tests and two-device browser tests run on every pull request; master deploys only if they pass.
 
 ## Next: "tightly motivated pair2peer"
@@ -22,12 +24,22 @@ router's internet connection unplugged.
    alone: the hub's code carries its fingerprint and address, the browser's checks reach the hub as
    peer-reflexive, so no second code is needed. This is the asymmetric "invite" mode. It keeps its
    key across restarts, listens on a fixed UDP port and derives its ICE credentials from its
-   fingerprint, so phones can find it again after DHCP moves it.
+   fingerprint, so phones can find it again after DHCP moves it. It supports both [security
+   models](design.md#two-security-models). *Verified*: a live code, and approval by typing
+   the new phone's code (never a bare Allow) on the hub's screen or an owner's phone. That code is
+   random per connection and sent by the hub, not the check code, which can be forged when only one
+   side has scanned.
+   *Printed*, for a headless hub: a sticker that never expires, carrying a link secret the phone
+   proves it knows, with the hub's policy (open with a notice to owners by default, ask, or closed)
+   deciding what a scan grants. Printed devices are members only; ownership comes from the owner
+   card printed at setup or from an owner's check in person. The hub's key is backed up, since the
+   stickers depend on it.
 2. **The iPhone test.** A home-screen web app on iOS connecting to that hub. Everything else depends
    on the answer. Run the rediscovery phone page from `lab/rediscovery` there too.
 3. **Finding the hub again.** The phone side of [the search](design.md#finding-the-hub-again):
    last-known address first, then the rest of the /24 over 32 connections with the hub's candidates
-   ranked below the phone's own, accepted only once DTLS verifies the fingerprint. Then the NFC
+   ranked below the phone's own, then the phone's own /24 if it differs (so a printed code survives a
+   new router), accepted only once DTLS verifies the fingerprint. Then the NFC
    sticker: a link holding a v3 code that opens the app and starts the search. Measured in Chrome
    (about a second for a whole /24); measure Safari before relying on it. LocalSend's HTTP subnet
    scan is the native precedent.
@@ -41,22 +53,32 @@ router's internet connection unplugged.
    if a remembered device comes back with a different fingerprint, warn and ask to compare the check
    code again, saying what probably happened (it was reset). "Forget this device" on phones; revoke
    on the hub. Show a readable device ID (Syncthing-style grouped base32) for comparing without a
-   camera.
+   camera. Compute the check code from the live session's fingerprints, never a stored one (KDE
+   Connect once showed a stale code after a peer's key changed). Each remembered device records the
+   [security model](design.md#two-security-models) that admitted it (verified or printed, and who
+   verified it), so apps can require a verified device for sensitive actions and an owner can
+   verify a printed one later.
 6. **One scan each in symmetric mode.** On master behind the `one-scan` experiment flag ([protocol
    1.1](protocol.md#11-one-scan-each-experimental)): derived offer credentials, a DTLS-passive
    answerer with its own HKDF-derived credentials, and the offerer finding the answerer as
    peer-reflexive. Works in Chrome in either scan order, including second scans up to 45 s after
    the first. Next: the browser report (`?test`) on an iPhone and in Firefox, because it relies on
    rewriting the local description. Turn it on by default if they support it or fall back cleanly.
+   Codes now follow the phone when it changes networks
+   ([lab](../lab/network-switch/switch.mjs)); check that Safari reports the new address too.
 7. **`rpc` and `transfer`.** Request/response over the data channel with 64 KB chunks and flow
    control (`bufferedAmountLowThreshold`); bundles as signed manifests plus content-addressed blobs;
    resumable; a phone can serve what it has to another phone. First, behind a `transfer` flag: files
    and photos between two paired phones, PairDrop-style (pick or drop, the other side accepts,
    progress, save or share), each chunk checked against a SHA-256 in the offer. Bundles follow
    TUF-lite rules: a signed manifest with a version that only goes up, an expiry date and every
-   file's hash; offline, show how old the signature is rather than refusing it.
+   file's hash; offline, show how old the signature is rather than refusing it. Bundles can also
+   arrive as files (a USB stick, an SD card, AirDrop or Quick Share): the signature decides, not the
+   path.
 8. **Loader and bootstrap rungs.** The frozen loader page and the hub's setup page that picks a rung
-   per device (see the ladder in [design.md](design.md)).
+   per device (see the ladder in [design.md](design.md)). A candidate Android rung: a small APK that
+   serves the loader through WebViewAssetLoader, shareable phone to phone offline as Briar and
+   F-Droid share theirs.
 9. **Cross-browser verification.** Safari (iOS and macOS) and Firefox for: the base flow, the SHA-1
    and derived-credential tiers, and the rebuilt SDP template. The browser report (`?test`) covers
    most of it from the live site. Add a second browser to CI if a headless one can do WebRTC there.
@@ -67,8 +89,14 @@ router's internet connection unplugged.
   what each rung would need, and the app decides.
 - `media` and `capabilities` for unattended devices (old phones as cameras and sensors), with
   store-and-forward through the hub.
-- `reach`: IPv6 pinholes, UPnP/NAT-PMP/PCP mappings, a self-hosted relay, signed address records.
+- `reach`: IPv6 pinholes, UPnP/NAT-PMP/PCP mappings, a self-hosted relay, signed address records
+  (public Nostr relays or trackers can hold them, as Trystero shows).
 - Long-lived unattended peers that dial out to the hub and survive restarts.
+- Camera-less pairing with the hub: a PAKE over a short typed code, inside the data channel; a
+  printed short code also needs an attempt limit, since it doesn't change.
+- Animated QR codes (fountain codes) for small payloads between devices that share no network.
+- Watch: the Local Peer-to-Peer API, Isolated Web Apps beyond managed ChromeOS, and Wi-Fi Aware for
+  a native shell.
 
 ## Housekeeping
 

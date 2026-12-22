@@ -323,6 +323,11 @@ devices in your hands are the two ends of the connection.
 
 ## 6. Security properties
 
+These are the properties of pairing two browsers, the *verified* model in
+[design](design.md#two-security-models). Headless devices with printed codes use the *printed*
+model, which gives up freshness and a person's approval to work without a screen, and so may only
+admit members.
+
 - **Authentication by presence.** The QR code is the authenticated channel: you scanned the screen
   in front of you. It carries the peer's DTLS fingerprint, so the encrypted channel can only
   terminate at that device. No certificate authority is involved.
@@ -344,6 +349,10 @@ devices in your hands are the two ends of the connection.
   (no reconnect without scanning, but also nothing to steal). Someone who photographs both screens
   learns fingerprints and ICE credentials, but cannot complete DTLS without the private keys, which
   never leave the browser.
+
+- **The check code** is a 30-bit hash of both fingerprints. It confirms a pairing in which both
+  devices scanned each other. It must not be the only thing that authenticates a device: with one
+  side unscanned, a certificate giving the same code can be found in about 2^30 tries.
 
 ## 7. Format history
 

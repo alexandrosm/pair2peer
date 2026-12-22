@@ -20,7 +20,8 @@ comes next.
 2. Two browsers need a reply step: the answer has to travel back, today as a second QR code. One
    scan each (an experiment, protocol 1.1) removes it where browsers allow rewriting their own
    ICE credentials.
-3. Each device needs a camera or a screen (copy and paste is the fallback).
+3. Each device needs a camera or a screen, except a headless device, which carries a printed code
+   instead (copy and paste is the fallback).
 4. Browser support varies. Automated tests run in Chrome; Safari and Firefox are not yet verified.
 5. A browser peer is reachable only while the page is open.
 6. Clearing site data breaks remembered pairings (once pairings are remembered).
@@ -77,7 +78,9 @@ comes next.
   bundles from the hub, and its service worker serves them locally, so apps keep working when the
   phone leaves the network.
 - **Phones helping phones.** A paired phone can show the hub's invite or relay bundles to a new
-  device, so the hub doesn't have to be in the room.
+  device, so the hub doesn't have to be in the room. Because bundles are signed, the path doesn't
+  matter: a file from a USB stick, or one received over AirDrop or Quick Share, is as good as the
+  hub.
 
 ### How the app reaches a phone: a ladder of fallbacks
 
@@ -92,13 +95,23 @@ which picks the best rung for that phone:
 | 3 | either | A name-constrained private CA installed on the phone | none |
 | 4 | any browser, guests | A plain HTTP session: works, but no camera, offline cache or install | none |
 
-On every rung, the short code shown on both screens doubles as device approval: "Pixel 8 wants to
-join, code 4F7Q". Scanning the hub's code is a one-way visual channel, which on its own only proves
-the phone reached the hub; comparing the short code is what lets the hub trust the phone (see
-Seeing-Is-Believing in [prior art](prior-art.md#pairing-research)).
+On every rung, a short approval code shown on the phone lets a person admit it: "Pixel 8 wants to
+join. Enter the code it shows." Scanning the hub's code is a one-way visual channel, which on its own only proves
+the phone reached the hub; entering that code is what lets the hub trust the phone (see
+Seeing-Is-Believing in [prior art](prior-art.md#pairing-research)). Approving should mean typing
+that code rather than tapping Allow: a bare Allow gets tapped by reflex
+(see number matching in [prior art](prior-art.md#approving-devices)). The prompt runs on the hub's
+screen if it has one, otherwise on an owner's phone. That is the *verified* model; a headless hub
+can also admit phones with no prompt at all, from its printed code, under the *printed* model with
+its own limits (see [Two security models](#two-security-models)).
 
 **The decisive open test** is rung 1 on an iPhone: a home-screen web app connecting to an ICE-lite
 hub using only data from a QR code.
+
+**Android without the internet.** A candidate rung: a small APK whose WebView serves the loader from
+the APK's own files at `https://appassets.androidplatform.net` (Jetpack's WebViewAssetLoader), a
+secure context with no internet at all. As Briar and F-Droid do with their apps, one phone could
+pass it to the next over a hotspot. iPhones have no equivalent, so rung 1 stays the iPhone path.
 
 ### Finding the hub again
 
@@ -114,7 +127,9 @@ search, done entirely with WebRTC:
    addresses), as remote host candidates spread over 32 connections. Chrome checks about one
    address every 55–60 ms per connection and per network interface, so even when the hub is the
    last address tried, the search takes 0.5 s (one interface) to 1 s (two); 64 connections bring
-   that to 0.3–0.6 s.
+   that to 0.3–0.6 s. Then the phone's own /24 if it differs (its address shows in its host
+   candidates once the camera permission is granted), so a new router with a new subnet doesn't
+   strand a printed code.
 3. **The hub's candidates rank below the phone's own.** ICE orders candidate pairs by the lower of
    the two priorities. At ordinary host priority Chrome checks every address from one interface
    before the next, and when that interface can't reach the LAN (cellular, a VPN), even the right
@@ -137,8 +152,8 @@ in [lab/rediscovery](../lab/rediscovery/).
 v3 code, the hub's fingerprint and its address when the sticker was written (the port is fixed).
 That is about 38 bytes, a link of roughly 96 characters, which fits a cheap NTAG213 tag; iPhones
 and Android phones open NFC links natively. Because the address is only where the search starts,
-the sticker keeps working after DHCP moves the hub. It goes stale only if the hub's key changes or
-a new router hands out a different subnet.
+the sticker keeps working after DHCP moves the hub, and searching the phone's own /24 covers a new
+router. It goes stale only if the hub's key changes.
 
 **Local Network Access.** Chrome asks before a public site reaches LAN addresses, and has
 prototyped the same prompt for WebRTC. With it on, LAN candidates wait for the "local network"
@@ -158,8 +173,8 @@ pair2peer should stay application-agnostic: mechanism here, policy in the app th
 | `codec` | done | QR payload format (header, kinds, versions) |
 | `qr` | done | render and scan |
 | `connect` | symmetric done | symmetric (two QRs), invite (one QR to a hub), known (remembered peer) |
-| `verify` | check code done | comparison codes, approval tokens, delegated approval |
-| `identity` | next | persistent certificates and remembered peers |
+| `verify` | check code done | the [two security models](#two-security-models): check codes and approval by typing a code (verified), printed-code proofs and policy (printed); delegated approval; devices signed by the hub and a second signer |
+| `identity` | next | persistent certificates and remembered peers, each with the model that admitted it |
 | `rpc` | next | request/response over the data channel: 64 KB chunks, flow control |
 | `transfer` | next | signed manifests and content-addressed blobs |
 | `peer` | next | the ICE-lite listener in Go; also a "pocket hub" on Android via Termux |
@@ -167,6 +182,100 @@ pair2peer should stay application-agnostic: mechanism here, policy in the app th
 | `plan` | later | `env.probe()`, `plan.connect()`, `plan.evaluate(rungs, env)`: report what each rung would need, let the app choose |
 | `media`, `capabilities` | later | cameras and sensors of unattended devices as RPC targets |
 | `reach` | later | being reachable from outside the home (below) |
+
+## Two security models
+
+A device joins in one of two ways, with different requirements and different guarantees.
+**Verified** is for devices with screens and a person at hand: a live code, checked by a person.
+**Printed** is for headless devices: a code on a sticker that works whenever someone scans it.
+pair2peer records which model admitted each device, and apps decide what each one may do.
+
+| | Verified | Printed |
+|---|---|---|
+| For | two phones; a hub with a screen; any device an owner checks in person | a device with no screen, keyboard or button, such as a hub on a shelf |
+| The code | live on a screen; a hub's is used once and expires | printed on a sticker or NFC tag, valid until an owner rotates it |
+| The device needs | a screen for its code, or a camera | a long-lived key and certificate, backed up; a 128-bit link secret; a fixed UDP port; the sticker, and an owner card kept apart |
+| People | someone at each device, or an owner standing with the new one | nobody at the device; an owner's phone somewhere, to set the policy and receive notices |
+| The phone trusts the device because | DTLS matches the fingerprint in the code | the same |
+| The device trusts the phone because | a person scanned its code, or typed the phone's approval code on a screen the device trusts: its own, or an owner's phone | the phone proved it knows the printed secret, with an HMAC over both fingerprints |
+| Guarantees | these two devices, both ways; a fresh code; a person's deliberate approval | the device is the one on the sticker; whoever linked has seen the sticker and is on the network; owners are told and can undo it |
+| Does not guarantee | anything without a person at hand | freshness (a photo works until rotation), who holds the phone, or that anyone approved it |
+| May grant | any role: owner, signer, approver of others | member only: never owner, signer or approver |
+| Undo | remove the device | remove the device; rotate the sticker if it leaked |
+
+Both models assume the phone is on the same network (pairing is LAN-only by default) and runs the
+app in a secure context, which the camera and WebCrypto need.
+
+### The verified model
+
+This is what the app does today between two browsers: each phone scans the other's code, or one
+scans and both show the check code. A hub with a screen works the same way if it has a camera;
+without one, someone types the phone's approval code on it. A headless hub gets it through an owner: the new phone scans the sticker, and an owner standing next to it approves on
+their own phone by typing the new phone's approval code. Approving never means tapping
+Allow on its own (see number matching in [prior art](prior-art.md#approving-devices)).
+
+**The approval code is not the check code.** Between two phones that scanned each other, DTLS has
+already authenticated both ends, and the check code (30 bits of a hash over both fingerprints) only
+confirms it. A hub that was scanned one way knows nothing about the phone, so there the code *is*
+the authentication, and a hash of public values is forgeable: someone on the LAN who has seen the
+phone's code can make certificates until one gives the same code with theirs, then connect first.
+That takes about 2^30 tries: a few minutes on a two-core machine (at its measured 10 million
+SHA-256 hashes a second), and far less on a graphics card. So the hub makes up a fresh random code
+for each connection and sends it over the data channel. The phone trusts that channel, because it
+checked the hub's fingerprint, and shows the code; the person types it on the hub or an owner's
+phone. An impostor's connection has a different random code. Each code works once, for one
+connection, for a few minutes, and wrong entries are limited. Typing beats picking from three,
+where a careless tap is right a third of the time; if a prompt does offer choices, it needs "none
+of these".
+
+**Expiry matters for the hub, not for two phones.** A hub admits whoever scanned it, so its
+on-screen code should expire. Two phones must each scan the other, so a photo of one code gets
+nobody in, and their codes can stay up. What does go stale is the address: a code is redrawn when
+the phone changes networks.
+
+### The printed model
+
+- **The code doesn't expire.** It holds the device's fingerprint, the address it had when the code
+  was printed (only where the search starts) and a 16-byte link secret. The device's key has to
+  last as long as the sticker: a long-lived certificate, kept across restarts and backed up,
+  because a new key means new stickers and every phone linking again.
+- **Knowing the secret is the approval.** The phone checks the device by its fingerprint (DTLS
+  completes only with the right key), then proves it has seen the code: an HMAC-SHA-256 over both
+  fingerprints, keyed with the link secret, sent over the data channel. WebCrypto has HMAC, and a
+  128-bit secret needs no PAKE. This is the model of Matter's printed setup code and of the Wi-Fi
+  password on a router's label. A linked phone doesn't keep the secret, because the device knows it
+  by its own key from then on, so only the sticker admits new phones. A printed short number for
+  typing would be guessable, and would need a PAKE and an attempt limit.
+- **What a scan grants is the device's policy**, set by an owner. *Open*, the default: anyone who
+  scans the sticker links as a member, and every owner's phone is told ("Pixel 8 linked with the
+  sticker": keep or remove). *Ask*: each new phone waits until an owner approves it in person,
+  which admits it as verified. *Closed*: the sticker does nothing until an owner opens it for a
+  while.
+- **Ownership never comes from the sticker.** It comes from the owner card, a second printed code
+  kept in a drawer, or from an existing owner verifying a phone in person. Whoever sets up a
+  headless device scans the owner card first; the card also reclaims the device if every owner's
+  phone is lost. The hub's setup command writes the sticker and the owner card as one printable
+  page.
+- **Recovery needs no screen.** If a photo of the sticker gets around, an owner rotates the link
+  secret and prints a new sticker; linked phones are unaffected.
+
+A printed code should link to the loader (the HTTPS host, with the device's code in the URL
+fragment, which browsers never send to that host; the loader should take it out of the address bar
+at once, since history can sync to other devices), not to `http://<hub>:8080`, whose address can
+change; the setup-page link suits a code the hub shows on a screen. On an NFC sticker the secret
+adds 16 bytes (21 more characters, about 117 in all), and the link still fits an NTAG213.
+Optionally, the device can derive the ICE password for sticker scans from the link secret and give
+each linked phone its own credentials (an ICE-lite listener can tell them apart by username): a
+stranger who knows only the fingerprint then gets no answer at all, and rotating the sticker
+doesn't affect how linked phones find the hub.
+
+### Moving between the models
+
+An owner can verify a printed device in person at any time, which makes it a verified one. *Ask*
+makes every sticker scan wait for exactly that, and *closed* turns printed admissions off while the
+verified path keeps working. Apps read the model from the device record: a household app might let
+printed members use the shared apps and the assistant, and keep device management and data export
+for verified devices.
 
 ## Away from home, and devices with nobody holding them
 
@@ -192,7 +301,8 @@ Reaching the hub from outside, in order of preference:
 4. **R4, a commercial overlay** network, as a last resort.
 
 The hub publishes its current addresses as signed records on any dumb storage; phones verify them
-with the hub's key, so the storage needs no trust.
+with the hub's key, so the storage needs no trust. Public Nostr relays or BitTorrent trackers would
+do, the way Trystero uses them for WebRTC rendezvous.
 
 ### Old phones as smart-home devices
 

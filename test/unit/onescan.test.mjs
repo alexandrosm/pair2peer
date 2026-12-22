@@ -236,3 +236,29 @@ test('a one-scan answerer does not wait for ICE gathering, which could outlast t
     b.close();
   });
 });
+
+test('a new address found while the offer is on screen updates the code, keeping its credentials', async () => {
+  await withMockWebRTC(async () => {
+    const s = new PairingSession({ certificate: { fp256: new Uint8Array(32).fill(7) } });
+    const codes = [];
+    s.addEventListener('code', e => codes.push(e.detail));
+    await s.start();
+    const pc = s.peerConnection;
+    const found = line => {
+      if (line) pc.localDescription = { ...pc.localDescription, sdp: `${pc.localDescription.sdp}${line}\r\n` };
+      pc.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: line ? { candidate: line } : null }));
+    };
+    found(null);                                                                             // end of gathering
+    found('a=candidate:1 1 tcp 1518280447 10.0.0.5 9 typ host tcptype active generation 0'); // never encoded
+    assert.equal(codes.length, 1);
+    found('a=candidate:2 1 udp 2122260223 10.0.0.5 40000 typ host generation 0');
+    assert.equal(codes.length, 2);
+    const [before, after] = codes.map(c => decode(c.bytes));
+    assert.equal(after.type, 'offer');
+    assert.deepEqual([after.ufrag, after.pwd, after.derived], [before.ufrag, before.pwd, true]);
+    assert.deepEqual(after.cands.map(c => c.addr), ['192.168.1.10', '10.0.0.5']);
+    s.close();
+    found('a=candidate:3 1 udp 2122260223 10.0.0.6 40001 typ host generation 0');
+    assert.equal(codes.length, 2);
+  });
+});
