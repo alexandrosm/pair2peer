@@ -234,7 +234,7 @@ input:not([type]), input[type="text"] {
 
 footer { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
 .banner { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--panel-2); font-size: .85rem; text-align: center; }
-.version { text-align: center; font-size: .75rem; }
+.version { width: 100%; padding: 6px; border: 0; background: none; color: var(--muted); font-weight: 400; text-align: center; font-size: .75rem; }
 
 .results { list-style: none; padding: 0; margin: 8px 0 0; font-size: .85rem; }
 .results li { padding: 3px 0; }

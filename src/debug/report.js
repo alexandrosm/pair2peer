@@ -1,6 +1,6 @@
 // The browser report (?test): what pair2peer needs from this browser, checked on this device and
 // written up as plain text to copy or share. Each section answers a question on the roadmap: can
-// it pair, can it do one scan each, how fast could it find the hub, can it remember a pairing,
+// it pair, can it recognise a device it has met, how fast could it find the hub, can it remember a pairing,
 // which permissions apply, and which camera and feedback features it has.
 //
 // Everything runs on the device: connections to itself, and checks sent to ports on its own address
@@ -8,7 +8,7 @@
 
 import { VERSION, COMMIT } from '../build-info.js';
 import { runSelfTest } from './selftest.js';
-import { oneScanAnswerCreds } from '../pairing/session.js';
+import { canDerive } from '../pairing/identity.js';
 import { deriveCreds, bytesToFp } from '../codec/sdp-codec-v3.js';
 import { describeFlags } from '../flags.js';
 import { findHub, searchOrder, LAB_HUB_FINGERPRINT, LAB_HUB_PORT } from '../net/find-hub.js';
@@ -18,7 +18,7 @@ const fmt = (mark, name, detail) => `  ${MARK[mark]}  ${name}${detail ? `: ${det
 const errName = err => err?.name && err.name !== 'Error' ? `${err.name}${err.message ? `: ${err.message}` : ''}` : (err?.message || String(err));
 const yes = v => (v ? 'yes' : 'no');
 const ifaces = n => `${n} interface${n === 1 ? '' : 's'}`;
-const rowName = name => { const n = name.replace(/^One-scan:?\s*/, '') || 'One scan each'; return n[0].toUpperCase() + n.slice(1); };
+const rowName = name => { const n = name.replace(/^Recognising:\s*/, ''); return n[0].toUpperCase() + n.slice(1); };
 
 function withTimeout(promise, ms, what) {
   let timer;
@@ -184,23 +184,18 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
   };
 
   await section('Pairing', async () => {
-    const { results } = await runSelfTest({ oneScan: true });
+    const { results } = await runSelfTest();
     const required = results.filter(r => !r.optional);
     for (const r of required) add(r.ok ? 'ok' : 'fail', r.name, r.detail);
     facts.pairing = required.length === 3 && required.every(r => r.ok);
-    facts.oneScanRows = results.filter(r => r.optional);
+    facts.recogniseRows = results.filter(r => r.optional);
   });
 
-  await section('One scan each', async () => {
-    const rows = facts.oneScanRows || [];
+  await section('Recognising a remembered device', async () => {
+    const rows = facts.recogniseRows || [];
     for (const r of rows) add(r.ok ? 'ok' : 'no', rowName(r.name), r.detail);
-    facts.oneScan = rows.length > 0 && rows.every(r => r.ok);
-    if (globalThis.crypto?.subtle) {
-      const creds = await oneScanAnswerCreds(Uint8Array.from({ length: 32 }, (_, i) => i));
-      const right = creds.ufrag === '2UcX' && creds.pwd === 'EKvGMXLCf8VVKx5nNkhQjEQ';
-      add(right ? 'ok' : 'fail', 'Answer credentials (HKDF test vector)', right ? 'match' : `got ${creds.ufrag}/${creds.pwd}`);
-    }
-    add('info', 'Flag on this device', flags.has('one-scan') ? 'on' : 'off (turn on in Experiments to pair this way)');
+    facts.recognise = rows.length > 0 && rows.every(r => r.ok);
+    add('info', 'Used by this browser', canDerive() ? 'yes' : 'not yet: this result decides');
   });
 
   await section('Permissions', async () => {
@@ -285,8 +280,8 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
 
   lines.push('', 'Summary');
   lines.push(`  Pairing: ${facts.pairing ? 'works' : 'FAILED, see above'}`);
-  const firstNo = (facts.oneScanRows || []).find(r => !r.ok);
-  lines.push(`  One scan each: ${facts.oneScan ? 'works here' : `not here (${firstNo ? rowName(firstNo.name).toLowerCase() : 'not checked'}), so pairing uses two codes`}`);
+  const firstNo = (facts.recogniseRows || []).find(r => !r.ok);
+  lines.push(`  Recognising a remembered device: ${facts.recognise ? 'works here' : `not here (${firstNo ? rowName(firstNo.name).toLowerCase() : 'not checked'}), so meeting again takes two scans`}`);
   const p = facts.pacing;
   if (p?.measured) {
     const whole = (253 * p.perCheck * Math.max(1, p.interfaces)) / 32 / 1000;

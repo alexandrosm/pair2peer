@@ -5,7 +5,7 @@
 // authenticates the peer (you scanned the screen in front of you); the code is a quick visual
 // confirmation that the two phones in your hands are the two ends of this connection.
 
-import { compareBytes } from './roles.js';
+import { compareBytes } from './bytes.js';
 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';   // Crockford base32: no I, L, O, U
 

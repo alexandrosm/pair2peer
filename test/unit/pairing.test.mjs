@@ -1,21 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { compareBytes, sameBytes, shouldAnswer } from '../../src/pairing/roles.js';
+import { compareBytes, sameBytes } from '../../src/pairing/bytes.js';
 import { checkCode } from '../../src/pairing/check-code.js';
-
-test('exactly one of two devices answers, whoever scans first', () => {
-  for (let i = 0; i < 1000; i++) {
-    const a = randomBytes(32), b = randomBytes(32);
-    if (sameBytes(a, b)) continue;
-    assert.notEqual(shouldAnswer(a, b), shouldAnswer(b, a));
-  }
-});
-
-test('a device never answers its own code', () => {
-  const a = randomBytes(32);
-  assert.equal(shouldAnswer(a, Uint8Array.from(a)), false);
-});
 
 test('compareBytes orders like the bytes read as a big number', () => {
   assert.ok(compareBytes([1, 2], [1, 3]) < 0);

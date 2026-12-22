@@ -2,16 +2,15 @@
 // offer, draws it as a QR code and reads it back, then connects to itself using nothing but the
 // two encoded codes (the same path a real pairing takes).
 //
-// Then it checks the three things one-scan pairing relies on that the WebRTC spec doesn't promise,
-// by running a one-scan pairing with itself. These are reported as optional: if one is missing,
-// pairing still works, with two codes instead of one scan each. One tap on an iPhone or in
-// Firefox shows which path that browser will take.
+// Then it checks the three things that recognising a remembered device relies on and the WebRTC
+// spec doesn't promise, by recognising itself. These are reported as optional: if one is missing,
+// pairing works the same, and meeting again takes two scans instead of one.
 
 import jsQR from 'jsqr';
-import { decode, encodeSDP, toSDP } from '../codec/sdp-codec-v3.js';
+import { decode, encodeSDP, parseSDP, toSDP } from '../codec/sdp-codec-v3.js';
 import { qrPixels } from '../qr/render.js';
-import { sameBytes } from '../pairing/roles.js';
-import { waitForGathering, setLocalWithOptionalDerivedCreds, oneScanAnswerCreds } from '../pairing/session.js';
+import { sameBytes } from '../pairing/bytes.js';
+import { waitForGathering, setLocalDerived, expectedReply } from '../pairing/session.js';
 import { collectDiagnostics } from '../net/diagnostics.js';
 
 const withTimeout = (promise, ms, what) => {
@@ -20,7 +19,7 @@ const withTimeout = (promise, ms, what) => {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 };
 
-export async function runSelfTest({ iceServers = [], timeoutMs = 10000, oneScan = true } = {}) {
+export async function runSelfTest({ iceServers = [], timeoutMs = 10000 } = {}) {
   const results = [];
   let step = 'Offer code';
   const pass = detail => { results.push({ name: step, ok: true, detail }); };
@@ -64,75 +63,54 @@ export async function runSelfTest({ iceServers = [], timeoutMs = 10000, oneScan 
     b.close();
   }
   const ok = results.length === 3 && results.every(r => r.ok);
-  if (oneScan) results.push(...await oneScanChecks({ timeoutMs }));
+  results.push(...await recognitionChecks({ timeoutMs }));
   return { ok, results };
 }
 
-// A one-scan pairing between two connections on this device, the way session.js does it.
-async function oneScanChecks({ timeoutMs }) {
-  if (!globalThis.crypto?.subtle) {
-    return [{ name: 'One-scan', ok: false, optional: true, detail: 'needs https (no crypto.subtle on this page), so pairing will use two codes' }];
-  }
+// Recognising a remembered device, between two connections on this device, the way session.js does
+// it: one side never scans the reply, it notices the other connecting and writes the reply itself.
+async function recognitionChecks({ timeoutMs }) {
   const out = [];
-  const add = (name, ok, detail) => out.push({ name, ok, detail, optional: true });
-  const fallback = 'refused, so pairing will use two codes';
-  let offerer = null;
-  let oldOffer = null;   // the answerer's own offer connection, closed when it answers (as in real use)
-  let answerer = null;
+  const names = ['Recognising: rewritten ICE credentials', 'Recognising: noticing a connection', 'Recognising: connection without scanning the reply'];
+  const add = (ok, detail) => out.push({ name: names[out.length], ok, detail, optional: true });
+  const offerer = new RTCPeerConnection();
+  const answerer = new RTCPeerConnection();
   try {
-    // The answerer's two connections share one certificate, as a pairing session's connections do.
-    const cert = await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
-    offerer = new RTCPeerConnection();
-    oldOffer = new RTCPeerConnection({ certificates: [cert] });
-
-    // 1. Rewritten ICE credentials: both offers carry credentials derived from the fingerprint.
-    const channel = offerer.createDataChannel('one-scan');
+    const channel = offerer.createDataChannel('recognise');
     channel.onopen = () => channel.send('ping');
-    let gotMessage;
-    const got = new Promise(resolve => { gotMessage = resolve; });
-    oldOffer.createDataChannel('one-scan');
-    const [ra, rb] = [
-      await setLocalWithOptionalDerivedCreds(offerer, await offerer.createOffer()),
-      await setLocalWithOptionalDerivedCreds(oldOffer, await oldOffer.createOffer()),
-    ];
-    if (!(ra.derived && rb.derived)) {
-      add('One-scan: rewritten ICE credentials', false, fallback);
-      return out;
-    }
-    await Promise.all([waitForGathering(offerer), waitForGathering(oldOffer)]);
-    const bytesA = encodeSDP(offerer.localDescription.sdp, 'offer', { derived: true });
-    const codeA = decode(bytesA);
-    const codeB = decode(encodeSDP(oldOffer.localDescription.sdp, 'offer', { derived: true }));
-    add('One-scan: rewritten ICE credentials', true, `accepted; offer code ${bytesA.length} bytes`);
-
-    // 2. Passive DTLS answer: the offerer builds the answer from B's code; B answers from A's code.
-    const creds = await oneScanAnswerCreds(codeB.fp);
-    await offerer.setRemoteDescription({ type: 'answer', sdp: toSDP({ ...codeB, ...creds, type: 'answer', setup: 'passive' }) });
-    oldOffer.close();
-    oldOffer = null;
-    answerer = new RTCPeerConnection({ certificates: [cert] });
-    answerer.ondatachannel = e => { e.channel.onmessage = m => gotMessage(m.data); };
+    const got = new Promise(resolve => { answerer.ondatachannel = e => { e.channel.onmessage = m => resolve(m.data); }; });
+    const offerDerived = await setLocalDerived(offerer, await offerer.createOffer());
+    await waitForGathering(offerer);
+    const offer = encodeSDP(offerer.localDescription.sdp, 'offer', { derived: offerDerived });
     const t0 = performance.now();
-    await answerer.setRemoteDescription({ type: 'offer', sdp: toSDP(codeA) });
-    const r = await setLocalWithOptionalDerivedCreds(answerer, await answerer.createAnswer(), { setup: 'passive', creds });
-    const passiveOk = r.derived && r.setupMatched;
-    add('One-scan: passive DTLS answer', passiveOk, passiveOk ? 'accepted' : fallback);
-    if (!passiveOk) return out;
+    await answerer.setRemoteDescription({ type: 'offer', sdp: toSDP(decode(offer)) });
+    const replyDerived = await setLocalDerived(answerer, await answerer.createAnswer());
+    if (!offerDerived || !replyDerived) throw new Error('refused');
+    add(true, `accepted; offer code ${offer.length} bytes`);
 
-    // 3. No answer code: the offerer only knows the answerer's old (closed) address, so it has to
-    //    find the new connection as a peer-reflexive candidate.
+    let noticed = false;
+    while (!noticed) {
+      if (performance.now() - t0 > timeoutMs) throw new Error('the browser does not show it');
+      await new Promise(r => setTimeout(r, 25));
+      for (const s of (await offerer.getStats()).values()) if (s.type === 'remote-candidate') noticed = true;
+    }
+    add(true, `after ${Math.round(performance.now() - t0)} ms`);
+
+    // A wrong guess first, to be sure it can be replaced.
+    const right = expectedReply(parseSDP(answerer.localDescription.sdp).fp);
+    const wrong = expectedReply(Uint8Array.from({ length: 32 }, (_, i) => i));
+    await offerer.setRemoteDescription({ type: 'pranswer', sdp: toSDP(wrong) });
+    await offerer.setRemoteDescription({ type: 'pranswer', sdp: toSDP(right) });
     if ((await withTimeout(got, timeoutMs, 'no connection')) !== 'ping') throw new Error('wrong data received');
+    await offerer.setRemoteDescription({ type: 'answer', sdp: toSDP(right) });
     const ms = Math.round(performance.now() - t0);
-    const d = await collectDiagnostics(offerer).catch(() => null);
-    const found = [d?.remote?.candidateType && `other side found as ${d.remote.candidateType}`, d?.dtls?.version].filter(Boolean).join(', ');
-    add('One-scan: connection without an answer code', true, `data flowed after ${ms} ms${found ? ` (${found})` : ''}`);
+    const dtls = (await collectDiagnostics(offerer).catch(() => null))?.dtls?.version;
+    add(true, `data flowed after ${ms} ms${dtls ? `; ${dtls}` : ''}`);
   } catch (err) {
-    add(`One-scan: ${out.length === 0 ? 'rewritten ICE credentials' : out.length === 1 ? 'passive DTLS answer' : 'connection without an answer code'}`,
-      false, `${err.message || err}, so pairing will use two codes`);
+    add(false, `${err.message || err}, so meeting again takes two scans`);
   } finally {
-    offerer?.close();
-    oldOffer?.close();
-    answerer?.close();
+    offerer.close();
+    answerer.close();
   }
   return out;
 }

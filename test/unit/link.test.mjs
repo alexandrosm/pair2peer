@@ -5,8 +5,7 @@ import jsQR from 'jsqr';
 import { codeToLink, linkToCode, scanToCode, bytesToDigits, digitsToBytes, lanBase, viaFromScan } from '../../src/codec/link.js';
 import { textToCode, codeToText } from '../../src/codec/text.js';
 import { qrPixels, makeQR, qrVersion } from '../../src/qr/render.js';
-import { deviceName } from '../../src/pairing/identity.js';
-import { defaultFlags, loadFlags } from '../../src/flags.js';
+import { deviceName, canDerive } from '../../src/pairing/identity.js';
 
 const golden = JSON.parse(readFileSync(new URL('../fixtures/v3-golden.json', import.meta.url), 'utf8')).vectors;
 const BASE = 'https://alexandrosm.github.io/pair2peer/';
@@ -61,14 +60,11 @@ test('?via= is accepted only for home network addresses', () => {
   assert.equal(viaFromScan(ascii(`${BASE}?via=8.8.8.8`)), null);
 });
 
-test('one scan each is on by default in Chromium only, and a choice made on the device wins', () => {
+test('derived credentials only in Chromium; iPhone browsers are all WebKit', () => {
   const android = { userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Mobile Safari/537.36' };
   const iosChrome = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/153.0 Mobile/15E148 Safari/604.1' };
-  assert.deepEqual(defaultFlags(android), ['one-scan']);
-  assert.deepEqual(defaultFlags(iosChrome), []);
-  const storage = value => ({ getItem: () => value, setItem() {} });
-  assert.deepEqual([...loadFlags({ search: '', storage: storage(null), nav: android })], ['one-scan']);
-  assert.deepEqual([...loadFlags({ search: '', storage: storage('[]'), nav: android })], []);
+  assert.equal(canDerive(android), true);
+  assert.equal(canDerive(iosChrome), false);
   assert.equal(deviceName(android), 'Android phone');
   assert.equal(deviceName(iosChrome), 'iPhone');
 });

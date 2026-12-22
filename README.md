@@ -49,23 +49,21 @@ Limits, for now:
 - **Browsers.** Automated tests run in Chrome. The app uses only standard APIs (WebRTC,
   `getUserMedia`, service workers), but Safari and Firefox have not been verified for this version.
 - **At least one scan.** Browsers can't listen for each other, so reconnecting still takes a scan,
-  though usually one instead of two. One scan each, and being recognised, are tested in Chrome only;
-  iPhones use two codes for now.
+  though usually one instead of two. Being recognised works in Chrome only so far.
 - **Secure page.** Browsers allow the camera only on HTTPS or localhost pages.
 
 ## How it works
 
-Each device shows an offer of 40 to 60 bytes, as a link in a QR code. When a device scans an offer,
-the two fingerprints decide who answers: the smaller one shows an answer code, the other scans it,
-and WebRTC connects. Because the rule doesn't depend on who scans first, both people can scan at the
-same time. The format is specified in [docs/protocol.md](docs/protocol.md), with sizes, validation
+Each device shows an offer of 40 to 60 bytes, as a link in a QR code. Whoever scans it
+shows a reply, the first device scans that, and WebRTC connects. It works in either order, and if
+both scan at once they agree on one of the two connections. The format is specified in [docs/protocol.md](docs/protocol.md), with sizes, validation
 rules and its history (72 → 58 bytes in the latest revision).
 
 ```
 src/
   main.js              wires the page to everything below
   codec/               QR payload format v3, text form for copy/paste
-  pairing/             two-QR session, who-answers rule, check code
+  pairing/             the code-and-reply session, remembered devices, check code
   qr/                  QR rendering (lean-qr) and camera scanning (jsQR)
   net/                 data channel messages, connection diagnostics
   apps/                chat and the shared canvas
@@ -107,10 +105,10 @@ LAN address won't scan. Options: a pull request merged to master (it deploys), a
 `npm run dev`, Chrome on Android with `chrome://flags/#unsafely-treat-insecure-origin-as-secure` set
 to your dev address, or the copy/paste path, which needs no camera.
 
-**Experiments and the browser report.** Unfinished features go to master behind a flag, so they can be tried on the live site rather than on a branch. Turn one on in Debug →
-Experiments or with a link such as `…/pair2peer/?flags=one-scan` (`?flags=none` turns them all off);
+**Experiments and the browser report.** Unfinished features go to master behind a flag, so they can be
+tried on the live site rather than on a branch. Turn one on in Experiments or with a link such as `…/pair2peer/?flags=<name>` (`?flags=none` turns them all off);
 the choice is kept per device, and a home-screen app keeps its own. `…/pair2peer/?test` (also in the
-Debug panel) runs the browser report: pairing, one scan each, hub-search timing, whether a
+debug panel, which the version number at the bottom opens) runs the browser report: pairing, recognising a device, hub-search timing, whether a
 certificate can be stored, permissions, cameras. It takes a few seconds and produces text to copy
 or share. Flags live in [`src/flags.js`](src/flags.js).
 

@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { startServer, launchBrowser, openApp, sleep } from './helpers.mjs';
+import { startServer, launchBrowser, openApp, sleep, BROWSERS } from './helpers.mjs';
 
 let server;
 let browser;
@@ -51,11 +51,11 @@ async function pairAndRemember() {
   return [a, b];
 }
 
-for (const [mode, query] of [['two codes', '?flags=none'], ['one scan each', '']]) {
+for (const mode of ['chrome', 'iphone']) {
   test(`a phone that opens the link answers at once, without its camera (${mode})`, async () => {
-    for (let round = 0; round < 6; round++) {   // both fingerprint orders
-      const a = await open(query);
-      const b = await open(query + await link(a));
+    for (let round = 0; round < 4; round++) {
+      const a = await open('', { as: BROWSERS[mode] });
+      const b = await open(await link(a), { as: BROWSERS[mode] });
       const s = await state(b);
       assert.equal(s.phase, 'answered');
       assert.equal(await cameraOn(b), false);

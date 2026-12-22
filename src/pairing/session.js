@@ -1,56 +1,41 @@
-// PairingSession: the symmetric QR handshake.
+// PairingSession: one phone shows a code, whoever scans it shows a reply.
 //
-// Both devices show an offer and scan each other. When a device scans an offer, the fingerprint
-// rule in roles.js decides whether it answers or keeps offering. Whoever scans first, both converge
-// on one offerer and one answerer, and an attempt that fails before connecting starts over by itself.
+// Every device keeps an offer connection open for as long as it is unpaired, and shows its code.
+//   - Scan an offer: answer it on a second connection and show that reply. Our offer stays open.
+//   - Scan a reply: apply it to our offer connection.
+// That is two scans, in either order, and nobody has to decide who goes first. If both scan at the
+// same moment, both show replies and up to two connections form; both devices keep the one whose
+// offer came from the larger fingerprint (see #accept).
 //
-// Two codes (the default): the answerer shows an answer code, which the offerer scans.
-// One scan each (useDerivedCreds, both offers derived, no ICE servers; experimental, behind the
-// app's one-scan flag): each side builds what it needs from the other's offer, the answerer is
-// DTLS-passive with HKDF-derived credentials, and nobody shows a second code (protocol 1.1). If
-// ICE connects but DTLS doesn't finish within dtlsWatchdogMs, it starts over with two codes.
-//
-// Opened from a link: start(offer) answers that offer straight away, whatever the fingerprint rule
-// says, because the device showing it hasn't seen us and will take any answer.
-//
-// Remembered devices (knownPeers): an answer with derived credentials says nothing its fingerprint
-// doesn't, so a device that remembers the fingerprint can write the answer itself. When something
-// connects to our offer before we have scanned anything, we try the remembered devices one by one;
-// the right one connects within one check, and DTLS proves who it is. One scan in total.
+// Remembered devices (knownPeers) need one scan. A reply with derived credentials says nothing its
+// fingerprint doesn't, so we can write the reply of a device we know ourselves: when something
+// connects to our offer, try the ones we remember. The right one connects, and DTLS proves who it is.
 //
 // Events (CustomEvent, details in brackets):
 //   code   { bytes, kind }   a new code to display ('offer' or 'answer'); an offer is shown again
 //                            with the new address if the device changes networks meanwhile
-//   phase  { phase }         starting | offering | waiting | answered | connecting | connected | interrupted | closed
-//   open   { channel, pc }   the data channel is open
-//   slow   { stage }         still not connected: 'connecting' after the codes were exchanged,
-//                            or 'waiting' for the other phone's scan (one scan each)
-//   retry  { reason, failures }  an attempt failed before connecting; a new offer is on its way
+//   phase  { phase }         starting | offering | answered | connecting | connected | interrupted | closed
+//   knock  {}                someone we don't know has scanned our offer: scan their reply
+//   open   { channel, pc, early }   the data channel is open; early: messages that already arrived
+//   slow   {}                a reply was applied a while ago and there is still no connection
+//   retry  { reason, failures }  an attempt failed before connecting; our offer is on screen again
 //   closed { reason }        an established connection ended
 
-import { encodeSDP, decode, parseSDP, toSDP, deriveCreds, withIceCreds, hexToBytes } from '../codec/sdp-codec-v3.js';
-import { sameBytes, shouldAnswer } from './roles.js';
+import { encodeSDP, decode, parseSDP, toSDP, deriveCreds, withIceCreds, hexToBytes, offerId } from '../codec/sdp-codec-v3.js';
+import { compareBytes, sameBytes } from './bytes.js';
 
 const GATHER_TIMEOUT_MS = 2500;
-const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 const SLOW_AFTER_MS = 12000;
-const DTLS_WATCHDOG_MS = 5000;
-// One-scan: how long after scanning their code to wait before suggesting what to check.
-const WAITING_HINT_MS = 15000;
-// One-scan offerer: how long to wait to be scanned before starting over with two codes.
-const ONE_SCAN_PATIENCE_MS = 60000;
-// Remembered devices: how often to look for someone connecting to our offer, how long to try each
-// one, how often to go through the list, and how long to leave a newcomer who is pairing with one
-// scan each the chance to be scanned first (guessing fixes our DTLS role, which that flow needs).
-const KNOCK_POLL_MS = 250;
-const GUESS_MS = 150;
+const STALL_MS = 10000;          // the network path works but the encrypted channel doesn't open
+const KNOCK_POLL_MS = 250;       // how often to look for someone connecting to our offer
+const GUESS_MS = 150;            // how long to try each remembered device, and how many times over
 const GUESS_ROUNDS = 3;
-const NEWCOMER_GRACE_MS = 700;
+const RIVAL_MS = 350;            // two connections formed: how long to wait for the preferred one
 
-const iceUp = pc => pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const iceUp = pc => pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
 
-/** One certificate per page, so every code this device shows carries the same fingerprint. */
+/** One certificate for every connection, so every code this device shows has the same fingerprint. */
 export async function makeCertificate({ expires } = {}) {
   try {
     return await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256', ...(expires && { expires }) });
@@ -77,131 +62,76 @@ export function waitForGathering(pc, ms = GATHER_TIMEOUT_MS) {
   });
 }
 
-export const ONE_SCAN_ANSWER_INFO = 'pair2peer v3 one-scan answer';
-
 /**
- * ICE credentials for a one-scan answer (part of the protocol, see docs/protocol.md):
- *   okm = HKDF-SHA256(ikm = fingerprint bytes from the answerer's code, salt = empty,
- *                     info = "pair2peer v3 one-scan answer", length = 20)
- *   ufrag, pwd = deriveCreds(okm)        4 + 23 base64 characters, as for derived offers
- * They differ from the credentials the answerer's code itself carries, so its previous connection
- * can't answer checks meant for the new one.
+ * Applies `desc` as the local description with ICE credentials derived from the fingerprint, which
+ * then needn't be sent: 21 bytes less, and a reply that a device knowing the fingerprint can write
+ * itself. Falls back to the browser's own credentials if it refuses. Resolves to whether it worked.
  */
-export async function oneScanAnswerCreds(fp) {
-  const key = await crypto.subtle.importKey('raw', fp, 'HKDF', false, ['deriveBits']);
-  const okm = await crypto.subtle.deriveBits(
-    { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: new TextEncoder().encode(ONE_SCAN_ANSWER_INFO) },
-    key,
-    160,
-  );
-  return deriveCreds(new Uint8Array(okm));
-}
-
-/**
- * Applies `desc` as the local description, optionally munging derived ICE credentials (saving 21 B,
- * dropping a typical LAN code from 58 B / QR v4 to 38 B / QR v3) and/or DTLS setup role (`passive`
- * for 1-scan answerers). Falls back transparently to the original unmunged description on rejection.
- */
-export async function setLocalWithOptionalDerivedCreds(pc, desc, { useDerived = true, setup = null, creds = null } = {}) {
-  if (useDerived && desc?.sdp) {
-    try {
-      const { fp } = parseSDP(desc.sdp);
-      const expected = creds || deriveCreds(fp);
-      let sdp = withIceCreds(desc.sdp, expected);
-      if (setup) sdp = sdp.replace(/a=setup:\S+/g, `a=setup:${setup}`);
-      await pc.setLocalDescription({ type: desc.type, sdp });
-      const localSdp = pc.localDescription?.sdp || '';
-      const actual = localSdp ? parseSDP(localSdp) : null;
-      const setupOk = !setup || new RegExp(`a=setup:${setup}\\b`).test(localSdp);
-      if (actual && actual.ufrag === expected.ufrag && actual.pwd === expected.pwd && setupOk) {
-        return { derived: true, setupMatched: true };
-      }
-      return { derived: false, setupMatched: false };
-    } catch {
-      // Browser refused local SDP munging; fall back to standard unmunged description below.
-    }
+export async function setLocalDerived(pc, desc) {
+  try {
+    const expected = deriveCreds(parseSDP(desc.sdp).fp);
+    await pc.setLocalDescription({ type: desc.type, sdp: withIceCreds(desc.sdp, expected) });
+    const actual = parseSDP(pc.localDescription.sdp);
+    return actual.ufrag === expected.ufrag && actual.pwd === expected.pwd;
+  } catch {
+    await pc.setLocalDescription(desc);
+    return false;
   }
-  await pc.setLocalDescription(desc);
-  return { derived: false, setupMatched: false };
 }
+
+/** The reply a remembered device sends, written from its fingerprint alone. */
+export const expectedReply = fp => ({ type: 'answer', ...deriveCreds(fp), fpAlg: 'sha-256', fp, cands: [] });
 
 export class PairingSession extends EventTarget {
   #iceServers;
   #certificate;
-  #derivedSupported;   // show derived offers, which offer one scan each
-  #canRewrite;         // use derived credentials in answers
+  #canDerive;
   #knownPeers;
-  #dtlsWatchdogMs;
-  #oneScanPatienceMs;
-  #pc = null;
-  #channel = null;
+  #offer = null;       // { pc, code, derived, reply: { info, bytes, scanned } | null, knocks: Set }
+  #reply = null;       // { pc, code, to: <offer bytes>, fp }
+  #link = null;        // the connection in use: { pc, channel, role, fp }
+  #held = null;        // an open connection waiting to see whether the preferred one opens too
   #phase = 'starting';
-  #role = null;
-  #code = null;
+  #shown = null;
   #fp = null;
   #myFps = [];
-  #peerFp = null;
-  #answered = null;
-  #appliedAnswer = null;
-  #seenAnswers = new Set();    // hex of every answer scanned this session
-  #staleAnswers = new Set();   // answers seen before the current offer existed: never for it
   #failures = 0;
-  #failedPc = null;
   #slowTimer = null;
-  #dtlsTimer = null;
-  #patienceTimer = null;
-  #offerPc = null;    // the connection whose offer is on screen, once published
-  #offerDerived = false;
-  #knockTimer = null;
-  #expectedFp = null; // a remembered device whose offer we scanned while keeping ours up
-  #oneScan = false;   // the current attempt is a one-scan attempt (no answer code shown)
-  #guessedOut = null;       // the offer connection on which every guess has failed
-  #forgotUs = new Set();    // hex of remembered devices that turned out not to remember us
   #queue = Promise.resolve();
   #closed = false;
 
-  constructor({
-    iceServers = [], certificate = null, useDerivedCreds = true,
-    dtlsWatchdogMs = DTLS_WATCHDOG_MS, oneScanPatienceMs = ONE_SCAN_PATIENCE_MS, knownPeers = () => [],
-  } = {}) {
+  constructor({ iceServers = [], certificate = null, useDerivedCreds = true, knownPeers = () => [] } = {}) {
     super();
     this.#iceServers = iceServers;
     this.#certificate = certificate;
-    // A derived offer tells the other phone we can do one scan each, and one-scan answers need
-    // HKDF from crypto.subtle, which exists only in secure contexts. Served over plain http://
-    // from a LAN address, show full credentials instead: two codes, but pairing works.
-    this.#derivedSupported = useDerivedCreds && !!globalThis.crypto?.subtle;
-    this.#canRewrite = useDerivedCreds;
+    this.#canDerive = useDerivedCreds;
     this.#knownPeers = knownPeers;
-    this.#dtlsWatchdogMs = dtlsWatchdogMs;
-    this.#oneScanPatienceMs = oneScanPatienceMs;
   }
 
   get phase() { return this.#phase; }
-  get role() { return this.#role; }
-  get code() { return this.#code; }
+  get role() { return this.#link?.role ?? (this.#offer?.reply ? 'offerer' : this.#reply ? 'answerer' : null); }
+  get code() { return this.#shown; }
   get fingerprint() { return this.#fp; }
-  get peerFingerprint() { return this.#peerFp; }
-  get peerConnection() { return this.#pc; }
-  get channel() { return this.#channel; }
+  get peerFingerprint() { return this.#link?.fp ?? null; }
+  get peerConnection() { return (this.#link ?? this.#reply ?? this.#offer)?.pc ?? null; }
+  get channel() { return this.#link?.channel ?? null; }
   get iceServers() { return this.#iceServers; }
 
   /**
-   * Create the first offer, or answer `offer` (code bytes from a link) instead. Resolves once a
-   * code has been published, to the result for `offer` if there was one.
+   * Show our offer, or reply to `link` (the code from a link that opened the app). Resolves once a
+   * code is on screen, to the result for `link` if there was one.
    */
-  start(offer = null) {
+  start(link = null) {
     return this.#enqueue(async () => {
-      const outcome = offer ? await this.#answerLink(offer) : null;
-      if (outcome?.result !== 'answered' && this.#phase === 'starting' && !this.#code) await this.#makeOffer();
+      const outcome = link ? await this.#accept(link) : null;
+      await this.#makeOffer();
       return outcome;
     });
   }
 
   /**
-   * Feed every scanned (or pasted) code here. Resolves to { result } where result is one of:
-   * answered, waiting, connecting, restarted, duplicate, own-code, ignored, invalid, unsupported,
-   * error, closed.
+   * Feed every scanned (or pasted) code here. Resolves to { result }: answered, connecting,
+   * restarted, duplicate, own-code, ignored, invalid, unsupported, error or closed.
    */
   accept(bytes) {
     return this.#enqueue(() => this.#accept(bytes));
@@ -210,8 +140,8 @@ export class PairingSession extends EventTarget {
   close() {
     this.#closed = true;
     clearTimeout(this.#slowTimer);
-    clearTimeout(this.#dtlsTimer);
-    this.#closePc();
+    for (const c of [this.#offer, this.#reply, this.#link]) this.#drop(c);
+    this.#offer = this.#reply = this.#link = null;
     this.#setPhase('closed');
   }
 
@@ -230,296 +160,161 @@ export class PairingSession extends EventTarget {
   #setPhase(phase) {
     if (phase === this.#phase) return;
     this.#phase = phase;
-    clearTimeout(this.#slowTimer);   // re-armed by the caller for the new phase, if at all
-    if (phase !== 'waiting') clearTimeout(this.#patienceTimer);
-    if (phase === 'connected' || phase === 'closed') clearTimeout(this.#dtlsTimer);
+    clearTimeout(this.#slowTimer);
+    if (phase === 'connecting') this.#slowTimer = setTimeout(() => this.#emit('slow'), SLOW_AFTER_MS);
     this.#emit('phase', { phase });
   }
 
-  // 'slow' { stage: 'connecting' }: codes exchanged, still no connection (a network problem).
-  // 'slow' { stage: 'waiting' }: one-scan, their code scanned, still not connected. Either they
-  // haven't scanned ours, or the network is in the way; we can't tell which.
-  #startSlowTimer(stage = 'connecting') {
-    clearTimeout(this.#slowTimer);
-    const ms = stage === 'waiting' ? WAITING_HINT_MS : SLOW_AFTER_MS;
-    this.#slowTimer = setTimeout(() => { if (this.#phase === stage) this.#emit('slow', { stage }); }, ms);
+  // What the screen shows: our reply if we have scanned someone, otherwise our offer.
+  #show() {
+    const [source, kind] = this.#reply?.code ? [this.#reply, 'answer'] : [this.#offer, 'offer'];
+    if (!source?.code || sameBytes(source.code, this.#shown)) return;
+    this.#shown = source.code;
+    this.#emit('code', { bytes: source.code, kind });
   }
 
-  // One-scan: we have their code but can't show them an answer, so wait for them to scan ours.
-  #awaitPeer(pc) {
-    // Never step back from a connection that is already open: an answerer that waited for ICE
-    // gathering here used to land in 'waiting' while connected, when the offerer had scanned first.
-    if (this.#phase === 'connected' || this.#phase === 'interrupted') return;
-    this.#oneScan = true;
-    this.#setPhase('waiting');
-    this.#startSlowTimer('waiting');
-    if (this.#role === 'offerer') {
-      // Riding out ICE failure (#waitingToBeScanned) has to end somewhere: if the other phone's
-      // checks never get through, start over with two codes rather than wait forever.
-      clearTimeout(this.#patienceTimer);
-      this.#patienceTimer = setTimeout(() => {
-        if (pc === this.#pc && this.#waitingToBeScanned()) this.#fail(`not scanned within ${this.#oneScanPatienceMs / 1000} s`);
-      }, this.#oneScanPatienceMs);
-    }
-    const ice = pc.iceConnectionState;
-    if (ice === 'connected' || ice === 'completed') this.#onIceConnectionState(pc);
-  }
-
-  // If ICE reaches connected/completed (or we're in 'connecting') but DTLS never opens the data
-  // channel, trigger a clean retry (which falls back to 2-QR with fresh random ICE credentials).
-  #armDtlsWatchdog(pc) {
-    clearTimeout(this.#dtlsTimer);
-    if (!this.#dtlsWatchdogMs) return;
-    this.#dtlsTimer = setTimeout(() => {
-      if (pc === this.#pc && !this.#closed && this.#phase !== 'connected' && this.#phase !== 'interrupted') {
-        this.#fail('DTLS handshake timed out');
-      }
-    }, this.#dtlsWatchdogMs);
+  // A connection of ours, plus `fields`. Operations on a closed RTCPeerConnection never finish, and
+  // we close connections whenever another one wins, so every wait on one goes through until().
+  #open(fields) {
+    const pc = this.#newPc();
+    let drop;
+    const dropped = new Promise((_, reject) => { drop = () => reject(new Error('replaced by another connection')); });
+    dropped.catch(() => {});
+    return { pc, drop, until: promise => Promise.race([promise, dropped]), ...fields };
   }
 
   #newPc() {
     const config = { iceServers: this.#iceServers };
     if (this.#certificate) config.certificates = [this.#certificate];
     const pc = new RTCPeerConnection(config);
-    pc.addEventListener('connectionstatechange', () => this.#onConnectionState(pc));
-    pc.addEventListener('iceconnectionstatechange', () => this.#onIceConnectionState(pc));
-    pc.addEventListener('icecandidate', e => { if (e.candidate) this.#onLateCandidate(pc); });
+    const onState = () => this.#onState(pc);
+    pc.addEventListener('connectionstatechange', onState);
+    pc.addEventListener('iceconnectionstatechange', onState);   // some browsers report trouble here first
     return pc;
   }
 
-  #closePc() {
-    clearTimeout(this.#dtlsTimer);
-    clearTimeout(this.#patienceTimer);
-    clearTimeout(this.#knockTimer);
-    this.#oneScan = false;
-    const pc = this.#pc;
-    this.#pc = null;
-    this.#offerPc = null;
-    this.#guessedOut = null;
-    this.#channel = null;
-    if (!pc) return;
-    pc.close();
+  #drop(connection) {
+    if (!connection) return;
+    clearTimeout(connection.timer);
+    clearTimeout(connection.stallTimer);
+    connection.pc.close();
+    connection.drop?.();
     // close() fires no events (by spec), so wake waitForGathering() on this connection ourselves.
-    pc.dispatchEvent(new Event('signalingstatechange'));
+    connection.pc.dispatchEvent(new Event('signalingstatechange'));
   }
 
-  #publish(bytes, kind, pc) {
-    this.#code = bytes;
+  #noteFingerprint(pc) {
     this.#fp = parseSDP(pc.localDescription.sdp).fp;
     if (!this.#myFps.some(fp => sameBytes(fp, this.#fp))) this.#myFps.push(this.#fp);
-    this.#emit('code', { bytes, kind });
   }
 
-  // An address found after our offer went on screen: the phone changed networks (Chrome gathers
-  // again when it does), or gathering was slow. Without it the code points at an address that no
-  // longer exists, and one scan each has no second code to correct it. Same connection, same
-  // credentials, so whoever already scanned or copied the earlier code can still use it.
-  #onLateCandidate(pc) {
-    if (this.#closed || pc !== this.#pc || pc !== this.#offerPc) return;
-    if (this.#phase !== 'offering' && this.#phase !== 'waiting') return;
-    const bytes = encodeSDP(pc.localDescription.sdp, 'offer', { derived: this.#offerDerived });
-    if (!sameBytes(bytes, this.#code)) this.#publish(bytes, 'offer', pc);
+  // After a failure use the browser's own random credentials, so that nothing left over from the
+  // last attempt can get mixed up with the next.
+  async #setLocal(pc, desc) {
+    let derived = false;
+    if (this.#canDerive && this.#failures === 0) derived = this.#canDerive = await setLocalDerived(pc, desc);
+    else await pc.setLocalDescription(desc);
+    this.#noteFingerprint(pc);   // before anything can connect
+    return derived;
   }
 
-  #shouldUseDerived() {
-    // On retry (#failures > 0), fall back to fresh random ICE credentials so stale packets from a
-    // prior connection can never tangle with the new attempt.
-    return this.#derivedSupported && this.#failures === 0;
-  }
-
-  #canSingleScan(peerInfo, localDerived = this.#shouldUseDerived()) {
-    return localDerived && peerInfo.derived && !this.#isKnown(peerInfo.fp) && this.#iceServers.length === 0 && this.#failures === 0;
-  }
-
-  #isKnown(fp) {
-    return !this.#forgotUs.has(hex(fp)) && this.#knownPeers().some(k => sameBytes(k, fp));
-  }
-
-  // Nobody's answer has been applied to this offer yet; at most a guess.
-  #isOpen(pc) {
-    return pc?.signalingState === 'have-local-offer' || pc?.signalingState === 'have-remote-pranswer';
-  }
-
-  #watchChannel(pc, dc) {
-    dc.addEventListener('open', () => {
-      if (pc !== this.#pc || this.#closed) return;
-      clearTimeout(this.#dtlsTimer);
-      this.#channel = dc;
-      this.#role ??= 'offerer';   // a guess can get this far before it is confirmed
-      this.#failures = 0;
-      this.#setPhase('connected');
-      this.#emit('open', { channel: dc, pc });
-    });
-    dc.addEventListener('close', () => {
-      if (pc === this.#pc && !this.#closed) this.#fail('the other device disconnected');
-    });
-  }
-
-  #onConnectionState(pc) {
-    if (pc !== this.#pc || this.#closed) return;
-    const state = pc.connectionState;
-    if (state === 'disconnected' && this.#phase === 'connected') this.#setPhase('interrupted');
-    else if (state === 'connected' && this.#phase === 'interrupted') this.#setPhase('connected');
-    else if (state === 'closed') this.#fail('connection closed');
-    else if (state === 'failed' && !this.#waitingToBeScanned() && !this.#onlyGuessing(pc)) this.#fail('connection failed');
-  }
-
-  // A one-scan offerer applies the answer as soon as it scans, so its ICE checks go unanswered
-  // until the other phone scans it too, and the browser declares ICE failed after about 15 s.
-  // That failure isn't final: the other phone's checks, once it scans, bring ICE back. So until
-  // ICE has connected, keep waiting rather than restarting (which would change our code), for
-  // up to ONE_SCAN_PATIENCE_MS.
-  #waitingToBeScanned() {
-    return this.#oneScan && this.#role === 'offerer' && this.#phase === 'waiting';
-  }
-
-  // Wrong guesses make ICE fail after a while. Our offer is still good for a real answer.
-  #onlyGuessing(pc) {
-    return this.#role === null && pc.signalingState === 'have-remote-pranswer';
-  }
-
-  // Someone who has our code is checking our offer connection: the browser lists them as a remote
-  // candidate before we have a remote description. (One that doesn't just means no shortcut.)
-  #watchForKnock(pc) {
-    clearTimeout(this.#knockTimer);
-    if (!this.#knownPeers().length) return;
-    const look = async () => {
-      if (!this.#guessable(pc)) return;
-      let knocked = false;
-      try {
-        for (const s of (await pc.getStats()).values()) if (s.type === 'remote-candidate') knocked = true;
-      } catch { return; }
-      if (!this.#guessable(pc)) return;
-      if (!knocked) { this.#knockTimer = setTimeout(look, KNOCK_POLL_MS); return; }
-      const grace = this.#offerDerived && !this.#expectedFp ? NEWCOMER_GRACE_MS : 0;
-      this.#knockTimer = setTimeout(() => this.#guess(pc).catch(err => console.warn('Recognising a device failed:', err)), grace);
-    };
-    this.#knockTimer = setTimeout(look, KNOCK_POLL_MS);
-  }
-
-  #guessable(pc) {
-    return !this.#closed && pc === this.#pc && this.#role === null && this.#isOpen(pc);
-  }
-
-  async #guess(pc) {
-    const expected = this.#expectedFp;
-    const fps = this.#knownPeers().filter(fp => this.#isKnown(fp)).sort((a, b) => sameBytes(b, expected) - sameBytes(a, expected));
-    for (let round = 0; round < GUESS_ROUNDS; round++) {
-      for (const fp of fps) {
-        const answer = { type: 'answer', ...deriveCreds(fp), fpAlg: 'sha-256', fp, cands: [] };
-        // One step at a time through the queue, so a code scanned meanwhile isn't held up.
-        await this.#enqueue(async () => {
-          if (!this.#guessable(pc)) return;
-          this.#peerFp = fp;
-          await pc.setRemoteDescription({ type: 'pranswer', sdp: toSDP(answer) });
-        });
-        for (const until = Date.now() + GUESS_MS; Date.now() < until && !iceUp(pc) && this.#guessable(pc);) await sleep(10);
-        const settled = await this.#enqueue(async () => {
-          // The channel may have opened already, which sets the role: it is still our guess.
-          const ours = pc === this.#pc && pc.signalingState === 'have-remote-pranswer' && sameBytes(this.#peerFp, fp);
-          if (this.#closed || !ours) return true;
-          if (!iceUp(pc)) return false;
-          this.#role = 'offerer';
-          await pc.setRemoteDescription({ type: 'answer', sdp: toSDP(answer) });
-          if (this.#phase !== 'connected' && this.#phase !== 'interrupted') {
-            this.#setPhase('connecting');
-            this.#startSlowTimer();
-            this.#armDtlsWatchdog(pc);
-          }
-          return true;
-        });
-        if (settled) return;
-      }
-    }
-    await this.#enqueue(async () => {
-      if (!this.#guessable(pc)) return;
-      this.#peerFp = null;
-      this.#guessedOut = pc;
-      // We scanned a device we remember, and it is connecting, but not the way it would if it
-      // remembered us (one side can forget, or reload before saving). It may be waiting for one
-      // scan each, so meet it as a new device. That takes a fresh offer.
-      if (!this.#expectedFp) return;
-      this.#forgotUs.add(hex(this.#expectedFp));
-      this.#resetAttempt();
-      await this.#makeOffer();
-    });
-  }
-
-  // Fallback for browsers where iceConnectionState reports failure/interruption before connectionState,
-  // and DTLS watchdog trigger when ICE connects while the data channel has not opened yet.
-  #onIceConnectionState(pc) {
-    if (pc !== this.#pc || this.#closed) return;
-    const state = pc.iceConnectionState;
-    if (state === 'disconnected' && this.#phase === 'connected') this.#setPhase('interrupted');
-    else if ((state === 'connected' || state === 'completed') && this.#phase === 'interrupted') this.#setPhase('connected');
-    else if ((state === 'connected' || state === 'completed') && this.#phase === 'waiting' && this.#oneScan && this.#role === 'offerer') {
-      // One-scan offerer: our checks can only succeed against the connection the other phone made
-      // when it scanned us (its old offer connection has other credentials), so ICE connecting
-      // means it has scanned us too. The answerer gets no such signal: our offer connection
-      // answers its checks before we have scanned it, so it stays 'waiting' until the channel
-      // opens, with no watchdog (ours restarts the attempt if DTLS stalls).
-      this.#setPhase('connecting');
-      this.#armDtlsWatchdog(pc);
-    } else if ((state === 'connected' || state === 'completed') && this.#phase === 'connecting') this.#armDtlsWatchdog(pc);
-    else if (state === 'failed' && !this.#waitingToBeScanned() && !this.#onlyGuessing(pc)) this.#fail('ICE connection failed');
-  }
-
-  #fail(reason) {
-    if (this.#phase === 'connected' || this.#phase === 'interrupted') {
-      this.#closePc();
-      this.#setPhase('closed');
-      this.#emit('closed', { reason });
-      return;
-    }
-    // Not connected yet: start over with a fresh offer. The other device is still scanning.
-    // One failing connection can report twice (state 'failed', then the channel closing).
-    const pc = this.#pc;
-    if (this.#phase === 'closed' || !pc || pc === this.#failedPc) return;
-    this.#failedPc = pc;
-    this.#failures++;
-    this.#emit('retry', { reason, failures: this.#failures });
-    this.#enqueue(async () => {
-      if (this.#closed || this.#pc !== pc) return;   // something newer already replaced it
-      this.#resetAttempt();
-      await this.#makeOffer();
-    });
-  }
-
-  #resetAttempt() {
-    this.#closePc();
-    this.#role = null;
-    this.#peerFp = null;
-    this.#answered = null;
-    this.#appliedAnswer = null;
-    this.#expectedFp = null;
-  }
+  // ---------- our offer ----------
 
   async #makeOffer() {
-    if (this.#closed) return;
-    // An answer scanned before this offer existed was made for an earlier offer, even if it is
-    // still on the other screen for a moment. Remember them all as stale.
-    this.#staleAnswers = new Set(this.#seenAnswers);
-    this.#setPhase('starting');
-    const pc = this.#pc = this.#newPc();
-    this.#watchChannel(pc, pc.createDataChannel('pair2peer'));
-    let derived = false;
+    if (this.#closed || this.#link) return;
+    this.#drop(this.#offer);
+    const offer = this.#offer = this.#open({ code: null, derived: false, ids: new Set(), reply: null, knocks: new Set() });
+    const { pc, until } = offer;
+    this.#watchChannel(offer, pc.createDataChannel('pair2peer'));
     try {
-      const offer = await pc.createOffer();
-      const useDerived = this.#shouldUseDerived();
-      ({ derived } = await setLocalWithOptionalDerivedCreds(pc, offer, { useDerived }));
-      if (useDerived && !derived) this.#derivedSupported = this.#canRewrite = false;
-      await waitForGathering(pc);
+      offer.derived = await until(this.#setLocal(pc, await until(pc.createOffer())));
+      await until(waitForGathering(pc));
     } catch (err) {
-      if (this.#closed || pc !== this.#pc) return;
+      if (offer === this.#offer) throw err;   // otherwise we connected or closed meanwhile
+    }
+    if (this.#closed || offer !== this.#offer) return;
+    const publish = () => {
+      if (offer !== this.#offer || this.#link) return;
+      offer.code = encodeSDP(pc.localDescription.sdp, 'offer', { derived: offer.derived });
+      offer.ids.add(offerId(decode(offer.code)));
+      this.#show();
+    };
+    // An address found later: the phone changed networks (Chrome gathers again when it does), or
+    // gathering was slow. Same connection and credentials, so the earlier code still works too.
+    pc.addEventListener('icecandidate', e => { if (e.candidate) publish(); });
+    publish();
+    if (!this.#reply) this.#setPhase('offering');
+    this.#watchForKnocks(offer);
+  }
+
+  // Put a reply on our offer connection. A guess stays provisional, so it can be replaced.
+  async #applyReply(offer, reply) {
+    const { pc, until } = offer;
+    const before = offer.reply;
+    offer.reply = reply;   // first: the channel can open while we wait
+    try {
+      await until(pc.setRemoteDescription({ type: reply.scanned ? 'answer' : 'pranswer', sdp: toSDP(reply.info) }));
+      if (iceUp(pc)) this.#settle(offer);
+    } catch (err) {
+      offer.reply = before;
       throw err;
     }
-    if (this.#closed || pc !== this.#pc || !pc.localDescription?.sdp) return;
-    this.#offerPc = pc;
-    this.#offerDerived = derived;
-    this.#publish(encodeSDP(pc.localDescription.sdp, 'offer', { derived }), 'offer', pc);
-    this.#setPhase('offering');
-    this.#watchForKnock(pc);
   }
+
+  // The path works with the reply we applied: make it final, and expect the channel soon.
+  #settle(offer) {
+    if (offer.settled) return;
+    offer.settled = true;
+    this.#setPhase('connecting');
+    offer.stallTimer = setTimeout(() => this.#attemptFailed(offer, 'the encrypted channel did not open'), STALL_MS);
+    const { pc, reply } = offer;
+    if (pc.signalingState === 'have-remote-pranswer') {
+      pc.setRemoteDescription({ type: 'answer', sdp: toSDP(reply.info) }).catch(err => this.#attemptFailed(offer, err.message));
+    }
+  }
+
+  // Whoever has our code checks our offer connection as soon as they answer, and the browser lists
+  // them as a remote candidate even though we haven't scanned their reply. (In a browser that
+  // doesn't, scanning works as always; there are just no hints and no shortcut.)
+  #watchForKnocks(offer) {
+    const waiting = () => offer === this.#offer && !this.#link && !offer.settled && !offer.reply?.scanned;
+    const look = async () => {
+      if (!waiting()) return;
+      let someoneNew = false;
+      try {
+        for (const s of (await offer.pc.getStats()).values()) {
+          if (s.type !== 'remote-candidate' || offer.knocks.has(s.id)) continue;
+          offer.knocks.add(s.id);
+          someoneNew = true;
+        }
+        if (someoneNew && waiting()) {
+          const known = await this.#recognise(offer, waiting).catch(err => { console.warn('Recognising failed:', err); return false; });
+          if (!known && waiting()) this.#emit('knock');
+        }
+      } catch (err) {
+        console.warn('Watching for connections stopped:', err);
+        return;
+      }
+      offer.timer = setTimeout(look, KNOCK_POLL_MS);
+    };
+    offer.timer = setTimeout(look, KNOCK_POLL_MS);
+  }
+
+  async #recognise(offer, waiting) {
+    for (let round = 0; round < GUESS_ROUNDS; round++) {
+      for (const fp of this.#knownPeers()) {
+        await this.#enqueue(async () => {
+          if (!waiting()) return;
+          await this.#applyReply(offer, { info: expectedReply(fp), bytes: null, scanned: false }).catch(err => { if (waiting()) throw err; });
+        });
+        for (const until = Date.now() + GUESS_MS; Date.now() < until && waiting();) await sleep(10);
+        if (!waiting()) return true;
+      }
+    }
+    return false;
+  }
+
+  // ---------- codes we scan ----------
 
   async #accept(bytes) {
     if (this.#closed) return { result: 'closed' };
@@ -529,138 +324,141 @@ export class PairingSession extends EventTarget {
     } catch (error) {
       return { result: error.name === 'UnsupportedFormatError' ? 'unsupported' : 'invalid', error };
     }
-    if (this.#myFps.some(fp => sameBytes(fp, info.fp))) return { result: 'own-code' };
-    if (this.#phase === 'connected' || this.#phase === 'interrupted' || !this.#fp) return { result: 'ignored' };
-    return info.type === 'offer' ? this.#onOffer(info, bytes) : this.#onAnswer(info, bytes);
+    const mine = this.#certificate?.getFingerprints?.().find(f => f.algorithm === 'sha-256')?.value;
+    if (this.#myFps.some(fp => sameBytes(fp, info.fp)) || (mine && sameBytes(hexToBytes(mine), info.fp))) return { result: 'own-code' };
+    if (this.#link || this.#held) return { result: 'ignored' };
+    return info.type === 'offer' ? this.#onOffer(info, bytes) : this.#onReply(info, bytes);
   }
 
   async #onOffer(info, bytes) {
-    if (sameBytes(bytes, this.#answered) || sameBytes(bytes, this.#appliedAnswer)) return { result: 'duplicate' };
-    if (!shouldAnswer(this.#fp, info.fp)) {
-      // They have the smaller fingerprint, so they will answer our offer.
-      if (this.#guessedOut === this.#pc && this.#isKnown(info.fp)) this.#forgotUs.add(hex(info.fp));   // see #guess
-      const single = this.#canSingleScan(info);
-      // A one-scan answer needs the DTLS role that an earlier guess has already taken the other way.
-      if (!this.#isOpen(this.#pc) || (single && this.#pc.signalingState !== 'have-local-offer')) {
-        // What we are showing is out of date: an answer to an offer they no longer show, or an
-        // offer we already used. Put up a fresh offer for them to answer.
-        this.#resetAttempt();
-        await this.#makeOffer();
-        return { result: 'waiting' };
-      }
-      // 1-scan-each fast path: on a LAN with derived ICE credentials, synthesize the answer with
-      // a=setup:passive (so this offerer initiates DTLS only after scanning the peer).
-      if (single) {
-        const pc = this.#pc;
-        this.#role = 'offerer';
-        this.#peerFp = info.fp;
-        this.#appliedAnswer = bytes;
-        try {
-          const creds = await oneScanAnswerCreds(info.fp);
-          await pc.setRemoteDescription({ type: 'answer', sdp: toSDP({ ...info, ...creds, type: 'answer', setup: 'passive' }) });
-        } catch (error) {
-          this.#role = null;
-          this.#peerFp = null;
-          this.#appliedAnswer = null;
-          return { result: 'error', error };
-        }
-        this.#awaitPeer(pc);
-        return { result: 'waiting' };
-      }
-      if (this.#isKnown(info.fp)) this.#expectedFp = info.fp;
-      if (this.#phase === 'offering') this.#setPhase('waiting');
-      return { result: 'waiting' };
-    }
-    return this.#answer(info, bytes, this.#canSingleScan(info));
-  }
-
-  // A code from a link: the device showing it is waiting to scan an answer.
-  async #answerLink(bytes) {
-    let info;
-    try { info = decode(bytes); } catch (error) {
-      return { result: error.name === 'UnsupportedFormatError' ? 'unsupported' : 'invalid', error };
-    }
-    if (info.type !== 'offer') return { result: 'invalid' };
-    const mine = this.#certificate?.getFingerprints?.().find(f => f.algorithm === 'sha-256')?.value;
-    if (mine && sameBytes(hexToBytes(mine), info.fp)) return { result: 'own-code' };
-    return this.#answer(info, bytes, false);
-  }
-
-  async #answer(info, bytes, trySingleScan) {
-    this.#closePc();
-    this.#role = 'answerer';
-    this.#answered = bytes;
-    this.#peerFp = info.fp;
-    this.#setPhase('starting');
-    const pc = this.#pc = this.#newPc();
-    pc.addEventListener('datachannel', e => this.#watchChannel(pc, e.channel));
-    let derived = false;
-    let setupMatched = false;
+    if (sameBytes(bytes, this.#reply?.to)) return { result: 'duplicate' };
+    this.#drop(this.#reply);
+    const reply = this.#reply = this.#open({ code: null, to: bytes, fp: info.fp });
+    const { pc, until } = reply;
+    pc.addEventListener('datachannel', e => this.#watchChannel(reply, e.channel));
     try {
-      await pc.setRemoteDescription({ type: 'offer', sdp: toSDP(info) });
-      const answer = await pc.createAnswer();
-      const useDerived = this.#canRewrite && this.#failures === 0;
-      ({ derived, setupMatched } = await setLocalWithOptionalDerivedCreds(pc, answer, {
-        useDerived,
-        setup: trySingleScan ? 'passive' : null,
-        creds: trySingleScan ? await oneScanAnswerCreds(this.#fp) : null,
-      }));
-      if (useDerived && !derived) this.#derivedSupported = this.#canRewrite = false;
-      // Only an answer we show needs every candidate in it. A one-scan answer is never shown, and
-      // waiting here could outlast the connection itself (see #awaitPeer).
-      if (!(trySingleScan && derived && setupMatched)) await waitForGathering(pc);
+      await until(pc.setRemoteDescription({ type: 'offer', sdp: toSDP(info) }));
+      const derived = await until(this.#setLocal(pc, await until(pc.createAnswer())));
+      await until(waitForGathering(pc));
+      if (this.#link) return { result: 'answered' };   // a device that knows us was that quick
+      if (this.#closed || reply !== this.#reply) return { result: 'ignored' };
+      reply.code = encodeSDP(pc.localDescription.sdp, 'answer', { derived, replyTo: offerId(info) });
     } catch (error) {
-      if (!this.#closed && pc === this.#pc) {
-        this.#resetAttempt();
-        await this.#makeOffer();
-      }
+      if (this.#link) return { result: 'answered' };
+      if (reply === this.#reply) this.#withdrawReply();
       return { result: 'error', error };
     }
-    if (this.#closed || pc !== this.#pc || !pc.localDescription?.sdp) return { result: 'ignored' };
-    // In 1-scan-each mode, keep our initial QR on screen and show 'waiting' (not 'connecting')
-    // because the other phone may not have scanned us yet.
-    if (trySingleScan && derived && setupMatched) {
-      this.#awaitPeer(pc);
-      return { result: 'waiting' };
-    }
-    this.#publish(encodeSDP(pc.localDescription.sdp, 'answer', { derived }), 'answer', pc);
-    // Stay in 'answered' until the channel opens: ICE checks start right away on this side, but
-    // nothing can connect until the other device has scanned the answer.
+    this.#show();
     this.#setPhase('answered');
     return { result: 'answered' };
   }
 
-  async #onAnswer(info, bytes) {
-    const pc = this.#pc;
-    const key = hex(bytes);
-    this.#seenAnswers.add(key);
-    if (this.#staleAnswers.has(key)) return { result: 'ignored' };
-    if (this.#role === 'answerer' || !pc) return { result: 'ignored' };
-    if (!this.#isOpen(pc)) {
-      // We already applied an answer. A different one means the other device has started a new
-      // attempt (it reloaded, or answered a newer offer), so the answer we applied is stale.
-      // A connection can't take a second answer: put up a fresh offer for them to answer.
-      if (this.#role === 'offerer' && !sameBytes(bytes, this.#appliedAnswer)) {
-        this.#resetAttempt();
-        await this.#makeOffer();
-        return { result: 'restarted' };
-      }
-      return { result: 'ignored' };
+  async #onReply(info, bytes) {
+    const offer = this.#offer;
+    if (!offer?.code) return { result: 'ignored' };
+    if (sameBytes(bytes, offer.reply?.bytes)) return { result: 'duplicate' };
+    // Left on their screen from before one of us started over. (3.4 and earlier don't say.)
+    if (info.replyTo !== null && !offer.ids.has(info.replyTo)) return { result: 'ignored' };
+    if (offer.reply?.scanned) {
+      // A second reply to the same offer: the other device started over, or it's another device.
+      // A connection takes one answer, so give it a fresh offer.
+      await this.#makeOffer();
+      return { result: 'restarted' };
     }
-    this.#role = 'offerer';
-    this.#peerFp = info.fp;
-    this.#appliedAnswer = bytes;
+    if (offer.settled) return { result: 'ignored' };   // already recognised and connecting
     try {
-      await pc.setRemoteDescription({ type: 'answer', sdp: toSDP(info) });
+      await this.#applyReply(offer, { info, bytes, scanned: true });
     } catch (error) {
-      this.#role = null;
-      this.#peerFp = null;
-      this.#appliedAnswer = null;
-      return { result: 'error', error };
+      return this.#link ? { result: 'ignored' } : { result: 'error', error };
     }
-    this.#setPhase('connecting');
-    this.#startSlowTimer();
-    if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') this.#armDtlsWatchdog(pc);
+    if (!this.#link) this.#setPhase('connecting');
     return { result: 'connecting' };
+  }
+
+  // ---------- what the connections report ----------
+
+  #onState(pc) {
+    if (this.#closed) return;
+    const { connectionState: state, iceConnectionState: ice } = pc;
+    const failed = state === 'failed' || state === 'closed' || ice === 'failed';
+    if (pc === this.#link?.pc) {
+      if (failed) this.#ended(`connection ${state === 'closed' ? 'closed' : 'failed'}`);
+      else if (state === 'disconnected' || ice === 'disconnected') this.#setPhase('interrupted');
+      else if (iceUp(pc)) this.#setPhase('connected');
+    } else if (pc === this.#offer?.pc) {
+      if (iceUp(pc) && this.#offer.reply) this.#settle(this.#offer);
+      // Wrong guesses make ICE fail after a while; the offer is still good for a real reply.
+      else if (failed && this.#offer.reply?.scanned) this.#attemptFailed(this.#offer, 'connection failed');
+    } else if (pc === this.#reply?.pc && failed) {
+      this.#attemptFailed(this.#reply, 'connection failed');
+    }
+  }
+
+  #watchChannel(connection, channel) {
+    const early = [];   // what arrives before the app is listening
+    const keep = e => early.push(e.data);
+    channel.addEventListener('message', keep);
+    channel.addEventListener('open', () => {
+      const fp = connection === this.#offer ? connection.reply?.info.fp : connection.fp;
+      if (this.#closed || this.#link || !fp || (connection !== this.#offer && connection !== this.#reply)) return;
+      const use = () => {
+        if (this.#closed || this.#link || channel.readyState !== 'open') return;
+        channel.removeEventListener('message', keep);
+        this.#connected(connection, channel, fp, early);
+      };
+      if (this.#hasBetterRival(connection, fp)) {
+        this.#held = connection;
+        setTimeout(() => { if (this.#held === connection) this.#held = null; use(); }, RIVAL_MS);
+      } else use();
+    });
+    channel.addEventListener('close', () => {
+      if (this.#closed) return;
+      if (channel === this.#link?.channel) this.#ended('the other device disconnected');
+    });
+  }
+
+  // Both devices scanned each other, so a connection may form each way. Both prefer the one offered
+  // by the larger fingerprint; the other is used only if that one doesn't open.
+  #hasBetterRival(connection, fp) {
+    const oursIsPreferred = compareBytes(this.#fp, fp) > 0;
+    if (connection === this.#offer) return !oursIsPreferred && sameBytes(this.#reply?.fp, fp);
+    return oursIsPreferred && sameBytes(this.#offer?.reply?.info.fp, fp);
+  }
+
+  #connected(connection, channel, fp, early) {
+    const role = connection === this.#offer ? 'offerer' : 'answerer';
+    const other = role === 'offerer' ? this.#reply : this.#offer;
+    clearTimeout(connection.timer);
+    clearTimeout(connection.stallTimer);
+    this.#link = { pc: connection.pc, channel, role, fp };
+    this.#offer = this.#reply = this.#held = null;
+    this.#drop(other);
+    this.#failures = 0;
+    this.#setPhase('connected');
+    this.#emit('open', { channel, pc: connection.pc, early });
+  }
+
+  #ended(reason) {
+    this.#drop(this.#link);
+    this.#link = null;
+    this.#setPhase('closed');
+    this.#emit('closed', { reason });
+  }
+
+  #withdrawReply() {
+    this.#drop(this.#reply);
+    this.#reply = null;
+    this.#show();
+    if (this.#offer?.code) this.#setPhase(this.#offer.reply?.scanned ? 'connecting' : 'offering');
+  }
+
+  // Not connected yet: our offer goes (back) on screen, a fresh one if it was the offer that failed.
+  #attemptFailed(connection, reason) {
+    if (this.#closed || this.#link || connection.failed || (connection !== this.#offer && connection !== this.#reply)) return;
+    connection.failed = true;   // ICE and the connection both report it
+    this.#failures++;
+    this.#emit('retry', { reason, failures: this.#failures });
+    if (connection === this.#reply) this.#withdrawReply();
+    else this.#enqueue(() => (connection === this.#offer ? this.#makeOffer() : null));
   }
 }

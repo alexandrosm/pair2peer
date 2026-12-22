@@ -2,7 +2,7 @@
 // characters; codec/link.js turns links into pairing codes).
 
 import jsQR from 'jsqr';
-import { sameBytes } from '../pairing/roles.js';
+import { sameBytes } from '../pairing/bytes.js';
 
 const MAX_SCAN_EDGE = 720;    // frames are scaled down before decoding: faster, still plenty of pixels
 const REPEAT_MS = 1500;       // the same code is reported at most this often

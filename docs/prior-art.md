@@ -132,7 +132,7 @@ problem.
 is the founding paper for what pair2peer does: one device shows the hash of its public key as a 2D
 barcode, another reads it with a camera, and that visual channel authenticates a key exchange with
 no shared context and no authority. Mutual authentication takes two one-way steps, one per
-direction: pair2peer's two-code flow, or one scan each. With a one-way channel only, SiB gets a
+direction: pair2peer's code and reply. With a one-way channel only, SiB gets a
 weaker property it calls *presence*; [Saxena et al.
 (2006)](https://eprint.iacr.org/2006/050) showed how a short comparison upgrades a one-way visual
 channel to mutual authentication. That is the hub case: the phone authenticates the hub from its
@@ -342,8 +342,7 @@ before building anything commercial on this approach; this note is not legal adv
 
 ## Worth borrowing
 
-- **HKDF with domain separation** for derived credentials (QWBP). Adopted for the one-scan answer
-  credentials (one scan each, behind its flag). The offer's derived tier still slices the fingerprint: every 3.x
+- **HKDF with domain separation** for derived credentials (QWBP). Adopted for one scan each in 3.4 and dropped with it. The derived tier still slices the fingerprint: every 3.x
   decoder already rebuilds offers that way, so changing it would need a new format.
 - **A session timeout** for unanswered codes on screens (QWBP uses 30 s), so a stale code can't be
   used much later, and where a hub has a screen or button, an optional pairing window like AirDrop's
@@ -391,7 +390,7 @@ before building anything commercial on this approach; this note is not legal adv
 - **Unverified until DTLS** (KDE Connect, Open Screen): show device names from codes or
   announcements as unverified until the handshake and approval are done, and let nothing
   unauthenticated change pairing state.
-- **Say "two phones"** (Briar's ring test): the one-scan screens should make clear that scanning
+- **Say "two phones"** (Briar's ring test): the screens should make clear that scanning
   happens between two phones, and explain what happened when a third phone joins in.
 - **Signed bundles, any path** (Briar, F-Droid, Kolibri): accept bundles from the hub, another phone,
   a file (a USB stick, an SD card, or something received over AirDrop or Quick Share) or animated

@@ -20,6 +20,8 @@
 //     address   00 192.168/16 +16 | 01 10/8 +24 | 100 172.16/12 +20 | 101 IPv4 +32
 //               110 mDNS uuid.local +128 | 111 IPv6 +128
 //     port      first candidate: 16 bits; later ones: 1 = same as previous, 0 + 16 bits
+//   offer id    answers only, since 3.5: 16 bits, the first candidate port of the offer being answered
+//               (0 if it had none), so a reply left on a screen isn't taken for one to a newer offer
 //   padding     zero bits up to the next byte boundary; nothing after that
 //
 // decode() rejects truncated input, trailing bytes, non-zero padding, port 0, control/whitespace
@@ -185,7 +187,7 @@ function ipv6ToBig(raw) {
   return groups.reduce((acc, g) => (acc << 16n) | BigInt(parseInt(g, 16)), 0n);
 }
 
-export function encodeInfo(info, type, { policy = 'all', includeIPv6 = false, derived = false, sha1 = null } = {}) {
+export function encodeInfo(info, type, { policy = 'all', includeIPv6 = false, derived = false, sha1 = null, replyTo = null } = {}) {
   const w = new BitWriter();
   w.write(type === 'answer' ? 1 : 0, 1);
 
@@ -230,6 +232,7 @@ export function encodeInfo(info, type, { policy = 'all', includeIPv6 = false, de
     prevPort = c.port;
   }
   w.write(0, 1);
+  if (type === 'answer' && replyTo !== null) w.write(replyTo, 16);
   return w.bytes();
 }
 
@@ -289,9 +292,14 @@ export function decode(input) {
     cands.push({ kind, addr, port });
     prevPort = port;
   }
+  // Answers from 3.4 and earlier end here.
+  const replyTo = type === 'answer' && Math.ceil(r.pos / 8) < bytes.length ? r.read(16) : null;
   r.finish();
-  return { type, ufrag, pwd, derived, fpAlg, fp, cands };
+  return { type, ufrag, pwd, derived, fpAlg, fp, cands, replyTo };
 }
+
+/** What an answer to this offer (decoded) carries as its offer id. */
+export const offerId = info => info.cands[0]?.port ?? 0;
 
 // ---------- rebuild SDP (a minimal data-channel template browsers accept) ----------
 

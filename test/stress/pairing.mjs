@@ -5,12 +5,12 @@
 // with scan latency, so it sometimes reads what the screen showed up to LAG_MS ago. Now and then a
 // device reloads in the middle. Every round must connect; the script reports how long it took.
 
-import { startServer, launchBrowser, openApp, sleep } from '../e2e/helpers.mjs';
+import { startServer, launchBrowser, openApp, sleep, BROWSERS } from '../e2e/helpers.mjs';
 
 const ROUNDS = Number(process.argv[2]) || 20;
 const LAG_MS = Number(process.env.LAG_MS) || 300;
 const RELOAD_CHANCE = Number(process.env.RELOAD_CHANCE) || 0.35;   // per round
-const FLAGS = process.env.FLAGS ? `?flags=${process.env.FLAGS}` : '';   // e.g. FLAGS=one-scan
+const AS = BROWSERS[process.env.AS || 'chrome'];   // AS=iphone or AS=strict: see helpers.mjs
 const TIMEOUT_MS = 30000;
 
 const server = await startServer();
@@ -35,11 +35,13 @@ function seenBy(dev) {
 
 try {
   for (let round = 1; round <= ROUNDS; round++) {
-    const a = Object.assign(await openApp(browser, server.url + FLAGS), { history: [] });
-    const b = Object.assign(await openApp(browser, server.url + FLAGS), { history: [] });
+    const a = Object.assign(await openApp(browser, server.url, { as: AS }), { history: [] });
+    const b = Object.assign(await openApp(browser, server.url, { as: AS }), { history: [] });
     const reloadAt = Math.random() < RELOAD_CHANCE ? 50 + Math.random() * 600 : Infinity;
     const who = Math.random() < 0.5 ? a : b;
     const t0 = Date.now();
+    const log = [];   // TRACE=<ms>: print what both devices logged in rounds slower than that
+    for (const [n, d] of [['A', a], ['B', b]]) d.page.on('console', m => log.push(`  ${Date.now() - t0} ${n} ${m.text()}`));
     let reloaded = false;
     let ok = false;
     while (Date.now() - t0 < TIMEOUT_MS) {
@@ -58,6 +60,7 @@ try {
       await sleep(60 + Math.random() * 120);
     }
     const ms = Date.now() - t0;
+    if (process.env.TRACE && ms > Number(process.env.TRACE)) console.log(log.join('\n'));
     results.push({ ok, ms, reloaded });
     console.log(`round ${String(round).padStart(2)}: ${ok ? 'connected' : 'FAILED   '} in ${(ms / 1000).toFixed(1)} s${reloaded ? ' (one device reloaded)' : ''}`);
     await a.context.close();
