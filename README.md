@@ -35,6 +35,7 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
   By default no ICE servers are configured, so the browsers contact nothing but each other.
 - A code is also a link: the second phone needs no app open and no camera permission.
 - Devices remember each other (Settings), so meeting again can take one scan in total.
+- Experiment (`?flags=knock` on both phones, Chrome): one scan the first time too.
 - With no internet at all, a computer can hand the app to phones: `npm run serve`.
 - The connection is encrypted with DTLS, keyed to the fingerprints exchanged in the codes. Both
   screens show a check code derived from those fingerprints.
@@ -75,6 +76,7 @@ test/unit/             Node tests: codec (with golden vectors from 3.0), QR, pai
 test/e2e/              two browser contexts pairing in headless Chrome
 test/stress/           randomized pairing rounds (npm run test:stress)
 lab/v3-codec/          browser experiments behind the codec's design
+lab/knock/             replying through the ports of connectivity checks
 lab/rediscovery/       finding the hub again after DHCP moves it: stand-in hub, search, phone page
 docs/                  protocol, design, roadmap, prior art
 ```
@@ -131,4 +133,5 @@ runs a stand-in hub for phone tests (see [its README](lab/rediscovery/README.md)
 - [Roadmap](docs/roadmap.md): what comes next and what "done" means for it
 - [Prior art](docs/prior-art.md): serverless-webrtc, QWBP, libp2p WebRTC Direct, Matter
 - [Codec lab](lab/v3-codec/README.md): measurements and browser-behaviour experiments
+- [Knock lab](lab/knock/README.md): replying without a second scan
 - [Rediscovery lab](lab/rediscovery/README.md): how fast a phone finds the hub after its address changes

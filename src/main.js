@@ -197,7 +197,7 @@ async function startPairing(note = '') {
   knocked = false;
   const s = session = new PairingSession({
     iceServers: iceServersFor(settings), certificate: known.certificate, useDerivedCreds: canDerive(),
-    knownPeers: () => known.peers.map(p => p.fp),
+    knownPeers: () => known.peers.map(p => p.fp), knock: flags.has('knock'),
   });
   s.addEventListener('code', e => { if (s === session) drawCode(e.detail.bytes, e.detail.kind); });
   s.addEventListener('phase', e => {
@@ -356,6 +356,7 @@ function onMessage(data) {
     if (theirs !== VERSION && theirs !== 'dev' && VERSION !== 'dev') chat.note(`The other device runs pair2peer ${theirs}; this one runs ${VERSION}.`);
     return;
   }
+  if (msg.type === 'knock-proof') return;   // they knocked, but we scanned them after all
   if (chat.receive(msg) || board.receive(msg)) return;
   console.log('Ignoring message of type', msg.type);
 }

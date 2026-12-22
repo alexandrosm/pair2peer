@@ -2,7 +2,7 @@
 
 Where pair2peer is, and the order of the next steps. The why is in [design.md](design.md).
 
-## Now: a solid two-phone pairing app (3.5)
+## Now: a solid two-phone pairing app (3.6)
 
 - Two QR codes, one on each screen, pair two browsers on the same network with no servers involved
   (public STUN only if the user switches it on).
@@ -14,7 +14,8 @@ Where pair2peer is, and the order of the next steps. The why is in [design.md](d
   permission; one rule covers every case (whoever scans a code replies to it); remembered devices reconnect with
   one scan in total ([protocol 1](protocol.md#1-pairing-flow)); `npm run serve` hands out the app
   without internet.
-- Experiments ship on master behind flags (none at the moment), and the browser report (`?test`)
+- Experiments ship on master behind flags (now: [`knock`](protocol.md#13-experiment-one-scan-between-strangers),
+  one scan between strangers), and the browser report (`?test`)
   checks any browser from the live site.
 - Unit tests and two-device browser tests run on every pull request; master deploys only if they pass.
 
@@ -32,7 +33,9 @@ router's internet connection unplugged.
    models](design.md#two-security-models). *Verified*: a live code, and approval by typing
    the new phone's code (never a bare Allow) on the hub's screen or an owner's phone. That code is
    random per connection and sent by the hub, not the check code, which can be forged when only one
-   side has scanned.
+   side has scanned. Chrome is going to stop pages choosing their own ICE credentials, so the hub
+   should learn the browser's the way libp2p's WebRTC Direct v2 does: the phone puts its own
+   password in the ufrag it writes for the hub, and the hub reads it from the first check.
    *Printed*, for a headless hub: a sticker that never expires, carrying a link secret the phone
    proves it knows, with the hub's policy (open with a notice to owners by default, ask, or closed)
    deciding what a scan grants. Printed devices are members only; ownership comes from the owner
@@ -79,7 +82,10 @@ router's internet connection unplugged.
    per device (see the ladder in [design.md](design.md)). A candidate Android rung: a small APK that
    serves the loader through WebViewAssetLoader, shareable phone to phone offline as Briar and
    F-Droid share theirs.
-9. **Cross-browser verification.** Safari (iOS and macOS) and Firefox for: the base flow, the SHA-1
+9. **The knock experiment.** Try it on real phones and routers (the browser report has a check):
+   several hundred sockets may be too much for some, and only Chromium is known to show the ports.
+   Turn it on for everyone, or drop it, on the results.
+10. **Cross-browser verification.** Safari (iOS and macOS) and Firefox for: the base flow, the SHA-1
    and derived-credential tiers, and the rebuilt SDP template. The browser report (`?test`) covers
    most of it from the live site. Add a second browser to CI if a headless one can do WebRTC there.
 
