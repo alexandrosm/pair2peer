@@ -11,7 +11,8 @@
 // ICE connects but DTLS doesn't finish within dtlsWatchdogMs, it starts over with two codes.
 //
 // Events (CustomEvent, details in brackets):
-//   code   { bytes, kind }   a new code to display ('offer' or 'answer')
+//   code   { bytes, kind }   a new code to display ('offer' or 'answer'); an offer is shown again
+//                            with the new address if the device changes networks meanwhile
 //   phase  { phase }         starting | offering | waiting | answered | connecting | connected | interrupted | closed
 //   open   { channel, pc }   the data channel is open
 //   slow   { stage }         still not connected: 'connecting' after the codes were exchanged,
@@ -129,6 +130,8 @@ export class PairingSession extends EventTarget {
   #slowTimer = null;
   #dtlsTimer = null;
   #patienceTimer = null;
+  #offerPc = null;    // the connection whose offer is on screen, once published
+  #offerDerived = false;
   #oneScan = false;   // the current attempt is a one-scan attempt (no answer code shown)
   #queue = Promise.resolve();
   #closed = false;
@@ -247,6 +250,7 @@ export class PairingSession extends EventTarget {
     const pc = new RTCPeerConnection(config);
     pc.addEventListener('connectionstatechange', () => this.#onConnectionState(pc));
     pc.addEventListener('iceconnectionstatechange', () => this.#onIceConnectionState(pc));
+    pc.addEventListener('icecandidate', e => { if (e.candidate) this.#onLateCandidate(pc); });
     return pc;
   }
 
@@ -256,6 +260,7 @@ export class PairingSession extends EventTarget {
     this.#oneScan = false;
     const pc = this.#pc;
     this.#pc = null;
+    this.#offerPc = null;
     this.#channel = null;
     if (!pc) return;
     pc.close();
@@ -268,6 +273,17 @@ export class PairingSession extends EventTarget {
     this.#fp = parseSDP(pc.localDescription.sdp).fp;
     if (!this.#myFps.some(fp => sameBytes(fp, this.#fp))) this.#myFps.push(this.#fp);
     this.#emit('code', { bytes, kind });
+  }
+
+  // An address found after our offer went on screen: the phone changed networks (Chrome gathers
+  // again when it does), or gathering was slow. Without it the code points at an address that no
+  // longer exists, and one scan each has no second code to correct it. Same connection, same
+  // credentials, so whoever already scanned or copied the earlier code can still use it.
+  #onLateCandidate(pc) {
+    if (this.#closed || pc !== this.#pc || pc !== this.#offerPc) return;
+    if (this.#phase !== 'offering' && this.#phase !== 'waiting') return;
+    const bytes = encodeSDP(pc.localDescription.sdp, 'offer', { derived: this.#offerDerived });
+    if (!sameBytes(bytes, this.#code)) this.#publish(bytes, 'offer', pc);
   }
 
   #shouldUseDerived() {
@@ -380,6 +396,8 @@ export class PairingSession extends EventTarget {
       throw err;
     }
     if (this.#closed || pc !== this.#pc || !pc.localDescription?.sdp) return;
+    this.#offerPc = pc;
+    this.#offerDerived = derived;
     this.#publish(encodeSDP(pc.localDescription.sdp, 'offer', { derived }), 'offer', pc);
     this.#setPhase('offering');
   }

@@ -235,7 +235,7 @@ function onOpen({ channel, pc }) {
   const theirs = session.peerFingerprint;
   if (globalThis.crypto?.subtle && mine && theirs) {
     checkCode(mine, theirs).then(code => { if (connection?.channel === channel) $('check-code').textContent = code; });
-  }
+  } else $('check-code').textContent = 'needs https';
   setTimeout(refreshDetails, 500);
 }
 
