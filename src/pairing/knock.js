@@ -1,4 +1,4 @@
-// Knocking: sending a reply without a second scan. Experiment 'knock'; see docs/protocol.md.
+// Knocking: sending a reply without a second scan. See docs/protocol.md.
 //
 // When a phone sends connectivity checks to an offer, the page showing that offer sees the port each
 // check came from, even though it hasn't been told who is there. So the phone that scanned opens

@@ -274,7 +274,7 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
   });
 
   // After the camera, so that addresses aren't hidden: this is how a phone that scans has it.
-  await section('Pairing with one scan (experiment)', async () => {
+  await section('Pairing with one scan', async () => {
     const [mark, detail] = await knockCheck();
     add(mark, 'A reply sent by knocking', detail);
   });

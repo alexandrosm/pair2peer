@@ -1,4 +1,4 @@
-// The app itself with the knock experiment on, between two separate network stacks, in a Chrome that
+// The app itself, between two separate network stacks, in a Chrome that
 // refuses changed ICE credentials (--today: one that allows them). One scan per round, by B.
 //
 //   npm run build && sudo node lab/knock/app.mjs [--rounds 10] [--today]
@@ -28,7 +28,7 @@ async function phones(loss, slow) {   // two network stacks joined by a cable, o
     const browser = await puppeteer.launch({ executablePath: wrapper, pipe: true, args: ['--headless=new', '--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...flags] });
     const page = await browser.newPage();
     if (slow > 1) await page.emulateCPUThrottling(slow);
-    await page.goto(`${url}?flags=knock`);
+    await page.goto(url);
     await page.waitForFunction(() => window.pair2peer?.code?.length > 0);
     out.push({ page, browser });
   }

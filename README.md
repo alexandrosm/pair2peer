@@ -6,13 +6,14 @@ internet beyond loading the app once.
 
 **Try it:** open <https://alexandrosm.github.io/pair2peer/> on one phone, with another on the same Wi-Fi.
 
-1. Point the second phone's normal camera at the code and open the link, then let the first phone
-   scan the second one's screen. Or, with the app open on both, hold the screens facing each other.
+1. Point the second phone's normal camera at the code and open the link. Or, with the app open on
+   both, scan one with the other.
 2. A moment later both screens flash green (you'll see it on the other phone), then show
    **Connected** and the same check code (like `7KQ-M2D`).
 3. Chat or draw: everything goes straight from one device to the other.
 
-Phones that have met before usually need only the first scan.
+If nothing happens within a few seconds, let the first phone scan the second one's screen too. That
+is also how it works when the first phone isn't running Chrome or another Chromium browser.
 
 No camera on one side? Open **Can't scan?** to copy your code and paste theirs. After the first
 visit the app works with no internet at all.
@@ -31,11 +32,11 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 
 ## What works today
 
-- Two browsers on the same network pair with two QR codes and talk over a WebRTC data channel.
+- Two browsers on the same network pair with one scan, or two where one isn't enough, and talk over a WebRTC data channel.
   By default no ICE servers are configured, so the browsers contact nothing but each other.
 - A code is also a link: the second phone needs no app open and no camera permission.
-- Devices remember each other (Settings), so meeting again can take one scan in total.
-- Experiment (`?flags=knock` on both phones, Chrome): one scan the first time too.
+- *Settings → Both phones must scan* keeps out anyone who merely saw your code.
+- Devices remember each other (Settings).
 - With no internet at all, a computer can hand the app to phones: `npm run serve`.
 - The connection is encrypted with DTLS, keyed to the fingerprints exchanged in the codes. Both
   screens show a check code derived from those fingerprints.
@@ -50,13 +51,14 @@ Limits, for now:
 - **Browsers.** Automated tests run in Chrome. The app uses only standard APIs (WebRTC,
   `getUserMedia`, service workers), but Safari and Firefox have not been verified for this version.
 - **At least one scan.** Browsers can't listen for each other, so reconnecting still takes a scan,
-  though usually one instead of two. Being recognised works in Chrome only so far.
+  though usually just one.
 - **Secure page.** Browsers allow the camera only on HTTPS or localhost pages.
 
 ## How it works
 
 Each device shows an offer of 40 to 60 bytes, as a link in a QR code. Whoever scans it
-shows a reply, the first device scans that, and WebRTC connects. It works in either order, and if
+shows a reply and also sends it over the network, hidden in the ports it connects from. If that
+doesn't get through, the first device scans it. Then WebRTC connects. It works in either order, and if
 both scan at once they agree on one of the two connections. The format is specified in [docs/protocol.md](docs/protocol.md), with sizes, validation
 rules and its history (72 → 58 bytes in the latest revision).
 

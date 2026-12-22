@@ -9,7 +9,7 @@ import { startServer, launchBrowser, openApp, sleep, BROWSERS } from './helpers.
 import { decode } from '../../src/codec/sdp-codec-v3.js';
 
 const PAIRS = [['chrome', 'chrome'], ['iphone', 'chrome'], ['iphone', 'iphone'], ['strict', 'strict'], ['strict', 'chrome']];
-const openPair = ([x, y]) => Promise.all([x, y].map(b => openApp(browser, server.url, { as: BROWSERS[b] })));
+const openPair = ([x, y], bothScan = true) => Promise.all([x, y].map(b => openApp(browser, server.url, { as: BROWSERS[b], bothScan })));
 
 let server;
 let browser;
@@ -118,9 +118,9 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
   await b.context.close();
 });
 
-for (const pair of PAIRS) test(`pairing recovers when the other device reloads halfway through (${pair})`, async () => {
+for (const pair of PAIRS) for (const bothScan of [true, false]) test(`pairing recovers when the other device reloads halfway through (${pair}, ${bothScan ? 'two scans' : 'one scan'})`, async () => {
   for (let round = 0; round < 3; round++) {
-    const [a, b] = await openPair(pair);
+    const [a, b] = await openPair(pair, bothScan);
     // one exchange: one of them has now answered (or is waiting for an answer)
     const [sa, sb] = await Promise.all([state(a), state(b)]);
     await Promise.all([a.page.evaluate(c => pair2peer.accept(c), sb.code), b.page.evaluate(c => pair2peer.accept(c), sa.code)]);
@@ -134,9 +134,9 @@ for (const pair of PAIRS) test(`pairing recovers when the other device reloads h
   }
 });
 
-for (const pair of PAIRS) test(`pairing recovers when a phone reloads after replying, before its reply is scanned (${pair})`, async () => {
+for (const pair of PAIRS) for (const bothScan of [true, false]) test(`pairing recovers when a phone reloads after replying, before its reply is scanned (${pair}, ${bothScan ? 'two scans' : 'one scan'})`, async () => {
   for (let round = 0; round < 3; round++) {
-    const [a, b] = await openPair(pair);
+    const [a, b] = await openPair(pair, bothScan);
     await b.page.evaluate(c => pair2peer.accept(c), (await state(a)).code);
     await sleep(150);   // its connectivity checks reach the other phone first
     await b.page.reload({ waitUntil: 'load' });
@@ -202,8 +202,8 @@ test('the second scan can come much later', async () => {
 });
 
 test('pairing by copy and paste, without cameras', async () => {
-  const a = await openApp(browser, server.url);
-  const b = await openApp(browser, server.url);
+  const a = await openApp(browser, server.url, { bothScan: true });
+  const b = await openApp(browser, server.url, { bothScan: true });
   for (const dev of [a, b]) await dev.page.click('#no-camera summary');   // open "Can't scan?"
   const paste = async (from, to) => {
     if ((await state(to)).connected) return;

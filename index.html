@@ -134,6 +134,11 @@
       <details id="settings" class="panel">
         <summary>Settings</summary>
         <label class="toggle">
+          <input type="checkbox" id="both-scan">
+          <span>Both phones must scan</span>
+        </label>
+        <p class="fine">Normally one scan connects two phones on the same Wi-Fi. With this on, whoever scans your code gets in only after you scan theirs too. Useful where strangers share the Wi-Fi and might see your screen.</p>
+        <label class="toggle">
           <input type="checkbox" id="public-stun">
           <span>Allow pairing across networks</span>
         </label>
@@ -142,7 +147,7 @@
           <input type="checkbox" id="remember">
           <span>Remember devices I pair with</span>
         </label>
-        <p class="fine">Next time, scanning one screen can be enough. Kept only on this device. Turning it off forgets them all.</p>
+        <p class="fine">You'll see when you meet one again. Kept only on this device. Turning it off forgets them all.</p>
         <ul id="peers" class="peers"></ul>
         <button id="forget-all" type="button" class="secondary" hidden>Forget all</button>
       </details>

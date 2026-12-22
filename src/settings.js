@@ -4,6 +4,7 @@ const KEY = 'pair2peer.settings';
 const DEFAULTS = Object.freeze({
   publicStun: false,     // off: nothing but the two devices is involved in a connection
   facing: 'user',        // front camera: the phones face each other
+  bothScan: false,       // on: whoever scans us must be scanned too, instead of getting in by knocking
   remember: true,        // keep our identity and the devices we pair with (pairing/identity.js)
 });
 

@@ -1,5 +1,5 @@
-// The 'knock' experiment: a stranger's phone needs one scan too, also in a browser that no longer
-// lets pages choose their own ICE credentials.
+// One scan connects two strangers' phones, also in a browser that no longer lets pages choose their
+// own ICE credentials.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,9 +15,9 @@ const connected = (dev, timeout = 8000) => dev.page.waitForFunction(() => pair2p
 const peer = dev => dev.page.waitForFunction(() => pair2peer.peers[0]?.fp, { timeout: 3000 }).then(h => h.jsonValue());
 
 for (const [name, args] of [['Chrome', []], ['Chrome without credential rewriting', ['--force-fieldtrials=WebRTC-NoSdpMangleUfrag/Enabled/']]]) {
-  test(`knocking in ${name}`, async t => {
+  test(`one scan in ${name}`, async t => {
     const browser = await launchBrowser(args);
-    const open = (query = '?flags=knock', opts) => openApp(browser, server.url + query, opts);
+    const open = (query = '', opts) => openApp(browser, server.url + query, opts);
     const close = (...devs) => Promise.all(devs.map(d => d.context.close()));
     try {
       await t.test('two strangers connect after one scan, and know each other afterwards', async () => {
@@ -38,7 +38,7 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
       await t.test('a phone that opens the link needs no scan back', async () => {
         const a = await open();
         const hash = await a.page.evaluate(() => new URL(pair2peer.link).hash);
-        const b = await open(`?flags=knock${hash}`);
+        const b = await open(hash);
         await Promise.all([connected(a, 15000), connected(b, 15000)]);
         await close(a, b);
       });
@@ -55,9 +55,9 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
         }
       });
 
-      await t.test('with the experiment on one side only, the second scan works as always', async () => {
-        for (const [qa, qb] of [['?flags=none', '?flags=knock'], ['?flags=knock', '?flags=none']]) {
-          const [a, b] = [await open(qa), await open(qb)];
+      await t.test('with two scans required on either side, the second scan is needed and works', async () => {
+        for (const [qa, qb] of [[true, false], [false, true]]) {
+          const [a, b] = [await open('', { bothScan: qa }), await open('', { bothScan: qb })];
           await accept(b, await code(a));
           await sleep(1500);
           assert.equal(await a.page.evaluate(() => pair2peer.connected), false);
@@ -83,7 +83,7 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
 
       await t.test('someone who knocks without having read the code is turned away', async () => {
         const a = await open();
-        const b = await open('?flags=knock', { as: page => page.evaluateOnNewDocument(() => {
+        const b = await open('', { as: page => page.evaluateOnNewDocument(() => {
           // Spoils only the proof, which is the long one.
           const sign = SubtleCrypto.prototype.sign;
           SubtleCrypto.prototype.sign = async function (...args) { const mac = new Uint8Array(await sign.apply(this, args)); if (args[2].length > 60) mac[0] ^= 1; return mac.buffer; };
@@ -97,3 +97,22 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
     } finally { await browser.close(); }
   });
 }
+
+test('“Both phones must scan” is a setting, off by default and kept', async () => {
+  const browser = await launchBrowser();
+  try {
+    const [a, b] = [await openApp(browser, server.url), await openApp(browser, server.url)];
+    assert.equal(await a.page.$eval('#both-scan', el => el.checked), false);
+    const before = await code(a);
+    await a.page.evaluate(() => document.getElementById('both-scan').click());
+    await a.page.waitForFunction(old => pair2peer.phase === 'offering' && String(Array.from(pair2peer.code)) !== old, { timeout: 5000 }, String(before));
+    await a.page.reload({ waitUntil: 'load' });
+    await a.page.waitForFunction(() => window.pair2peer?.phase === 'offering', { timeout: 15000 });
+    assert.equal(await a.page.$eval('#both-scan', el => el.checked), true);
+    await accept(b, await code(a));
+    await sleep(1500);
+    assert.equal(await a.page.evaluate(() => pair2peer.connected), false);
+    await accept(a, await code(b));
+    await Promise.all([connected(a), connected(b)]);
+  } finally { await browser.close(); }
+});

@@ -2,9 +2,10 @@
 
 Where pair2peer is, and the order of the next steps. The why is in [design.md](design.md).
 
-## Now: a solid two-phone pairing app (3.6)
+## Now: a solid two-phone pairing app (3.8)
 
-- Two QR codes, one on each screen, pair two browsers on the same network with no servers involved
+- One scan pairs two browsers on the same network (a second one is the backup),
+  with no servers involved
   (public STUN only if the user switches it on).
 - The codec is specified, validated, and byte-compatible with 3.0; codes from future formats are
   recognised (see [protocol](protocol.md)).
@@ -14,8 +15,7 @@ Where pair2peer is, and the order of the next steps. The why is in [design.md](d
   permission; one rule covers every case (whoever scans a code replies to it); remembered devices reconnect with
   one scan in total ([protocol 1](protocol.md#1-pairing-flow)); `npm run serve` hands out the app
   without internet.
-- Experiments ship on master behind flags (now: [`knock`](protocol.md#13-experiment-one-scan-between-strangers),
-  one scan between strangers), and the browser report (`?test`)
+- Experiments ship on master behind flags (none at the moment), and the browser report (`?test`)
   checks any browser from the live site.
 - Unit tests and two-device browser tests run on every pull request; master deploys only if they pass.
 
@@ -82,9 +82,8 @@ router's internet connection unplugged.
    per device (see the ladder in [design.md](design.md)). A candidate Android rung: a small APK that
    serves the loader through WebViewAssetLoader, shareable phone to phone offline as Briar and
    F-Droid share theirs.
-9. **The knock experiment.** Try it on real phones and routers (the browser report has a check):
-   several hundred sockets may be too much for some, and only Chromium is known to show the ports.
-   Turn it on for everyone, or drop it, on the results.
+9. **One scan everywhere.** It needs Chromium on the side showing the code. Find out whether Safari and
+   Firefox show the ports of incoming checks too (the browser report has a check).
 10. **Cross-browser verification.** Safari (iOS and macOS) and Firefox for: the base flow, the SHA-1
    and derived-credential tiers, and the rebuilt SDP template. The browser report (`?test`) covers
    most of it from the live site. Add a second browser to CI if a headless one can do WebRTC there.

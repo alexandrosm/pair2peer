@@ -5,7 +5,22 @@ import jsQR from 'jsqr';
 import { sameBytes } from '../pairing/bytes.js';
 
 const MAX_SCAN_EDGE = 720;    // frames are scaled down before decoding: faster, still plenty of pixels
+const POLL_MS = 150;
 const REPEAT_MS = 1500;       // the same code is reported at most this often
+
+// Lying on a table, there is nothing new to find: once the picture has stood still for a while, only
+// check whether it moves, and decode a frame now and then to be sure.
+const STILL_AFTER_MS = 10000;
+const STILL_EVERY = 8;        // frames
+const THUMB = { width: 32, height: 24 };
+const MOVED = 6;              // average difference in brightness, of 255
+
+/** Average difference in brightness between two RGBA pictures of the same size. */
+export function difference(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 4) sum += Math.abs(a[i] + a[i + 1] + a[i + 2] - b[i] - b[i + 1] - b[i + 2]);
+  return sum / 3 / (a.length / 4);
+}
 
 export function invert(rgba) {
   for (let i = 0; i < rgba.length; i += 4) {
@@ -25,6 +40,9 @@ export class Scanner {
   #ctx = null;
   #frame = 0;
   #last = null;
+  #thumb = null;       // context of the small copy
+  #seen = null;        // its pixels when the picture last moved
+  #movedAt = 0;
   #lastAt = 0;
   #startId = 0;
 
@@ -93,7 +111,7 @@ export class Scanner {
     if (!this.#stream) return;
     const v = this.#video;
     let found = false;
-    if (v.readyState >= v.HAVE_CURRENT_DATA && v.videoWidth && v.videoHeight) {
+    if (v.readyState >= v.HAVE_CURRENT_DATA && v.videoWidth && v.videoHeight && this.#worthALook(v)) {
       const scale = Math.min(1, MAX_SCAN_EDGE / Math.max(v.videoWidth, v.videoHeight));
       const w = Math.round(v.videoWidth * scale);
       const h = Math.round(v.videoHeight * scale);
@@ -104,16 +122,30 @@ export class Scanner {
       if (this.#canvas.width !== w || this.#canvas.height !== h) Object.assign(this.#canvas, { width: w, height: h });
       this.#ctx.drawImage(v, 0, 0, w, h);
       const { data } = this.#ctx.getImageData(0, 0, w, h);
-      // Every other frame, look for light-on-dark codes (what pair2peer 3.0 showed). Inverting the
+      // Now and then, look for light-on-dark codes (3.0 showed them, and some dark modes make them). Inverting the
       // pixels here is cheaper than jsQR's 'attemptBoth', and its 'onlyInvert' is broken in 1.4.0.
-      if (this.#frame++ % 2) invert(data);
+      if (this.#frame % 4 === 3) invert(data);
       const code = jsQR(data, w, h, { inversionAttempts: 'dontInvert' });
       if (code?.binaryData?.length) {
         found = true;
         this.#report(Uint8Array.from(code.binaryData));
       }
     }
-    this.#schedule(found ? 100 : 150);
+    this.#frame++;
+    this.#schedule(found ? 100 : POLL_MS);
+  }
+
+  #worthALook(video) {
+    this.#thumb ??= Object.assign(document.createElement('canvas'), THUMB).getContext('2d', { willReadFrequently: true });
+    this.#thumb.drawImage(video, 0, 0, THUMB.width, THUMB.height);
+    const { data } = this.#thumb.getImageData(0, 0, THUMB.width, THUMB.height);
+    const now = Date.now();
+    if (!this.#seen || difference(data, this.#seen) > MOVED) {
+      this.#seen = data;
+      this.#movedAt = now;
+    }
+    // An odd number, so that both kinds of code get their turn.
+    return now - this.#movedAt < STILL_AFTER_MS || this.#frame % (STILL_EVERY + 1) === 0;
   }
 
   #report(bytes) {
