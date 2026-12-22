@@ -49,6 +49,83 @@ answer, and the server (ICE-lite) learns the browser's credentials from the STUN
 run a Noise handshake for libp2p identity. This is the model for pair2peer's planned hub peer: a
 browser connecting to a fixed device from one QR code. It doesn't cover browser-to-browser.
 
+## Same problem, other stacks
+
+### Briar's QR code protocol (BQP)
+
+[Briar](https://briarproject.org/) adds contacts only in person, by scanning QR codes from each
+other's screens. In [BQP](https://code.briarproject.org/briar/briar-spec/-/blob/master/protocols/BQP.md)
+each phone's code holds a hash of a fresh public key and the details for reaching the phone over
+short-range transports (Bluetooth, the LAN); the phones scan each other, connect over whatever
+works, exchange the keys and check them against the hashes. Structurally that is pair2peer's
+symmetric flow, a key hash plus addresses in each code, with native transports instead of WebRTC.
+Two things from its history are worth knowing. Its author went back to a compact encoding of the
+transport details and called the switch to a generic one a mistake. And an early usability test
+failed because three testers scanned in a ring, A scanned B, B scanned C and C scanned A
+([issue 348](https://code.briarproject.org/briar/briar/issues/348)): mutual scanning has to say
+plainly that it happens between two phones.
+
+### KDE Connect
+
+[KDE Connect](https://userbase.kde.org/KDEConnect) (and GNOME's GSConnect) links phones and
+computers with native apps. Each device keeps a long-lived self-signed certificate named after its
+device ID, and pairing shows a verification key, a SHA-256 over both devices' public keys, for the
+users to compare: the same construction as pair2peer's check code. Its discovery is the cautionary
+part. Devices announce themselves by UDP broadcast, which [many networks
+block](https://tharjun.github.io/2019/07/27/kde_connect_mdns_nuremberg_megaspring_part_2.html); mDNS
+came later, [funded by NLnet](https://planet.kde.org/albert-vaca-cintora-2023-04-11-the-road-to-kde-connect-2-0);
+and a [recent regression](https://bugs.kde.org/show_bug.cgi?id=516214) left discovery working only
+on a phone's hotspot. The announcements aren't authenticated, and that has been exploited: a
+[spoofed device name](https://dbugs.ptsecurity.com/vulnerability/PT-2020-22816) to confuse users
+into accepting a pairing, and a [crafted broadcast](https://dbugs.ptsecurity.com/vulnerability/PT-2025-49196)
+that unpaired paired devices (fixed in 1.33.0). One more bug shows the cost of cached identity:
+after a peer changed its certificate, the verification key shown was computed from the old one
+([bug 501352](https://bugs.kde.org/show_bug.cgi?id=501352)).
+
+### Open Screen Protocol, and the Local Peer-to-Peer API
+
+The W3C Second Screen Working Group's [Open Screen Network
+Protocol](https://www.w3.org/TR/openscreen-network/) (a Working Draft) is the standards-track cousin
+of pair2peer's hub design, written for browsers, TVs and speakers. Devices announce themselves over
+mDNS with the SHA-256 fingerprint of their certificate's public key in the TXT record, connect over
+QUIC with self-signed certificates checked against that fingerprint, then authenticate with SPAKE2
+and a short one-time code: 20 bits by default, as digits or a QR code, shown by whichever device
+finds typing harder and entered on the other. Trust comes from the fingerprint plus the code, never
+from a CA, and devices may remember whom they have authenticated. A random token in the TXT record
+stops anyone off the LAN from starting authentication, failures back off, and the user has to enter
+the code, so it can't be clicked through.
+
+The WICG's [Local Peer-to-Peer API](https://wicg.github.io/local-peer-to-peer/) would expose this to
+web pages: Open Screen's mutual authentication underneath, data channels and WebTransport on top. It
+is a Community Group draft; its TAG review (February 2024) mentioned prototyping in Chromium. A W3C
+session on HTTPS for local networks (September 2024) noted that the community group on that subject
+had closed the year before for lack of browser involvement. Until one of these ships, QR codes
+carrying DTLS fingerprints are how a web page gets an authenticated LAN connection.
+
+### WebWormhole: Magic Wormhole over WebRTC
+
+[WebWormhole](https://github.com/saljam/webwormhole) applies Magic Wormhole's model to WebRTC. One
+side gets a short one-time code such as `east-pep-aloe`; both run a PAKE (CPace) with it through a
+signalling server, and the resulting key protects the offer and answer, which carry the DTLS
+fingerprints, so the server can't swap them. That is the camera-less pairing pair2peer lacks: a
+short typed code is safe because every guess costs a live exchange. Its README is also frank about
+the web's weak spot: the server never sees the data, but a compromised webwormhole.io could serve
+malicious client code, so the project also ships a command-line tool and a browser extension that
+loads no remote code. pair2peer's frozen loader and signed bundles are its answer to the same
+problem.
+
+### At a glance
+
+| | finding the other device | first trust | transport | runs as | infrastructure |
+|---|---|---|---|---|---|
+| pair2peer | the code carries addresses; an ICE search finds the hub | fingerprints in QR codes, check code | WebRTC data channel | web app | an HTTPS host, once per phone |
+| KDE Connect | UDP broadcast, mDNS | verification key, compared | TLS over TCP | native apps | none |
+| LocalSend | multicast UDP, HTTP subnet scan | certificate fingerprint | HTTPS | native apps | none |
+| Briar (BQP) | the code carries Bluetooth and LAN details | key hashes in mutual QR scans | Bluetooth, Wi-Fi, Tor | native apps | none; the app can be shared offline |
+| Open Screen | mDNS, fingerprint in TXT | SPAKE2 with a short code | QUIC, TLS 1.3 | browsers and devices | none |
+| WebWormhole | signalling server | PAKE over a short code | WebRTC | web, CLI | signalling server, optional relay |
+| PairDrop | its server groups devices by public IP | 6-digit code or QR, remembered | WebRTC, TURN, WebSocket fallback | web app | signalling server, TURN |
+
 ## Pairing research
 
 **Seeing-Is-Believing** (McCune, Perrig and Reiter, [IEEE S&P 2005](https://doi.org/10.1109/SP.2005.19))
@@ -59,8 +136,10 @@ direction: pair2peer's two-code flow, or one scan each. With a one-way channel o
 weaker property it calls *presence*; [Saxena et al.
 (2006)](https://eprint.iacr.org/2006/050) showed how a short comparison upgrades a one-way visual
 channel to mutual authentication. That is the hub case: the phone authenticates the hub from its
-code or sticker, and the check code shown on both screens, doubling as device approval, lets the
-hub authenticate the phone.
+code or sticker, and a random approval code, shown by the phone and typed
+on the hub, lets the hub authenticate the phone. A headless hub has no screen for that, so its printed code carries a
+secret as well, and proving knowledge of it is what lets the hub accept the phone: the model of
+Matter's printed setup code (the printed model in [design](design.md#the-printed-model)).
 
 ## Trust bootstrapping with codes
 
@@ -90,6 +169,27 @@ hub authenticate the phone.
   notifications ended December 2018. A reminder not to depend on discovery features browsers may
   drop.
 
+## Approving devices
+
+- **[Tailnet Lock](https://tailscale.com/kb/1226/tailnet-lock)** (Tailscale). A new device's key
+  must be signed by a trusted signing device, and every peer checks that signature before it
+  connects, so even Tailscale's coordination server can't slip a device in. Enabling it requires at
+  least two signing devices and prints disablement secrets once; a phone can sign by scanning a QR
+  code. The household version for pair2peer: the hub and one more device sign each approved phone's
+  fingerprint, phones accept each other on that signature, and losing the hub doesn't lock everyone
+  out.
+- **[Number matching](https://learn.microsoft.com/entra/identity/authentication/how-to-mfa-number-match)**
+  (Microsoft Authenticator). Attackers holding stolen passwords sent floods of push requests until
+  people tapped Approve to make them stop ("MFA fatigue"), so since May 2023 every Authenticator
+  push approval requires typing the number shown on the sign-in screen. Open Screen requires the same:
+  the user enters the code rather than confirming it. A prompt saying "Pixel 8 wants to join, code
+  4F7Q: Allow?" invites the same reflex, on the hub's screen or on an owner's phone approving for a
+  headless hub; typing the code doesn't.
+- **Apple's Quick Start.** People set up a new iPhone by holding the old one over it and centering
+  an animation in the camera view, with an "Authenticate Manually" path when the camera can't be
+  used. Evidence that "point this phone at the other screen" works for anyone, and that a manual
+  path is expected.
+
 ## Local sharing and peer identity
 
 - **[PairDrop](https://github.com/schlagmichdoch/PairDrop)** (browser, WebRTC, no install). The UX
@@ -117,6 +217,93 @@ hub authenticate the phone.
   verified as they arrive) and `reach` (away from home). Browsers' WebCrypto has SHA-256, not
   BLAKE3, so pair2peer would hash per chunk.
 
+## Getting the app onto a phone without the internet
+
+- **Briar's "Share this app offline"** ([1.4](https://briarproject.org/news/2021-briar-1.4-released/),
+  November 2021). One phone opens a local hotspot and serves a small web page from which another
+  phone downloads the app. Briar can also carry messages on SD cards and USB sticks.
+- **[F-Droid Nearby](https://f-droid.org/en/2019/06/20/two-new-ways-to-get-apps-nearby-without-internet.html)**
+  (v1.7, 2019). Swap apps over a hotspot one phone opens, or install from repositories on SD cards
+  and USB drives. Repositories are verified by their signing key, and a repository link can carry
+  that key's fingerprint (`…/repo?fingerprint=…`): the address and the trust travel together, as in
+  pair2peer's codes.
+- **[Kolibri](https://www.learningequality.org/kolibri/)** (Learning Equality). Download content
+  once onto a "seeded" device where there is internet, then spread it and its updates peer to peer
+  over a local network, or carry it on USB drives. Its sync engine,
+  [Morango](https://morango.readthedocs.io/en/latest/overview/index.html), syncs subsets of data
+  directly between devices with integrity protection: the closest deployed model for hubs syncing
+  with each other and phones relaying bundles.
+- **Kiwix Hotspot and Internet-in-a-Box.** A Raspberry Pi opens its own Wi-Fi with a captive portal
+  and serves offline Wikipedia over plain HTTP (`http://goto.kiwix.hotspot`, `http://box.lan`), and
+  Kiwix's FAQ has to tell people to type `http://` rather than `https`. Fine for reading; in
+  pair2peer's terms it is rung 4 (no camera, offline cache or install).
+- **[Isolated Web Apps](https://developer.chrome.com/docs/iwa/introduction)** (Chrome). The app is a
+  signed web bundle, its origin (`isolated-app://…`) belongs to the signing key rather than a
+  domain, the key can stay offline, and bundles can be shared and installed offline: the web
+  platform's own answer to rung 1. For now only on Chrome Enterprise managed ChromeOS and for select
+  partners.
+
+The native apps above can be handed from phone to phone with no internet because an APK can be
+sideloaded. A web app can't be, because its origin must be HTTPS, which is why rung 1 needs the
+internet once per phone. On Android, a small APK that serves the loader from its own files at
+`https://appassets.androidplatform.net` (Jetpack's
+[WebViewAssetLoader](https://developer.android.com/reference/androidx/webkit/WebViewAssetLoader))
+would be a secure context with no internet at all, and could itself be shared over a hotspot the way
+Briar and F-Droid do it. iPhones have no equivalent. Content is easier: once bundles are signed, any
+path will do.
+
+## HTTPS on the LAN: the roads not taken
+
+- **Plex's `plex.direct`** ([secure connections](https://support.plex.tv/articles/206225077-how-to-use-secure-server-connections/)).
+  Each server gets a certificate for its own subdomain, and clients reach it through a public name
+  that resolves to the server's LAN address. Routers with DNS rebinding protection block exactly
+  that (an outside name pointing inside), so users must add an exception for `plex.direct`, or go
+  without secure local connections when the router has no such setting.
+- **Shrinking certificate lifetimes.** CA/Browser Forum ballot
+  [SC-081v3](https://cabforum.org/2025/04/11/ballot-sc081v3-introduce-schedule-of-reducing-validity-and-data-reuse-periods/)
+  (April 2025) caps publicly trusted certificates at 200 days from 15 March 2026, 100 days from
+  15 March 2027 and 47 days from 15 March 2029, by which time domain validation can be reused for
+  only 10 days. A hub meant to work through weeks without internet can't keep a public certificate
+  valid.
+- **Start9's own CA** ([StartOS](https://docs.start9.com/start-os/trust-ca.html)). The server signs
+  its own certificates, and every client device must trust its root, one by one: on an iPhone that
+  is a profile download, three Install taps and a full-trust switch, and Firefox keeps a store of
+  its own. A [forum thread](https://community.start9.com/t/enable-trusted-certificate-on-iphone-ios-version-26-5-2/5411)
+  about iOS 26.5 shows how brittle the flow is (the certificate was rejected during install, which
+  turned out to be Safari's download flow). This is pair2peer's rung 3, priced.
+- **Home Assistant over plain HTTP.** Browsers block the microphone on an insecure origin, even on
+  the home network, so its voice assistant doesn't work in a browser until users [set up
+  HTTPS](https://community.home-assistant.io/t/beginners-guide-to-https-on-haos/596597), for example
+  with a public domain that a local DNS server points at the hub.
+
+## Native peer-to-peer, for comparison
+
+- **Quick Share and AirDrop** ([November 2025](https://blog.google/security/android-quick-share-support-for-airdrop-security/)).
+  Pixel 10 phones send to and receive from iPhones, iPads and Macs directly, while the Apple device
+  is in AirDrop's "Everyone for 10 minutes" mode; Google wrote the interoperability layer in Rust.
+  Discoverability that switches itself off after a few minutes is now the norm, and cross-platform
+  phone-to-phone files are becoming an operating-system feature: one more path for signed bundles.
+- **Wi-Fi Aware on iPhone** ([iOS 26](https://developer.apple.com/documentation/wifiaware)). The
+  standard counterpart of the link behind AirDrop, open to App Store apps on iPhone 12 and later:
+  direct connections with no access point, internet or server, including to Android devices.
+  Apple added it under the EU's interoperability requirements, and apps need an entitlement. A
+  native pair2peer could connect phones that share no network at all; a web page can't, unless
+  something like the Local Peer-to-Peer API ships.
+
+## Two more channels
+
+- **[Trystero](https://github.com/dmotz/trystero)** matches WebRTC peers through networks that
+  already exist (Nostr relays by default; also BitTorrent trackers, MQTT brokers, IPFS, Supabase,
+  Firebase or a self-hosted relay); only the session descriptions pass through them, and app data
+  goes directly between peers. pair2peer needs nothing like it at home, but for `reach` it shows
+  where the hub's signed address records could live: on public relays, which need no trust because
+  phones check the hub's signature.
+- **[Animated QR codes](https://developer.blockchaincommons.com/animated-qrs/)** (Blockchain Commons
+  UR). Airgapped Bitcoin wallets move transactions too big for one QR code (version 40 tops out at
+  2,953 bytes) as a loop of frames built with fountain codes, so a reader can start anywhere and
+  miss frames; wallet makers adopted it widely. For pair2peer it is the fallback when two devices
+  share no network at all: a key, a signed manifest or a small file can still cross by camera.
+
 ## Signed updates
 
 **[The Update Framework](https://theupdateframework.io/specification)** is the blueprint for shipping
@@ -134,15 +321,42 @@ exists.
 serverless WebRTC connections" (Verizon; filed 18 July 2014, granted 4 September 2018). Worth reading
 before building anything commercial on this approach; this note is not legal advice.
 
+## What the comparisons confirm
+
+- **No CA, no public certificate.** Others' routes to HTTPS on the LAN need the internet to issue
+  and renew (Plex, with 47-day certificates coming) or a root installed on every device (Start9),
+  and plain HTTP loses the camera and microphone (Home Assistant, Kiwix). pair2peer loads its app
+  once from a public HTTPS origin and then trusts DTLS fingerprints from QR codes, which avoids all
+  three.
+- **Discovery is a hint.** Open Screen puts the fingerprint in its mDNS record and checks it in the
+  handshake; KDE Connect's broadcasts are filtered by many networks, and acting on them
+  unauthenticated has been exploited. pair2peer's hub search takes an answer only once DTLS
+  verifies the fingerprint.
+- **Small codes.** Briar went back to a compact encoding after trying a generic one; pair2peer's
+  codec and the NFC sticker depend on staying small.
+- **A hash of both keys.** KDE Connect's verification key is pair2peer's check code. Open Screen,
+  Matter and WebWormhole authenticate with a PAKE over a short code instead, which works without a
+  camera.
+- **Pairing by camera is mainstream.** Apple's Quick Start, Briar, Matter and Wi-Fi Easy Connect all
+  start from a code one device shows and another scans.
+
 ## Worth borrowing
 
 - **HKDF with domain separation** for derived credentials (QWBP). Adopted for the one-scan answer
   credentials (one scan each, behind its flag). The offer's derived tier still slices the fingerprint: every 3.x
   decoder already rebuilds offers that way, so changing it would need a new format.
-- **A session timeout** for unanswered codes (QWBP uses 30 s), so a stale code on screen can't be
-  used much later.
-- **PAKE for camera-less pairing** (Matter's SPAKE2+): a short numeric code typed on the other device
-  could replace copy and paste of the full code, securely.
+- **A session timeout** for unanswered codes on screens (QWBP uses 30 s), so a stale code can't be
+  used much later, and where a hub has a screen or button, an optional pairing window like AirDrop's
+  "Everyone for 10 minutes". A printed code on a headless device is the exception: it stays valid,
+  and the device's policy decides what it grants.
+- **PAKE for camera-less pairing** (Matter's SPAKE2+, Open Screen's SPAKE2, WebWormhole's CPace): a
+  short code typed on the other device instead of copying the full code. For the hub it fits after
+  the ICE search: connect, then run the PAKE inside the data channel with both DTLS fingerprints
+  bound into it, so a device in the middle of the not-yet-verified DTLS session is caught. Open
+  Screen's choices carry over: a one-time code of 20 bits by default, shown by the device that finds
+  typing harder, and backoff after failures; a short code printed on a headless device isn't
+  one-time, so it also needs an attempt limit. WebCrypto has neither SPAKE2 nor CPace, so this
+  needs a small library on top of an audited curve implementation.
 - **Identity on top of DTLS** (libp2p's Noise handshake): once identities persist, bind the long-term
   device key to each session explicitly rather than relying on certificate continuity.
 - **Key continuity** (ZRTP): remember each peer's fingerprint and whether its check code was
@@ -158,3 +372,28 @@ before building anything commercial on this approach; this note is not legal adv
 - **PairDrop's transfer UX** as pair2peer's first real utility, with per-chunk SHA-256 so the
   receiver verifies as it goes (Iroh's idea, in WebCrypto terms), and auto-accept only between
   remembered devices.
+- **Approval by typing or choosing the code** (number matching, Open Screen): wherever a person
+  approves (the hub's screen, or an owner's phone for a headless hub), the prompt asks for the new
+  phone's code; never a bare Allow. The code has to be random per connection, not a hash of public
+  keys, which can be forged when only one side has scanned
+  ([design](design.md#the-verified-model)).
+- **Printed codes as credentials** (Matter's setup code, the Wi-Fi password on a router's label): a
+  headless device's sticker carries a long secret, so reading it is the approval; the phone proves
+  it with an HMAC over both DTLS fingerprints, and the device's policy decides what that grants. In
+  pair2peer this is the printed model, kept separate from the verified one so a sticker can never
+  make anyone an owner ([design](design.md#two-security-models)).
+- **Two signers and recovery secrets** (Tailnet Lock): the hub and one more device can approve and
+  sign new devices, and a recovery secret is printed once at setup (the owner card), so neither a
+  dead hub nor lost owner phones strand the household.
+- **Check codes from the live session** (KDE Connect bug 501352): compute the check code from the
+  fingerprints of the connection being verified, never from a stored one, so a changed key always
+  shows a new code.
+- **Unverified until DTLS** (KDE Connect, Open Screen): show device names from codes or
+  announcements as unverified until the handshake and approval are done, and let nothing
+  unauthenticated change pairing state.
+- **Say "two phones"** (Briar's ring test): the one-scan screens should make clear that scanning
+  happens between two phones, and explain what happened when a third phone joins in.
+- **Signed bundles, any path** (Briar, F-Droid, Kolibri): accept bundles from the hub, another phone,
+  a file (a USB stick, an SD card, or something received over AirDrop or Quick Share) or animated
+  QR; the signature decides, not the path. The hub's code can carry the release key's fingerprint,
+  the way F-Droid links carry `?fingerprint=`.
