@@ -49,11 +49,13 @@ export async function launchBrowser(extra = []) {
 
 // Opens the app in a fresh browser context (separate storage, like a second device). Records
 // every request the page makes and every console error.
-export async function openApp(browser, url, { context: existing = null, as = null, viewport = { width: 390, height: 844, deviceScaleFactor: 2 } } = {}) {
+export async function openApp(browser, url, { context: existing = null, as = null, bothScan = false, viewport = { width: 390, height: 844, deviceScaleFactor: 2 } } = {}) {
   const context = existing ?? await browser.createBrowserContext();
   const page = await context.newPage();
   await page.setViewport(viewport);
   if (as) await as(page);
+  // The setting for two scans, unless the page has changed it since.
+  if (bothScan) await page.evaluateOnNewDocument(() => { try { localStorage['pair2peer.settings'] ??= '{"bothScan":true}'; } catch { /* about:blank */ } });
   const requests = [];
   const errors = [];
   page.on('request', r => requests.push(r.url()));

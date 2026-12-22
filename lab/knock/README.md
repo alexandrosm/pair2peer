@@ -7,7 +7,7 @@ real phones or in Safari yet.
 
 | Script | Code | Sockets | Works once Chrome refuses changed credentials |
 | --- | --- | --- | --- |
-| `app.mjs`: the app with `?flags=knock` ([protocol 1.3](../../docs/protocol.md#13-experiment-one-scan-between-strangers)) | 58–61 bytes | 188, or 356 once Chrome refuses changed credentials; on the scanning side | **yes** |
+| `app.mjs`: the app ([protocol 1.3](../../docs/protocol.md#13-one-scan-between-strangers)) | 58–61 bytes | 188, or 356 once Chrome refuses changed credentials; on the scanning side | **yes** |
 | `knock.mjs`: the first version, one way | 37 bytes or more | 292, on the scanning side | no |
 | `tiny.mjs`: the shortest code, knocking both ways and searching the /24 for the address | 18 bytes | about 310 on each side | no |
 | `mesh.mjs`: the same code; which *listening* port is knocked on carries bits too | 18 bytes | 60–90 on each side | no |

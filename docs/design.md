@@ -208,8 +208,9 @@ app in a secure context, which the camera and WebCrypto need.
 
 ### The verified model
 
-This is what the app does today between two browsers: each phone scans the other's code, or a phone
-opens the first one's code as a link and the first scans its reply. A hub with a screen works the same way if it has a camera;
+This is what the app does between two browsers when *Both phones must scan* is on: each phone scans
+the other's code. By default one scan is enough, which verifies one side only: whoever scanned knows
+the other, and the other knows just that its code was read ([protocol 1.3](protocol.md#13-one-scan-between-strangers)). A hub with a screen works the same way if it has a camera;
 without one, someone types the phone's approval code on it. A headless hub gets it through an owner: the new phone scans the sticker, and an owner standing next to it approves on
 their own phone by typing the new phone's approval code. Approving never means tapping
 Allow on its own (see number matching in [prior art](prior-art.md#approving-devices)).
@@ -229,8 +230,9 @@ where a careless tap is right a third of the time; if a prompt does offer choice
 of these".
 
 **Expiry matters for the hub, not for two phones.** A hub admits whoever scanned it, so its
-on-screen code should expire. Two phones must each scan the other, so a photo of one code gets
-nobody in, and their codes can stay up. What does go stale is the address: a code is redrawn when
+on-screen code should expire. So does a phone by default, but each code
+admits one device and is on screen only while its owner is pairing. When both phones must scan, a
+photo of one code gets nobody in. What does go stale is the address: a code is redrawn when
 the phone changes networks.
 
 ### The printed model

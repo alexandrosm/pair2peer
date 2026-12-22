@@ -129,7 +129,7 @@ test('a reply that fails brings back our offer, with the browser\'s own credenti
 
 test('a new address found while the offer is on screen updates the code, keeping its credentials', async () => {
   await withMockWebRTC(async () => {
-    const s = new PairingSession({ certificate: { fp256: new Uint8Array(32).fill(7) } });
+    const s = new PairingSession({ knock: false, certificate: { fp256: new Uint8Array(32).fill(7) } });
     const codes = [];
     s.addEventListener('code', e => codes.push(e.detail));
     await s.start();

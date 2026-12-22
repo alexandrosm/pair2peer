@@ -101,6 +101,9 @@ const GUEST_TEXT = {
 const KNOCK_TEXT = 'Your turn: let this camera see their screen.';
 let knocked = false;
 
+// How long a scan may take to connect by itself before we ask for the second one.
+const SENDING_MS = 2500;
+
 let holdUntil = 0;
 let holdTimer = null;
 
@@ -197,13 +200,14 @@ async function startPairing(note = '') {
   knocked = false;
   const s = session = new PairingSession({
     iceServers: iceServersFor(settings), certificate: known.certificate, useDerivedCreds: canDerive(),
-    knownPeers: () => known.peers.map(p => p.fp), knock: flags.has('knock'),
+    knownPeers: () => known.peers.map(p => p.fp), knock: !settings.bothScan, scanning: useCamera,
   });
   s.addEventListener('code', e => { if (s === session) drawCode(e.detail.bytes, e.detail.kind); });
   s.addEventListener('phase', e => {
     if (s !== session) return;
     console.log('Phase:', e.detail.phase);
     if (e.detail.phase === 'interrupted' || e.detail.phase === 'connected') showLinkState(e.detail.phase);
+    else if (e.detail.phase === 'answered' && s.sending) setStatus('Got it. Connecting…', 'info', SENDING_MS);   // then showPhase()
     else showPhase();
   });
   s.addEventListener('open', e => { if (s === session) onOpen(e.detail); });
@@ -248,6 +252,7 @@ async function startPairing(note = '') {
 
 function turnOnCamera() {
   useCamera = true;
+  if (session) session.scanning = true;
   $('camera-wrap').hidden = false;
   $('use-camera').hidden = true;
   startCamera().then(problem => { if (problem) setStatus(problem, 'warn', 15000); });
@@ -356,7 +361,7 @@ function onMessage(data) {
     if (theirs !== VERSION && theirs !== 'dev' && VERSION !== 'dev') chat.note(`The other device runs pair2peer ${theirs}; this one runs ${VERSION}.`);
     return;
   }
-  if (msg.type === 'knock-proof') return;   // they knocked, but we scanned them after all
+  if (msg.type === 'knock-proof') return;   // they knocked, but we have scanned them ourselves
   if (chat.receive(msg) || board.receive(msg)) return;
   console.log('Ignoring message of type', msg.type);
 }
@@ -367,7 +372,7 @@ async function rememberPeer(hello) {
   const fp = session?.peerFingerprint;
   if (hello.keeps !== true || !fp || !known.kept) return;
   const name = String(hello.device ?? '').replace(/[^\w .'-]/g, '').trim().slice(0, 30) || 'Device';
-  if (await known.remember(fp, name)) chat.note(`This device will remember the other one (${name}). Next time, one scan can be enough.`);
+  if (await known.remember(fp, name)) chat.note(`This device will remember the other one (${name}).`);
   showPeers();
 }
 
@@ -463,6 +468,14 @@ $('details').addEventListener('toggle', () => { if ($('details').open) refreshDe
 $('disconnect').addEventListener('click', () => {
   chat.note('You disconnected');
   startPairing();
+});
+
+$('both-scan').checked = settings.bothScan;
+$('both-scan').addEventListener('change', () => {
+  settings.bothScan = $('both-scan').checked;
+  saveSettings(settings);
+  if (connection) chat.note('This applies from the next pairing.');
+  else startPairing('Here is a new code for that.');
 });
 
 $('public-stun').checked = settings.publicStun;
@@ -668,8 +681,10 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     keepAwake();
+    if (!connection && session && useCamera) session.scanning = true;
     if (!connection && session && useCamera) startCamera().then(problem => { if (problem) setStatus(problem, 'warn', 15000); });
   } else if (!connection) {
+    if (session) session.scanning = false;
     scanner?.stop();   // the OS would cut the camera off anyway; restart cleanly on return
   }
 });

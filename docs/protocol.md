@@ -8,7 +8,8 @@ the app sends once connected. The reference implementation is
 
 ## 1. Pairing flow
 
-One phone shows a code; whoever scans it shows a reply; the first phone scans that. Two scans, in
+One phone shows a code; whoever scans it shows a reply; the first phone gets that over the network
+(1.3), or else scans it. At most two scans, in
 either order, with no "host" or "guest" button.
 
 1. Every unpaired device keeps one **offer** connection open: an `RTCPeerConnection` with no ICE
@@ -76,6 +77,9 @@ no camera permission and no secure context.
 
 ### 1.2 Remembered devices: one scan in total
 
+Since 3.8 this matters only where 1.3 isn't used: with *Both phones must scan* on, a device you
+already know still gets in with one scan.
+
 Devices keep their certificate in IndexedDB. `hello` says so (`keeps: true`), and each then stores
 the other's fingerprint, up to 12 of them.
 
@@ -91,9 +95,9 @@ Chromium browser. It doesn't matter whether it remembers the first. Measured in 
 machine: 40 to 60 ms for the most recent device, about 2 s for the last of 12, plus up to 250 ms to
 notice the scan.
 
-### 1.3 Experiment: one scan between strangers
+### 1.3 One scan between strangers
 
-Behind the `knock` flag, on both devices. The one that scans shows its reply as always, and also
+The default since 3.8, unless *Both phones must scan* is on at either end. The device that scans shows its reply as always, and also
 *knocks*: it sends the same reply over the network, before the other side can be connected to.
 
 A page can see the port of every connectivity check that reaches its offer, through `getStats()`,
@@ -104,8 +108,8 @@ before it has any remote description (Chromium; the address is hidden). So:
    its ICE ufrag (3) and password (18) in front. Short is for browsers that let a page choose its
    ICE credentials: they are then the first 21 bytes of HMAC-SHA-256(`pair2peer reply`), keyed with
    the ICE password from the code, which both sides can work out.
-2. A socket either knocks or doesn't, so it carries at most one bit. Every unpaired device therefore
-   opens one per bit in advance, and 12 to spare: 188 for a short message, 356 for a long one. They
+2. A socket either knocks or doesn't, so it carries at most one bit. A device whose camera is on
+   therefore opens one per bit in advance (idle, they cost next to nothing), and 12 to spare: 188 for a short message, 356 for a long one. They
    are inactive audio sections of unbundled connections, the lightest kind.
 3. Each port stands for the first 43 bytes of SHA-256(port, 0) ‖ SHA-256(port, 1), cut to the length
    of the message. It picks the sockets whose values XOR to the message, counting the port of the
@@ -129,6 +133,12 @@ A long message only reads the browser's credentials, so knocking also works with
 ban on changing them (field trial `WebRTC-NoSdpMangleUfrag`); devices switch to it by themselves. Under that ban codes grow to about 61 bytes (2.2) and
 remembered devices (1.2) need the second scan again, unless they knock. Measurements are in
 [lab/knock](../lab/knock/README.md).
+
+**What it means for security.** The one who scans knows whom it is talking to: the fingerprint is in
+the code. The one showing the code knows only that the other side has read it, so anyone who can see
+the screen, or a photo of it, and is on the network can get in, until someone else does. Each code
+admits one device. Comparing the check code settles any doubt, and *Both phones must scan* restores
+the older rule, where a photo of one code gets nobody in.
 
 ### 1.4 Earlier: one scan each
 

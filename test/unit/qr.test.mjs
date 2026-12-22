@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import jsQR from 'jsqr';
 import { qrPixels, makeQR, qrVersion } from '../../src/qr/render.js';
-import { invert } from '../../src/qr/scanner.js';
+import { difference, invert } from '../../src/qr/scanner.js';
 
 const golden = JSON.parse(readFileSync(new URL('../fixtures/v3-golden.json', import.meta.url), 'utf8')).vectors;
 
@@ -41,4 +41,12 @@ test('light-on-dark codes (pair2peer 3.0) read after the scanner inverts the fra
   invert(img.data);   // what the scanner does on every other frame
   const code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
   assert.deepEqual(Uint8Array.from(code.binaryData), bytes);
+});
+
+test('the scanner tells a moving picture from camera noise', () => {
+  const picture = (f) => Uint8ClampedArray.from({ length: 32 * 24 * 4 }, (_, i) => (i % 4 === 3 ? 255 : f(i)));
+  const wall = picture(() => 120);
+  assert.equal(difference(wall, wall), 0);
+  assert.ok(difference(wall, picture(i => 120 + (i % 3) - 1)) < 3);
+  assert.ok(difference(wall, picture(i => (i % 128 < 64 ? 120 : 220))) > 20);
 });

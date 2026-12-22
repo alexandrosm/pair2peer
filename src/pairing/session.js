@@ -11,7 +11,7 @@
 // fingerprint doesn't, so we can write the reply of a device we know ourselves: when something
 // connects to our offer, try the ones we remember. The right one connects, and DTLS proves who it is.
 //
-// With the `knock` option one scan is enough for strangers too: whoever scans also sends its reply in
+// One scan is usually enough for strangers too (unless the `knock` option is off): whoever scans also sends its reply in
 // the ports it connects from (knock.js), and whoever is shown a code listens for that. It is the same
 // reply, so if it doesn't get through, scanning it still works.
 //
@@ -111,21 +111,25 @@ export class PairingSession extends EventTarget {
   #queue = Promise.resolve();
   #closed = false;
   #knocking;
+  #scanning;           // is a scan likely? Then have the sockets to knock with ready
   #knocker = null;
   #canAgree = null;    // resolves to whether we can use the credentials agreed for knocking
 
-  constructor({ iceServers = [], certificate = null, useDerivedCreds = true, knownPeers = () => [], knock = false } = {}) {
+  constructor({ iceServers = [], certificate = null, useDerivedCreds = true, knownPeers = () => [], knock = true, scanning = true } = {}) {
     super();
     this.#iceServers = iceServers;
     this.#certificate = certificate;
     this.#canDerive = useDerivedCreds;
     this.#knownPeers = knownPeers;
+    this.#scanning = scanning;
     this.#knocking = knock && canKnock() && !iceServers.length;
   }
 
   get phase() { return this.#phase; }
   get role() { return this.#link?.role ?? (this.#offer?.reply ? 'offerer' : this.#reply ? 'answerer' : null); }
   get code() { return this.#shown; }
+  /** Is our reply on its way over the network, so that the second scan may not be needed? */
+  get sending() { return !!this.#reply?.knocks; }
   get fingerprint() { return this.#fp; }
   get peerFingerprint() { return this.#link?.fp ?? null; }
   get peerConnection() { return (this.#link ?? this.#reply ?? this.#offer)?.pc ?? null; }
@@ -140,7 +144,7 @@ export class PairingSession extends EventTarget {
     return this.#enqueue(async () => {
       const outcome = link ? await this.#accept(link) : null;
       await this.#makeOffer();
-      this.#prepareKnocker();
+      if (this.#scanning) this.#prepareKnocker();
       return outcome;
     });
   }
@@ -151,6 +155,16 @@ export class PairingSession extends EventTarget {
    */
   accept(bytes) {
     return this.#enqueue(() => this.#accept(bytes));
+  }
+
+  /** The camera went on or off. Scanning works either way, but is quicker when we expect it. */
+  set scanning(on) {
+    this.#scanning = on;
+    if (on && this.#offer?.code) this.#prepareKnocker();
+    if (!on && this.#knocker && !this.#knocker.usedFor) {
+      this.#knocker.close();
+      this.#knocker = null;
+    }
   }
 
   close() {
@@ -436,6 +450,7 @@ export class PairingSession extends EventTarget {
     if (reply !== this.#reply) return;
     const count = await knocker.knock(info, { ufrag, pwd, sha1, sdp }, bytesToFp(info.fp));
     if (count) console.log(`Knocking from ${count} ports`);
+    else reply.knocks = false;
     reply.timer = setTimeout(() => knocker.close(), KNOCK_FOR_MS);
   }
 
@@ -574,7 +589,7 @@ export class PairingSession extends EventTarget {
   #withdrawReply() {
     this.#drop(this.#reply);
     this.#reply = null;
-    this.#prepareKnocker();
+    if (this.#scanning) this.#prepareKnocker();
     this.#show();
     if (this.#offer?.code) this.#setPhase(this.#offer.reply?.scanned ? 'connecting' : 'offering');
   }

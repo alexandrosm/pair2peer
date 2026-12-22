@@ -1,4 +1,4 @@
-// Pairing with fewer steps: a second phone that opens a code from its ordinary camera, remembered
+// Pairing with two scans, and with fewer steps (one-scan.test.mjs has the default): a second phone that opens a code from its ordinary camera, remembered
 // devices that need one scan in total, and a computer that serves the app without internet.
 
 import { test, before, after } from 'node:test';
@@ -21,7 +21,7 @@ const connected = (dev, timeout = 5000) => dev.page.waitForFunction(() => pair2p
 const link = dev => dev.page.evaluate(() => { const u = new URL(pair2peer.link); return u.hash; });
 const cameraOn = dev => dev.page.$eval('#camera', v => v.srcObject !== null);
 const chat = dev => dev.page.$eval('#messages', el => el.textContent);
-const open = (query = '', opts) => openApp(browser, server.url + query, opts);
+const open = (query = '', opts) => openApp(browser, server.url + query, { bothScan: true, ...opts });
 const close = (...devs) => Promise.all(devs.map(d => d.context.close()));
 
 async function reload(dev) {
@@ -101,7 +101,7 @@ test('a link with a code that no longer works ends in a normal pairing', async (
 
 test('over plain http the second phone still pairs, and is not remembered', async () => {
   const a = await open();
-  const b = await openApp(browser, server.url.replace('localhost', 'phone.test') + await link(a));
+  const b = await openApp(browser, server.url.replace('localhost', 'phone.test') + await link(a), { bothScan: true });
   assert.equal(await b.page.evaluate(() => isSecureContext), false);
   await accept(a, (await state(b)).code);
   await Promise.all([connected(a), connected(b)]);
