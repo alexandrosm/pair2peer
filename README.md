@@ -4,12 +4,15 @@ Pair two devices in person by letting each one's camera see the other's screen. 
 direct, encrypted WebRTC connection: no servers, no accounts, no certificate authorities, and no
 internet beyond loading the app once.
 
-**Try it:** open <https://alexandrosm.github.io/pair2peer/> on two phones on the same Wi-Fi.
+**Try it:** open <https://alexandrosm.github.io/pair2peer/> on one phone, with another on the same Wi-Fi.
 
-1. Hold the two screens facing each other, so each front camera sees the other code.
+1. Point the second phone's normal camera at the code and open the link, then let the first phone
+   scan the second one's screen. Or, with the app open on both, hold the screens facing each other.
 2. A moment later both screens flash green (you'll see it on the other phone), then show
    **Connected** and the same check code (like `7KQ-M2D`).
 3. Chat or draw: everything goes straight from one device to the other.
+
+Phones that have met before usually need only the first scan.
 
 No camera on one side? Open **Can't scan?** to copy your code and paste theirs. After the first
 visit the app works with no internet at all.
@@ -30,6 +33,9 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 
 - Two browsers on the same network pair with two QR codes and talk over a WebRTC data channel.
   By default no ICE servers are configured, so the browsers contact nothing but each other.
+- A code is also a link: the second phone needs no app open and no camera permission.
+- Devices remember each other (Settings), so meeting again can take one scan in total.
+- With no internet at all, a computer can hand the app to phones: `npm run serve`.
 - The connection is encrypted with DTLS, keyed to the fingerprints exchanged in the codes. Both
   screens show a check code derived from those fingerprints.
 - The app caches itself and starts offline. Updates install in the background and never interrupt a
@@ -42,12 +48,14 @@ Limits, for now:
   connects devices on different networks (it learns their public IP addresses).
 - **Browsers.** Automated tests run in Chrome. The app uses only standard APIs (WebRTC,
   `getUserMedia`, service workers), but Safari and Firefox have not been verified for this version.
-- **Both apps open.** Nothing is remembered between sessions yet: reconnecting means scanning again.
+- **At least one scan.** Browsers can't listen for each other, so reconnecting still takes a scan,
+  though usually one instead of two. One scan each, and being recognised, are tested in Chrome only;
+  iPhones use two codes for now.
 - **Secure page.** Browsers allow the camera only on HTTPS or localhost pages.
 
 ## How it works
 
-Each device shows an offer, as a 58-byte code in a version 4 QR code. When a device scans an offer,
+Each device shows an offer of 40 to 60 bytes, as a link in a QR code. When a device scans an offer,
 the two fingerprints decide who answers: the smaller one shows an answer code, the other scans it,
 and WebRTC connects. Because the rule doesn't depend on who scans first, both people can scan at the
 same time. The format is specified in [docs/protocol.md](docs/protocol.md), with sizes, validation
@@ -89,13 +97,17 @@ Set `CHROME_PATH` if Chrome isn't at `/usr/bin/google-chrome`. The app has a deb
 console (`pair2peer.code`, `pair2peer.accept(bytes)`, `pair2peer.selfTest()`); add `?debug` to the
 URL to open the debug panel with the log and the self-test.
 
+**Without internet.** `npm run serve` serves the built app on your network and prints a code. Scan it
+with a phone that has the app, and that phone's codes will open the app from this computer. Or open
+the `localhost` address it prints and pair a phone with the computer itself. Plain http: use it at
+home, not on public networks.
+
 **Trying changes on phones.** Phones only allow the camera on secure pages, so a dev server on your
 LAN address won't scan. Options: a pull request merged to master (it deploys), an HTTPS tunnel to
 `npm run dev`, Chrome on Android with `chrome://flags/#unsafely-treat-insecure-origin-as-secure` set
 to your dev address, or the copy/paste path, which needs no camera.
 
-**Experiments and the browser report.** Unfinished features go to master behind a flag, off by
-default, so they can be tried on the live site rather than on a branch. Turn one on in Debug →
+**Experiments and the browser report.** Unfinished features go to master behind a flag, so they can be tried on the live site rather than on a branch. Turn one on in Debug →
 Experiments or with a link such as `…/pair2peer/?flags=one-scan` (`?flags=none` turns them all off);
 the choice is kept per device, and a home-screen app keeps its own. `…/pair2peer/?test` (also in the
 Debug panel) runs the browser report: pairing, one scan each, hub-search timing, whether a

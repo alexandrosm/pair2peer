@@ -8,9 +8,10 @@ import assert from 'node:assert/strict';
 import { startServer, launchBrowser, openApp, sleep } from './helpers.mjs';
 import { decode } from '../../src/codec/sdp-codec-v3.js';
 
-// Experiments are off by default; these tests turn one scan each on with its flag.
+// One scan each is on by default in Chrome; browsers that have it off behave like TWO_CODES.
 const ONE_SCAN = '?flags=one-scan';
-const MODES = [['', ''], [' (one scan each)', ONE_SCAN]];
+const TWO_CODES = '?flags=none';
+const MODES = [[' (two codes)', TWO_CODES], [' (one scan each)', ONE_SCAN]];
 
 let server;
 let browser;
@@ -253,26 +254,21 @@ test('the built-in self-test passes, one-scan checks included', async () => {
   await a.context.close();
 });
 
-test('experiments are off by default; a ?flags= link turns one on and the device remembers it', async () => {
+test('one scan each is on by default here; a ?flags= link changes that and the device remembers it', async () => {
   const derived = async dev => decode(Uint8Array.from((await state(dev)).code)).derived;
   const go = async (dev, query) => {
     await dev.page.goto(server.url + query, { waitUntil: 'load' });
     await dev.page.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
   };
   const a = await openApp(browser, server.url);
-  assert.equal(await derived(a), false, 'two-code offer by default');
+  assert.equal(await derived(a), true, 'one-scan offer by default in Chrome');
   assert.equal(await a.page.$eval('#flags-badge', el => el.hidden), true);
 
-  await go(a, ONE_SCAN);
-  assert.equal(await derived(a), true, 'one-scan offer with the flag');
-  assert.match(await a.page.$eval('#flags-badge', el => el.textContent), /One scan each/);
-  assert.equal(await a.page.$eval('[data-flag="one-scan"]', el => el.checked), true);
+  await go(a, TWO_CODES);
+  assert.equal(await derived(a), false, 'two-code offer with the flag off');
+  assert.equal(await a.page.$eval('[data-flag="one-scan"]', el => el.checked), false);
   await go(a, '');
-  assert.equal(await derived(a), true, 'remembered without the link');
-
-  await go(a, '?flags=none');
-  assert.equal(await derived(a), false);
-  assert.equal(await a.page.$eval('#flags-badge', el => el.hidden), true);
+  assert.equal(await derived(a), false, 'remembered without the link');
 
   // The switch in Experiments restarts pairing with a code for the new mode.
   await a.page.click('#experiments summary');

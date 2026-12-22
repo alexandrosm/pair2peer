@@ -10,6 +10,14 @@
 // DTLS-passive with HKDF-derived credentials, and nobody shows a second code (protocol 1.1). If
 // ICE connects but DTLS doesn't finish within dtlsWatchdogMs, it starts over with two codes.
 //
+// Opened from a link: start(offer) answers that offer straight away, whatever the fingerprint rule
+// says, because the device showing it hasn't seen us and will take any answer.
+//
+// Remembered devices (knownPeers): an answer with derived credentials says nothing its fingerprint
+// doesn't, so a device that remembers the fingerprint can write the answer itself. When something
+// connects to our offer before we have scanned anything, we try the remembered devices one by one;
+// the right one connects within one check, and DTLS proves who it is. One scan in total.
+//
 // Events (CustomEvent, details in brackets):
 //   code   { bytes, kind }   a new code to display ('offer' or 'answer'); an offer is shown again
 //                            with the new address if the device changes networks meanwhile
@@ -20,7 +28,7 @@
 //   retry  { reason, failures }  an attempt failed before connecting; a new offer is on its way
 //   closed { reason }        an established connection ended
 
-import { encodeSDP, decode, parseSDP, toSDP, deriveCreds, withIceCreds } from '../codec/sdp-codec-v3.js';
+import { encodeSDP, decode, parseSDP, toSDP, deriveCreds, withIceCreds, hexToBytes } from '../codec/sdp-codec-v3.js';
 import { sameBytes, shouldAnswer } from './roles.js';
 
 const GATHER_TIMEOUT_MS = 2500;
@@ -31,11 +39,21 @@ const DTLS_WATCHDOG_MS = 5000;
 const WAITING_HINT_MS = 15000;
 // One-scan offerer: how long to wait to be scanned before starting over with two codes.
 const ONE_SCAN_PATIENCE_MS = 60000;
+// Remembered devices: how often to look for someone connecting to our offer, how long to try each
+// one, how often to go through the list, and how long to leave a newcomer who is pairing with one
+// scan each the chance to be scanned first (guessing fixes our DTLS role, which that flow needs).
+const KNOCK_POLL_MS = 250;
+const GUESS_MS = 150;
+const GUESS_ROUNDS = 3;
+const NEWCOMER_GRACE_MS = 700;
+
+const iceUp = pc => pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /** One certificate per page, so every code this device shows carries the same fingerprint. */
-export async function makeCertificate() {
+export async function makeCertificate({ expires } = {}) {
   try {
-    return await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
+    return await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256', ...(expires && { expires }) });
   } catch {
     return null;   // each connection then gets its own certificate; pairing still works
   }
@@ -110,7 +128,9 @@ export async function setLocalWithOptionalDerivedCreds(pc, desc, { useDerived = 
 export class PairingSession extends EventTarget {
   #iceServers;
   #certificate;
-  #derivedSupported;
+  #derivedSupported;   // show derived offers, which offer one scan each
+  #canRewrite;         // use derived credentials in answers
+  #knownPeers;
   #dtlsWatchdogMs;
   #oneScanPatienceMs;
   #pc = null;
@@ -132,13 +152,17 @@ export class PairingSession extends EventTarget {
   #patienceTimer = null;
   #offerPc = null;    // the connection whose offer is on screen, once published
   #offerDerived = false;
+  #knockTimer = null;
+  #expectedFp = null; // a remembered device whose offer we scanned while keeping ours up
   #oneScan = false;   // the current attempt is a one-scan attempt (no answer code shown)
+  #guessedOut = null;       // the offer connection on which every guess has failed
+  #forgotUs = new Set();    // hex of remembered devices that turned out not to remember us
   #queue = Promise.resolve();
   #closed = false;
 
   constructor({
     iceServers = [], certificate = null, useDerivedCreds = true,
-    dtlsWatchdogMs = DTLS_WATCHDOG_MS, oneScanPatienceMs = ONE_SCAN_PATIENCE_MS,
+    dtlsWatchdogMs = DTLS_WATCHDOG_MS, oneScanPatienceMs = ONE_SCAN_PATIENCE_MS, knownPeers = () => [],
   } = {}) {
     super();
     this.#iceServers = iceServers;
@@ -147,6 +171,8 @@ export class PairingSession extends EventTarget {
     // HKDF from crypto.subtle, which exists only in secure contexts. Served over plain http://
     // from a LAN address, show full credentials instead: two codes, but pairing works.
     this.#derivedSupported = useDerivedCreds && !!globalThis.crypto?.subtle;
+    this.#canRewrite = useDerivedCreds;
+    this.#knownPeers = knownPeers;
     this.#dtlsWatchdogMs = dtlsWatchdogMs;
     this.#oneScanPatienceMs = oneScanPatienceMs;
   }
@@ -160,9 +186,16 @@ export class PairingSession extends EventTarget {
   get channel() { return this.#channel; }
   get iceServers() { return this.#iceServers; }
 
-  /** Create the first offer. Resolves once its code has been published. */
-  start() {
-    return this.#enqueue(() => this.#makeOffer());
+  /**
+   * Create the first offer, or answer `offer` (code bytes from a link) instead. Resolves once a
+   * code has been published, to the result for `offer` if there was one.
+   */
+  start(offer = null) {
+    return this.#enqueue(async () => {
+      const outcome = offer ? await this.#answerLink(offer) : null;
+      if (outcome?.result !== 'answered' && this.#phase === 'starting' && !this.#code) await this.#makeOffer();
+      return outcome;
+    });
   }
 
   /**
@@ -257,10 +290,12 @@ export class PairingSession extends EventTarget {
   #closePc() {
     clearTimeout(this.#dtlsTimer);
     clearTimeout(this.#patienceTimer);
+    clearTimeout(this.#knockTimer);
     this.#oneScan = false;
     const pc = this.#pc;
     this.#pc = null;
     this.#offerPc = null;
+    this.#guessedOut = null;
     this.#channel = null;
     if (!pc) return;
     pc.close();
@@ -293,7 +328,16 @@ export class PairingSession extends EventTarget {
   }
 
   #canSingleScan(peerInfo, localDerived = this.#shouldUseDerived()) {
-    return localDerived && peerInfo.derived && this.#iceServers.length === 0 && this.#failures === 0;
+    return localDerived && peerInfo.derived && !this.#isKnown(peerInfo.fp) && this.#iceServers.length === 0 && this.#failures === 0;
+  }
+
+  #isKnown(fp) {
+    return !this.#forgotUs.has(hex(fp)) && this.#knownPeers().some(k => sameBytes(k, fp));
+  }
+
+  // Nobody's answer has been applied to this offer yet; at most a guess.
+  #isOpen(pc) {
+    return pc?.signalingState === 'have-local-offer' || pc?.signalingState === 'have-remote-pranswer';
   }
 
   #watchChannel(pc, dc) {
@@ -301,6 +345,7 @@ export class PairingSession extends EventTarget {
       if (pc !== this.#pc || this.#closed) return;
       clearTimeout(this.#dtlsTimer);
       this.#channel = dc;
+      this.#role ??= 'offerer';   // a guess can get this far before it is confirmed
       this.#failures = 0;
       this.#setPhase('connected');
       this.#emit('open', { channel: dc, pc });
@@ -316,7 +361,7 @@ export class PairingSession extends EventTarget {
     if (state === 'disconnected' && this.#phase === 'connected') this.#setPhase('interrupted');
     else if (state === 'connected' && this.#phase === 'interrupted') this.#setPhase('connected');
     else if (state === 'closed') this.#fail('connection closed');
-    else if (state === 'failed' && !this.#waitingToBeScanned()) this.#fail('connection failed');
+    else if (state === 'failed' && !this.#waitingToBeScanned() && !this.#onlyGuessing(pc)) this.#fail('connection failed');
   }
 
   // A one-scan offerer applies the answer as soon as it scans, so its ICE checks go unanswered
@@ -326,6 +371,78 @@ export class PairingSession extends EventTarget {
   // up to ONE_SCAN_PATIENCE_MS.
   #waitingToBeScanned() {
     return this.#oneScan && this.#role === 'offerer' && this.#phase === 'waiting';
+  }
+
+  // Wrong guesses make ICE fail after a while. Our offer is still good for a real answer.
+  #onlyGuessing(pc) {
+    return this.#role === null && pc.signalingState === 'have-remote-pranswer';
+  }
+
+  // Someone who has our code is checking our offer connection: the browser lists them as a remote
+  // candidate before we have a remote description. (One that doesn't just means no shortcut.)
+  #watchForKnock(pc) {
+    clearTimeout(this.#knockTimer);
+    if (!this.#knownPeers().length) return;
+    const look = async () => {
+      if (!this.#guessable(pc)) return;
+      let knocked = false;
+      try {
+        for (const s of (await pc.getStats()).values()) if (s.type === 'remote-candidate') knocked = true;
+      } catch { return; }
+      if (!this.#guessable(pc)) return;
+      if (!knocked) { this.#knockTimer = setTimeout(look, KNOCK_POLL_MS); return; }
+      const grace = this.#offerDerived && !this.#expectedFp ? NEWCOMER_GRACE_MS : 0;
+      this.#knockTimer = setTimeout(() => this.#guess(pc).catch(err => console.warn('Recognising a device failed:', err)), grace);
+    };
+    this.#knockTimer = setTimeout(look, KNOCK_POLL_MS);
+  }
+
+  #guessable(pc) {
+    return !this.#closed && pc === this.#pc && this.#role === null && this.#isOpen(pc);
+  }
+
+  async #guess(pc) {
+    const expected = this.#expectedFp;
+    const fps = this.#knownPeers().filter(fp => this.#isKnown(fp)).sort((a, b) => sameBytes(b, expected) - sameBytes(a, expected));
+    for (let round = 0; round < GUESS_ROUNDS; round++) {
+      for (const fp of fps) {
+        const answer = { type: 'answer', ...deriveCreds(fp), fpAlg: 'sha-256', fp, cands: [] };
+        // One step at a time through the queue, so a code scanned meanwhile isn't held up.
+        await this.#enqueue(async () => {
+          if (!this.#guessable(pc)) return;
+          this.#peerFp = fp;
+          await pc.setRemoteDescription({ type: 'pranswer', sdp: toSDP(answer) });
+        });
+        for (const until = Date.now() + GUESS_MS; Date.now() < until && !iceUp(pc) && this.#guessable(pc);) await sleep(10);
+        const settled = await this.#enqueue(async () => {
+          // The channel may have opened already, which sets the role: it is still our guess.
+          const ours = pc === this.#pc && pc.signalingState === 'have-remote-pranswer' && sameBytes(this.#peerFp, fp);
+          if (this.#closed || !ours) return true;
+          if (!iceUp(pc)) return false;
+          this.#role = 'offerer';
+          await pc.setRemoteDescription({ type: 'answer', sdp: toSDP(answer) });
+          if (this.#phase !== 'connected' && this.#phase !== 'interrupted') {
+            this.#setPhase('connecting');
+            this.#startSlowTimer();
+            this.#armDtlsWatchdog(pc);
+          }
+          return true;
+        });
+        if (settled) return;
+      }
+    }
+    await this.#enqueue(async () => {
+      if (!this.#guessable(pc)) return;
+      this.#peerFp = null;
+      this.#guessedOut = pc;
+      // We scanned a device we remember, and it is connecting, but not the way it would if it
+      // remembered us (one side can forget, or reload before saving). It may be waiting for one
+      // scan each, so meet it as a new device. That takes a fresh offer.
+      if (!this.#expectedFp) return;
+      this.#forgotUs.add(hex(this.#expectedFp));
+      this.#resetAttempt();
+      await this.#makeOffer();
+    });
   }
 
   // Fallback for browsers where iceConnectionState reports failure/interruption before connectionState,
@@ -344,7 +461,7 @@ export class PairingSession extends EventTarget {
       this.#setPhase('connecting');
       this.#armDtlsWatchdog(pc);
     } else if ((state === 'connected' || state === 'completed') && this.#phase === 'connecting') this.#armDtlsWatchdog(pc);
-    else if (state === 'failed' && !this.#waitingToBeScanned()) this.#fail('ICE connection failed');
+    else if (state === 'failed' && !this.#waitingToBeScanned() && !this.#onlyGuessing(pc)) this.#fail('ICE connection failed');
   }
 
   #fail(reason) {
@@ -374,6 +491,7 @@ export class PairingSession extends EventTarget {
     this.#peerFp = null;
     this.#answered = null;
     this.#appliedAnswer = null;
+    this.#expectedFp = null;
   }
 
   async #makeOffer() {
@@ -389,7 +507,7 @@ export class PairingSession extends EventTarget {
       const offer = await pc.createOffer();
       const useDerived = this.#shouldUseDerived();
       ({ derived } = await setLocalWithOptionalDerivedCreds(pc, offer, { useDerived }));
-      if (useDerived && !derived) this.#derivedSupported = false;
+      if (useDerived && !derived) this.#derivedSupported = this.#canRewrite = false;
       await waitForGathering(pc);
     } catch (err) {
       if (this.#closed || pc !== this.#pc) return;
@@ -400,6 +518,7 @@ export class PairingSession extends EventTarget {
     this.#offerDerived = derived;
     this.#publish(encodeSDP(pc.localDescription.sdp, 'offer', { derived }), 'offer', pc);
     this.#setPhase('offering');
+    this.#watchForKnock(pc);
   }
 
   async #accept(bytes) {
@@ -419,7 +538,10 @@ export class PairingSession extends EventTarget {
     if (sameBytes(bytes, this.#answered) || sameBytes(bytes, this.#appliedAnswer)) return { result: 'duplicate' };
     if (!shouldAnswer(this.#fp, info.fp)) {
       // They have the smaller fingerprint, so they will answer our offer.
-      if (this.#pc?.signalingState !== 'have-local-offer') {
+      if (this.#guessedOut === this.#pc && this.#isKnown(info.fp)) this.#forgotUs.add(hex(info.fp));   // see #guess
+      const single = this.#canSingleScan(info);
+      // A one-scan answer needs the DTLS role that an earlier guess has already taken the other way.
+      if (!this.#isOpen(this.#pc) || (single && this.#pc.signalingState !== 'have-local-offer')) {
         // What we are showing is out of date: an answer to an offer they no longer show, or an
         // offer we already used. Put up a fresh offer for them to answer.
         this.#resetAttempt();
@@ -428,7 +550,7 @@ export class PairingSession extends EventTarget {
       }
       // 1-scan-each fast path: on a LAN with derived ICE credentials, synthesize the answer with
       // a=setup:passive (so this offerer initiates DTLS only after scanning the peer).
-      if (this.#canSingleScan(info)) {
+      if (single) {
         const pc = this.#pc;
         this.#role = 'offerer';
         this.#peerFp = info.fp;
@@ -445,9 +567,26 @@ export class PairingSession extends EventTarget {
         this.#awaitPeer(pc);
         return { result: 'waiting' };
       }
+      if (this.#isKnown(info.fp)) this.#expectedFp = info.fp;
       if (this.#phase === 'offering') this.#setPhase('waiting');
       return { result: 'waiting' };
     }
+    return this.#answer(info, bytes, this.#canSingleScan(info));
+  }
+
+  // A code from a link: the device showing it is waiting to scan an answer.
+  async #answerLink(bytes) {
+    let info;
+    try { info = decode(bytes); } catch (error) {
+      return { result: error.name === 'UnsupportedFormatError' ? 'unsupported' : 'invalid', error };
+    }
+    if (info.type !== 'offer') return { result: 'invalid' };
+    const mine = this.#certificate?.getFingerprints?.().find(f => f.algorithm === 'sha-256')?.value;
+    if (mine && sameBytes(hexToBytes(mine), info.fp)) return { result: 'own-code' };
+    return this.#answer(info, bytes, false);
+  }
+
+  async #answer(info, bytes, trySingleScan) {
     this.#closePc();
     this.#role = 'answerer';
     this.#answered = bytes;
@@ -455,19 +594,18 @@ export class PairingSession extends EventTarget {
     this.#setPhase('starting');
     const pc = this.#pc = this.#newPc();
     pc.addEventListener('datachannel', e => this.#watchChannel(pc, e.channel));
-    const trySingleScan = this.#canSingleScan(info);
     let derived = false;
     let setupMatched = false;
     try {
       await pc.setRemoteDescription({ type: 'offer', sdp: toSDP(info) });
       const answer = await pc.createAnswer();
-      const useDerived = this.#shouldUseDerived();
+      const useDerived = this.#canRewrite && this.#failures === 0;
       ({ derived, setupMatched } = await setLocalWithOptionalDerivedCreds(pc, answer, {
         useDerived,
         setup: trySingleScan ? 'passive' : null,
         creds: trySingleScan ? await oneScanAnswerCreds(this.#fp) : null,
       }));
-      if (useDerived && !derived) this.#derivedSupported = false;
+      if (useDerived && !derived) this.#derivedSupported = this.#canRewrite = false;
       // Only an answer we show needs every candidate in it. A one-scan answer is never shown, and
       // waiting here could outlast the connection itself (see #awaitPeer).
       if (!(trySingleScan && derived && setupMatched)) await waitForGathering(pc);
@@ -498,7 +636,7 @@ export class PairingSession extends EventTarget {
     this.#seenAnswers.add(key);
     if (this.#staleAnswers.has(key)) return { result: 'ignored' };
     if (this.#role === 'answerer' || !pc) return { result: 'ignored' };
-    if (pc.signalingState !== 'have-local-offer') {
+    if (!this.#isOpen(pc)) {
       // We already applied an answer. A different one means the other device has started a new
       // attempt (it reloaded, or answered a newer offer), so the answer we applied is stale.
       // A connection can't take a second answer: put up a fresh offer for them to answer.

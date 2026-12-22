@@ -40,17 +40,17 @@ export function chromePath() {
   return found;
 }
 
-export async function launchBrowser() {
+export async function launchBrowser(extra = []) {
   return puppeteer.launch({
     executablePath: chromePath(),
-    args: ['--headless=new', '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
+    args: ['--headless=new', '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', ...extra],
   });
 }
 
 // Opens the app in a fresh browser context (separate storage, like a second device). Records
 // every request the page makes and every console error.
-export async function openApp(browser, url, { viewport = { width: 390, height: 844, deviceScaleFactor: 2 } } = {}) {
-  const context = await browser.createBrowserContext();
+export async function openApp(browser, url, { context: existing = null, viewport = { width: 390, height: 844, deviceScaleFactor: 2 } } = {}) {
+  const context = existing ?? await browser.createBrowserContext();
   const page = await context.newPage();
   await page.setViewport(viewport);
   const requests = [];

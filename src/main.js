@@ -5,12 +5,14 @@ import './app.css';
 import { installLogCapture, onLogEntry, logEntries, clearLog, logAsText, formatEntry } from './debug/log.js';
 import { VERSION, COMMIT, BUILD_DATE, DEV } from './build-info.js';
 import { loadSettings, saveSettings, iceServersFor } from './settings.js';
-import { EXPERIMENTS, loadFlags, saveFlags, describeFlags } from './flags.js';
-import { PairingSession, makeCertificate } from './pairing/session.js';
+import { EXPERIMENTS, loadFlags, saveFlags, defaultFlags, describeFlags } from './flags.js';
+import { PairingSession } from './pairing/session.js';
+import { Identity, deviceName } from './pairing/identity.js';
 import { checkCode } from './pairing/check-code.js';
 import { Scanner } from './qr/scanner.js';
 import { renderQR } from './qr/render.js';
 import { codeToText, textToCode } from './codec/text.js';
+import { codeToLink, linkToCode, scanToCode, lanBase, viaFromScan } from './codec/link.js';
 import { bytesToFp } from './codec/sdp-codec-v3.js';
 import { MAX_MESSAGE_BYTES, encodeMessage, decodeMessage, utf8ByteLength } from './net/protocol.js';
 import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
@@ -26,20 +28,74 @@ const settings = loadSettings();
 const flags = loadFlags();
 const params = new URLSearchParams(location.search);
 const testMode = params.has('test');   // ?test: the browser report instead of pairing
-const certificate = makeCertificate();
+let identity = testMode ? null : Identity.load({ keep: settings.remember });   // a promise
+let known = null;                                      // the Identity, once loaded
 
 let session = null;
 let scanner = null;
 let connection = null;   // { channel, pc, peerVersion }
 
+// A code in the address: a phone's ordinary camera opened this page from the other screen. Take it
+// out of the address bar right away, so it doesn't linger in history or get shared by accident.
+function takeLinkCode() {
+  const code = linkToCode(location.hash);
+  if (code) history.replaceState(null, '', location.pathname + location.search);
+  return code;
+}
+let linkCode = testMode ? null : takeLinkCode();
+
+// Someone who came in through a link needs no camera: they show one code and the other phone scans
+// it. The camera is asked for only if they want it, or if that attempt fails.
+let useCamera = !linkCode;
+
+// ---------- where codes link to ----------
+
+// Normally this page's own address. On a computer running `npm run serve`, the page is open at
+// localhost, which means nothing to a phone, so the server tells us its address on the network.
+// And a phone can point its codes at such a computer (?via=), for others without internet.
+const VIA_KEY = 'pair2peer.via';   // sessionStorage: forgotten when the app is closed
+let via = null;
+try { via = sessionStorage.getItem(VIA_KEY); } catch { /* not available */ }
+
+function linkBase() {
+  const lan = document.querySelector('meta[name="pair2peer-lan"]')?.content;
+  const here = location.origin + location.pathname;
+  return lanBase(via) ?? (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? lanBase(lan) : null) ?? here;
+}
+
+function showVia(offered = null) {
+  $('via').hidden = !via && !offered;
+  $('via-text').textContent = offered
+    ? `Use the computer at ${offered}? Phones that scan your code will open the app from it, so they need no internet. Only do this with a computer you trust.`
+    : `Phones that scan your code open the app from ${via}.`;
+  $('via-use').hidden = !offered;
+  $('via-use').dataset.host = offered || '';
+  $('via-stop').textContent = offered ? 'No thanks' : 'Stop';
+}
+
+function setVia(host) {
+  via = host;
+  try { if (host) sessionStorage.setItem(VIA_KEY, host); else sessionStorage.removeItem(VIA_KEY); } catch { /* this visit only */ }
+  showVia();
+  if (session?.phase === 'offering' || session?.phase === 'waiting') drawCode(session.code, 'offer');
+}
+$('via-use').addEventListener('click', () => setVia($('via-use').dataset.host));
+$('via-stop').addEventListener('click', () => setVia(null));
+
 // ---------- status line ----------
 
 const PHASE_TEXT = {
   starting: 'Preparing your code…',
-  offering: 'Hold the two screens facing each other so each camera can see the other code.',
+  offering: 'Hold the two screens facing each other so each camera can see the other code. If the other phone hasn\'t opened the app, scan this code with its normal camera.',
   waiting: 'Got their code. Keep your screen in view of their camera.',
   answered: 'Got their code. Now let their camera see your new code.',
   connecting: 'Connecting…',
+};
+
+// On the phone that came in through a link, with its camera off.
+const GUEST_TEXT = {
+  offering: 'Let the other phone scan this code, or turn on your camera to scan theirs.',
+  answered: 'Almost there. Let the other phone scan this code.',
 };
 
 let holdUntil = 0;
@@ -61,7 +117,7 @@ function showPhase() {
     holdTimer = setTimeout(showPhase, wait + 20);
     return;
   }
-  const text = PHASE_TEXT[session.phase];
+  const text = (!useCamera && GUEST_TEXT[session.phase]) || PHASE_TEXT[session.phase];
   if (text) setStatus(text);
 }
 
@@ -103,13 +159,16 @@ async function updateCameraSwitch() {
 navigator.mediaDevices?.addEventListener?.('devicechange', updateCameraSwitch);
 
 function drawCode(bytes, kind) {
-  const { version, modules } = renderQR($('qr'), bytes);
+  // Offers are links, so a phone without the app open can start from its ordinary camera. Answers
+  // are only ever read by the app, so they stay as raw bytes, which are smaller.
+  const link = kind === 'offer' ? codeToLink(bytes, linkBase()) : null;
+  const { version, modules } = renderQR($('qr'), link ?? bytes);
   $('qr-card').dataset.state = 'ready';
   $('qr-card').dataset.kind = kind;
   $('qr').setAttribute('aria-label', kind === 'offer' ? 'Your pairing code' : 'Your answer code');
   $('qr-caption').textContent = kind === 'offer' ? 'Your code' : 'Your answer: let their camera see this';
   $('my-code-text').value = codeToText(bytes);
-  $('code-info').textContent = `Showing ${kind}: ${bytes.length} bytes, QR version ${version} (${modules}×${modules} modules)`;
+  $('code-info').textContent = `Showing ${kind}: ${bytes.length} bytes${link ? ' as a link' : ''}, QR version ${version} (${modules}×${modules} modules)`;
   console.log(`Showing ${kind} code: ${bytes.length} bytes, QR v${version}`);
 }
 
@@ -117,6 +176,7 @@ let generation = 0;   // a newer startPairing() call supersedes an older one sti
 
 async function startPairing(note = '') {
   const gen = ++generation;
+  const offer = linkCode;
   session?.close();
   session = null;
   connection = null;
@@ -124,16 +184,19 @@ async function startPairing(note = '') {
   $('view-connected').hidden = true;
   $('view-pair').hidden = false;
   $('qr-card').dataset.state = 'empty';
-  setStatus(note || 'Starting the camera…', note ? 'warn' : 'info', note ? 6000 : 0);
+  $('camera-wrap').hidden = !useCamera;
+  $('use-camera').hidden = useCamera || !navigator.mediaDevices?.getUserMedia;
+  setStatus(note || (useCamera ? 'Starting the camera…' : 'Preparing your code…'), note ? 'warn' : 'info', note ? 6000 : 0);
 
-  const problem = await startCamera();
-  const cert = await certificate;
+  const problem = useCamera ? await startCamera() : null;
+  known = await identity;
   if (gen !== generation) return;
-  // Experiments stay out of the way unless flagged: with one-scan off, pairing is the two-code flow,
+  // With one-scan off (the default outside Chromium), pairing is the two-code flow,
   // with no DTLS watchdog, exactly as before the experiment existed.
   const oneScan = flags.has('one-scan');
   const s = session = new PairingSession({
-    iceServers: iceServersFor(settings), certificate: cert, useDerivedCreds: oneScan, dtlsWatchdogMs: oneScan ? undefined : 0,
+    iceServers: iceServersFor(settings), certificate: known.certificate, useDerivedCreds: oneScan, dtlsWatchdogMs: oneScan ? undefined : 0,
+    knownPeers: () => known.peers.map(p => p.fp),
   });
   s.addEventListener('code', e => { if (s === session) drawCode(e.detail.bytes, e.detail.kind); });
   s.addEventListener('phase', e => {
@@ -152,22 +215,56 @@ async function startPairing(note = '') {
     if (s !== session) return;
     console.warn('Pairing attempt failed:', e.detail.reason);
     const hint = e.detail.failures >= 2 ? ' Are both devices on the same Wi-Fi?' : '';
+    if (!useCamera && navigator.mediaDevices?.getUserMedia) turnOnCamera();   // the link's code is used up: scan the new one here
     setStatus(`That attempt didn't connect, so here is a fresh code.${hint}`, 'warn', 6000);
   });
   s.addEventListener('closed', e => { if (s === session) startPairing(`Disconnected: ${e.detail.reason}. Scan again to reconnect.`); });
   try {
-    await s.start();
+    const outcome = await s.start(offer);
+    if (outcome) console.log('Code from the link:', outcome.result, outcome.error?.message || '');
+    if (outcome && outcome.result !== 'answered' && gen === generation) {
+      turnOnCamera();
+      setStatus(outcome.result === 'own-code' ? "That was this device's own code. Scan it with the other one."
+        : outcome.result === 'unsupported' ? 'That code comes from a newer version of pair2peer. Reload this page to update.'
+        : "That link's code couldn't be used. Scan the other screen instead.", 'warn', 6000);
+    }
   } catch (err) {
     console.error('Failed to start pairing:', err);
     if (gen === generation) setStatus(`Couldn't prepare a pairing code (${err?.message || err}).`, 'error');
     return;
+  } finally {
+    if (offer === linkCode) linkCode = null;
   }
   if (problem && gen === generation) setStatus(problem, 'warn', 15000);
 }
 
-async function acceptCode(bytes) {
+function turnOnCamera() {
+  useCamera = true;
+  $('camera-wrap').hidden = false;
+  $('use-camera').hidden = true;
+  startCamera().then(problem => { if (problem) setStatus(problem, 'warn', 15000); });
+}
+$('use-camera').addEventListener('click', () => { turnOnCamera(); showPhase(); });
+
+// The app was already open in this tab when a link brought another code.
+window.addEventListener('hashchange', () => {
+  const code = testMode ? null : takeLinkCode();
+  if (!code || connection) return;
+  linkCode = code;
+  useCamera = false;
+  scanner?.stop();
+  startPairing();
+});
+
+async function acceptCode(scanned) {
   const s = session;
   if (!s) return 'ignored';
+  const viaHost = viaFromScan(scanned);
+  if (viaHost) {
+    if (viaHost !== via) showVia(viaHost);
+    return 'via';
+  }
+  const bytes = scanToCode(scanned);
   const { result, error } = await s.accept(bytes);
   if (s !== session) return result;
   if (result !== 'duplicate') console.log('Scanned code:', result, error?.message || '');
@@ -225,9 +322,10 @@ function onOpen({ channel, pc }) {
   $('view-connected').hidden = false;
   showLinkState('connected');
   channel.addEventListener('message', e => onMessage(e.data));
-  send({ type: 'hello', app: 'pair2peer', version: VERSION });
+  send({ type: 'hello', app: 'pair2peer', version: VERSION, device: deviceName(), keeps: known.kept });
   if (session.role === 'answerer') send({ type: 'request-state' });
-  chat.note(`Connected at ${new Date().toLocaleTimeString()}`);
+  const again = known.find(session.peerFingerprint);
+  chat.note(`${again ? `Reconnected to a device you know (${again.name})` : 'Connected'} at ${new Date().toLocaleTimeString()}`);
   console.log(`Connected as ${session.role}`);
 
   $('check-code').textContent = '…';
@@ -245,11 +343,22 @@ function onMessage(data) {
   if (msg.type === 'hello') {
     const theirs = String(msg.version ?? 'unknown').slice(0, 40);
     if (connection) connection.peerVersion = theirs;
+    rememberPeer(msg);
     if (theirs !== VERSION && theirs !== 'dev' && VERSION !== 'dev') chat.note(`The other device runs pair2peer ${theirs}; this one runs ${VERSION}.`);
     return;
   }
   if (chat.receive(msg) || board.receive(msg)) return;
   console.log('Ignoring message of type', msg.type);
+}
+
+// Both sides are proven by now: DTLS matched the fingerprints from the codes. Remember the other
+// device only if it keeps its identity too; otherwise it would be a stranger next time anyway.
+async function rememberPeer(hello) {
+  const fp = session?.peerFingerprint;
+  if (hello.keeps !== true || !fp || !known.kept) return;
+  const name = String(hello.device ?? '').replace(/[^\w .'-]/g, '').trim().slice(0, 30) || 'Device';
+  if (await known.remember(fp, name)) chat.note(`This device will remember the other one (${name}). Next time, one scan can be enough.`);
+  showPeers();
 }
 
 async function refreshDetails() {
@@ -355,10 +464,48 @@ $('public-stun').addEventListener('change', () => {
   else startPairing('Network setting changed, so here is a new code.');
 });
 
+// ---------- remembered devices ----------
+
+function showPeers() {
+  const peers = known?.peers ?? [];
+  $('remember').checked = settings.remember;
+  $('forget-all').hidden = !peers.length;
+  $('peers').replaceChildren(...peers.map(peer => {
+    const li = document.createElement('li');
+    const text = document.createElement('span');
+    text.textContent = `${peer.name} · ${bytesToFp(peer.fp).slice(0, 5)} · last seen ${new Date(peer.lastSeen).toLocaleDateString()}`;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'secondary';
+    button.textContent = 'Forget';
+    button.addEventListener('click', async () => { await known.forget(peer.fp); showPeers(); });
+    li.append(text, button);
+    return li;
+  }));
+}
+identity?.then(id => { known ??= id; showPeers(); });
+
+// A new identity also means devices that remember us no longer recognise us.
+async function newIdentity(note) {
+  await known?.reset();
+  identity = Identity.load({ keep: settings.remember });
+  known = await identity;
+  showPeers();
+  if (connection) chat.note('This applies from the next pairing.');
+  else startPairing(note);
+}
+$('forget-all').addEventListener('click', () => newIdentity('Everything is forgotten, so here is a new code.'));
+$('remember').addEventListener('change', () => {
+  settings.remember = $('remember').checked;
+  saveSettings(settings);
+  newIdentity(settings.remember ? 'New devices will be remembered. Here is a new code.' : 'Nothing is remembered now. Here is a new code.');
+});
+
 // ---------- experiments ----------
 
 function showFlags() {
-  const on = describeFlags(flags);
+  const usual = defaultFlags();
+  const on = describeFlags([...flags].filter(n => !usual.includes(n)));
   $('flags-badge').hidden = !on;
   $('flags-badge').textContent = on ? `Experiments on: ${on}` : '';
 }
@@ -487,7 +634,7 @@ const built = BUILD_DATE ? ` · built ${new Date(BUILD_DATE).toISOString().slice
 $('version').textContent = `pair2peer ${VERSION} · ${COMMIT}${built}`;
 console.log(`pair2peer ${VERSION} (${COMMIT})${built}`);
 
-const busy = () => !!connection || ['waiting', 'answered', 'connecting'].includes(session?.phase);
+const busy = () => !!connection || !!linkCode || ['waiting', 'answered', 'connecting'].includes(session?.phase);
 const pwa = DEV ? { applyUpdate() {} } : registerServiceWorker({
   isBusy: busy,
   onUpdateWaiting: () => { $('update-banner').hidden = false; },
@@ -510,7 +657,7 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     keepAwake();
-    if (!connection && session) startCamera().then(problem => { if (problem) setStatus(problem, 'warn', 15000); });
+    if (!connection && session && useCamera) startCamera().then(problem => { if (problem) setStatus(problem, 'warn', 15000); });
   } else if (!connection) {
     scanner?.stop();   // the OS would cut the camera off anyway; restart cleanly on return
   }
@@ -530,6 +677,8 @@ window.pair2peer = {
   send: text => send({ type: 'chat', text }),
   diagnostics: () => (connection ? collectDiagnostics(connection.pc) : null),
   selfTest: () => runSelfTest({ iceServers: iceServersFor(settings) }),
+  get link() { return session?.code ? codeToLink(session.code, linkBase()) : null; },
+  get peers() { return known?.peers.map(p => ({ name: p.name, fp: bytesToFp(p.fp) })) ?? []; },
   get wakeLock() { return wakeLock; },
   get flags() { return [...flags]; },
   report,
@@ -542,6 +691,12 @@ if (testMode) {
     $('report-status').dataset.tone = 'error';
   });
 } else {
+  const offered = params.get('via');
+  if (offered !== null) {
+    params.delete('via');
+    history.replaceState(null, '', location.pathname + (params.size ? `?${params}` : ''));
+  }
+  showVia(lanBase(offered) && offered !== via ? offered : null);
   keepAwake();
   startPairing();
 }

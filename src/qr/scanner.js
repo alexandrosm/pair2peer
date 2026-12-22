@@ -1,4 +1,5 @@
-// Camera + QR decoding loop. Reports each code's raw bytes (QR byte mode) through `onCode`.
+// Camera + QR decoding loop. Reports each code's raw bytes through `onCode` (for text, its
+// characters; codec/link.js turns links into pairing codes).
 
 import jsQR from 'jsqr';
 import { sameBytes } from '../pairing/roles.js';

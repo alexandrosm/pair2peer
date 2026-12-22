@@ -1,0 +1,117 @@
+// This device's lasting identity and the devices it has paired with, kept in IndexedDB.
+//
+// The identity is the DTLS certificate. Its private key can't be read out, not even by this page;
+// the browser only stores and uses it. Keeping it means our fingerprint is the same next time, so
+// a device that has met us recognises us. When storage is missing (plain http, private mode, a
+// browser that can't store certificates) we get a certificate for this visit and remember nobody.
+
+import { makeCertificate } from './session.js';
+import { sameBytes } from './roles.js';
+
+const DB = 'pair2peer';
+const STORE = 'identity';
+const DAY = 24 * 60 * 60 * 1000;
+const LIFETIME = 365 * DAY;        // the most browsers allow
+const RENEW_BEFORE = 14 * DAY;     // a new certificate is a new identity: others have to pair again
+export const MAX_PEERS = 12;       // each one is a guess to try when someone unknown connects
+
+function open() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function transact(db, mode, fn) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, mode);
+    let result;
+    fn(tx.objectStore(STORE), value => { result = value; });
+    tx.oncomplete = () => resolve(result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+const usable = cert => cert?.expires > Date.now() + RENEW_BEFORE;
+
+export class Identity {
+  #db = null;
+  certificate = null;
+  peers = [];          // [{ fp: Uint8Array, name, lastSeen }], most recent first
+
+  /** True if this certificate will still be here next time, so others may remember it. */
+  get kept() { return this.#db !== null; }
+
+  static async load({ keep = true } = {}) {
+    const id = new Identity();
+    if (keep && globalThis.isSecureContext && globalThis.indexedDB) {
+      try {
+        const db = await open();
+        let [cert, peers] = await transact(db, 'readonly', (s, done) => {
+          const c = s.get('certificate');
+          const p = s.get('peers');
+          p.onsuccess = () => done([c.result, p.result]);
+        });
+        if (!usable(cert)) {
+          const fresh = await makeCertificate({ expires: LIFETIME });
+          if (!fresh) throw new Error('no certificate to keep');
+          // Another tab may have done the same meanwhile: the first one stored wins.
+          await transact(db, 'readwrite', s => {
+            const r = s.get('certificate');
+            r.onsuccess = () => { if (!usable(r.result)) s.put(fresh, 'certificate'); };
+          });
+          cert = await transact(db, 'readonly', (s, done) => { const r = s.get('certificate'); r.onsuccess = () => done(r.result); });
+        }
+        id.certificate = cert;
+        id.peers = (Array.isArray(peers) ? peers : []).filter(p => p?.fp?.length === 32);
+        id.#db = db;
+        return id;
+      } catch (err) {
+        console.warn('Not remembering devices:', err?.name, err?.message);
+      }
+    }
+    id.certificate = await makeCertificate();
+    return id;
+  }
+
+  find(fp) { return this.peers.find(p => sameBytes(p.fp, fp)) ?? null; }
+
+  /** Remember a device we are connected to. Resolves to true if it is new. */
+  async remember(fp, name) {
+    if (!this.kept || fp?.length !== 32) return false;
+    const isNew = !this.find(fp);
+    this.peers = [{ fp, name, lastSeen: Date.now() }, ...this.peers.filter(p => !sameBytes(p.fp, fp))].slice(0, MAX_PEERS);
+    await this.#save();
+    return isNew;
+  }
+
+  async forget(fp) {
+    this.peers = this.peers.filter(p => !sameBytes(p.fp, fp));
+    await this.#save();
+  }
+
+  /** Forget everyone and drop the identity itself. Load a new one afterwards. */
+  async reset() {
+    this.peers = [];
+    if (this.#db) await transact(this.#db, 'readwrite', s => s.clear());
+  }
+
+  async #save() {
+    if (this.#db) await transact(this.#db, 'readwrite', s => s.put(this.peers, 'peers')).catch(err => console.warn('Could not save devices:', err));
+  }
+}
+
+/** What to call this device on the other one. Browsers don't reveal the owner's name for it. */
+export function deviceName(nav = navigator) {
+  const ua = nav.userAgent || '';
+  if (/iPhone/.test(ua)) return 'iPhone';
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && nav.maxTouchPoints > 1)) return 'iPad';
+  if (/Android/.test(ua)) return /Mobile/.test(ua) ? 'Android phone' : 'Android tablet';
+  if (/CrOS/.test(ua)) return 'Chromebook';
+  if (/Macintosh/.test(ua)) return 'Mac';
+  if (/Windows/.test(ua)) return 'Windows PC';
+  return /Linux/.test(ua) ? 'Linux computer' : 'Device';
+}

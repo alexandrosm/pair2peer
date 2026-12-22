@@ -2,6 +2,7 @@
 // "pair2peer:" followed by the code bytes in base64url. Same bytes as the QR code.
 
 import { InvalidCodeError } from './sdp-codec-v3.js';
+import { linkToCode } from './link.js';
 
 const PREFIX = 'pair2peer:';
 
@@ -13,6 +14,8 @@ export function codeToText(bytes) {
 
 export function textToCode(text) {
   let s = String(text).trim();
+  const fromLink = linkToCode(s);
+  if (fromLink) return fromLink;
   if (s.toLowerCase().startsWith(PREFIX)) s = s.slice(PREFIX.length);
   s = s.replace(/\s+/g, '');
   if (!/^[A-Za-z0-9_-]+$/.test(s)) throw new InvalidCodeError('not a pair2peer code');
