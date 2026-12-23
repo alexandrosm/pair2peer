@@ -128,7 +128,8 @@ function connectionLimit(max) {
 async function knockCheck() {
   const sessions = [];
   try {
-    for (let i = 0; i < 2; i++) sessions.push(new PairingSession({ certificate: await makeCertificate(), useDerivedCreds: false, knock: true }));
+    for (let i = 0; i < 2; i++) sessions.push(new PairingSession({ certificate: await makeCertificate(), useDerivedCreds: false, knock: true,
+      scanning: i === 1 }));   // sockets for one of them: Safari's engine stalls with twice as many on a page
     const [a, b] = sessions;
     const open = Promise.all(sessions.map(s => new Promise(resolve => s.addEventListener('open', resolve, { once: true }))));
     await Promise.all([a.start(), b.start()]);

@@ -7,6 +7,7 @@
 
 import { makeCertificate } from './session.js';
 import { sameBytes } from './bytes.js';
+import { hexToBytes, parseSDP } from '../codec/sdp-codec-v3.js';
 
 const DB = 'pair2peer';
 const STORE = 'identity';
@@ -35,11 +36,26 @@ function transact(db, mode, fn) {
   });
 }
 
+// getFingerprints() is missing in Firefox up to at least 137. Any description made with it says it too.
+async function fingerprint(certificate) {
+  if (!certificate) return null;
+  const listed = certificate.getFingerprints?.().find(f => f.algorithm === 'sha-256');
+  if (listed) return hexToBytes(listed.value);
+  const pc = new RTCPeerConnection({ certificates: [certificate] });
+  try {
+    pc.createDataChannel('x');
+    return parseSDP((await pc.createOffer()).sdp).fp;
+  } finally {
+    pc.close();
+  }
+}
+
 const usable = cert => cert?.expires > Date.now() + RENEW_BEFORE;
 
 export class Identity {
   #db = null;
   certificate = null;
+  fp = null;           // its SHA-256 fingerprint
   peers = [];          // [{ fp: Uint8Array, name, lastSeen }], most recent first
 
   /** True if this certificate will still be here next time, so others may remember it. */
@@ -66,6 +82,7 @@ export class Identity {
           cert = await transact(db, 'readonly', (s, done) => { const r = s.get('certificate'); r.onsuccess = () => done(r.result); });
         }
         id.certificate = cert;
+        id.fp = await fingerprint(cert);
         id.peers = (Array.isArray(peers) ? peers : []).filter(p => p?.fp?.length === 32);
         id.#db = db;
         return id;
@@ -74,6 +91,7 @@ export class Identity {
       }
     }
     id.certificate = await makeCertificate();
+    id.fp = await fingerprint(id.certificate);
     return id;
   }
 

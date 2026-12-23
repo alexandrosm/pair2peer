@@ -1,15 +1,15 @@
-// Every pair of browser engines, both ways round, with one scan and, if that isn't enough, a second
-// one after 8 seconds, as people do it. And each engine with the hub.
+// Every pair of browser engines, both ways round, with one scan. If that isn't enough it counts as a
+// failure, and a second scan follows after 8 seconds, as people do it. And each engine with the hub.
 //
 //   (cd test/browsers && npm install && npm run install-browsers) && (cd lab/super-hub && npm install)
 //   npm run build && npm run test:browsers
 //
-// WebKit here is Safari's engine on Linux, not Safari: it has no camera, so its addresses stay hidden
-// behind .local names, which only resolve where multicast works.
+// WebKit here is Safari's engine on Linux, not Safari: it has no camera, so it hides its addresses
+// behind .local names. HIDDEN=1 leaves them hidden; they only resolve where multicast works.
 
 import { firefox, webkit } from 'playwright-core';
 import { startServer, launchBrowser, openApp, sleep } from '../e2e/helpers.mjs';
-import { startHub } from '../../lab/super-hub/hub.mjs';
+import { startHub, lanAddress } from '../../lab/super-hub/hub.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,6 +26,14 @@ const errors = [];
 const open = async name => {
   if (name === 'chrome') return (await openApp(chrome, server.url)).page;
   const page = await (await others[name].newContext()).newPage();
+  // With the camera on, Safari shows real addresses. This one has no camera, so put them in.
+  if (name === 'webkit' && !process.env.HIDDEN) await page.addInitScript(ip => {
+    const { get } = Object.getOwnPropertyDescriptor(RTCPeerConnection.prototype, 'localDescription');
+    Object.defineProperty(RTCPeerConnection.prototype, 'localDescription', { get() {
+      const d = get.call(this);
+      return d && { type: d.type, sdp: d.sdp.replace(/\S+\.local/g, ip) };
+    } });
+  }, lanAddress());
   page.on('pageerror', e => errors.push(`${name}: ${e.message}`));
   await page.goto(server.url);
   for (let i = 0; i < 100 && !await page.evaluate(() => window.pair2peer?.code?.length > 0); i++) await sleep(100);
@@ -67,10 +75,20 @@ try {
       await accept(a, await code(b));
       two = await within(8000, a, b);
     }
-    if (one === null && two === null) failed++;
+    if (one === null) failed++;   // the second scan is only there to show whether that still works
     console.log(`${shows.padEnd(8)} <- ${scans.padEnd(8)} ${one !== null ? `one scan, ${one} ms` : two !== null ? `two scans, ${two} ms after the second` : 'NO CONNECTION'}`);
     await a.close();
     await b.close();
+  }
+  // The browser report's own check, which people run on their phones.
+  for (const name of ['firefox', 'webkit']) {
+    const p = await open(name);
+    await p.goto(server.url + '?test');
+    for (let i = 0; i < 600 && !await p.evaluate(() => window.pair2peer?.report?.done); i++) await sleep(100);
+    const line = (await p.evaluate(() => pair2peer.report.text)).split('\n').find(l => l.includes('A reply sent by knocking'));
+    if (!/^\s*ok/.test(line ?? '')) failed++;
+    console.log(`${name} report: ${line?.trim()}`);
+    await p.close();
   }
   for (const e of new Set(errors)) console.log('page error:', e);
 } finally {
