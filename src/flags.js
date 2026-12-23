@@ -4,10 +4,15 @@
 // all off). The choice is kept per device. A home-screen app has its own storage, so set flags
 // inside it.
 //
-// An experiment is an entry here: 'name': { label, about }. There are none at the moment, and the
-// Experiments panel is hidden when there are none.
+// An experiment is an entry here: 'name': { label, about }. The Experiments panel is hidden when
+// there are none.
 
-export const EXPERIMENTS = {};
+export const EXPERIMENTS = {
+  group: {
+    label: 'Groups',
+    about: 'Connect more than two devices. Turn it on on every device. Once connected, “Add a device” keeps showing a code, and whoever scans it is linked to everyone in the group.',
+  },
+};
 
 const KEY = 'pair2peer.flags';
 const known = (names, experiments) => [...new Set(names)].filter(n => Object.hasOwn(experiments, n));

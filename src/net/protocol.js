@@ -2,9 +2,11 @@
 //
 //   hello        { app: 'pair2peer', version, device, keeps }   sent by both sides on open; keeps:
 //                the sender's identity will be the same next time, so it can be remembered
+//                kind: 'browser' or 'hub'; can: its abilities (group/capabilities.js); code: a hub's
 //   chat         { text }
 //   add-stroke   { stroke: { color, points: [{x, y}] } }  canvas coordinates are 400x300
 //   clear-canvas {}
+//   members, signal, bye   how a group forms (group/group.js)
 //   request-state / state-sync { state: { canvas: { strokes } } }
 //
 // Plain (non-JSON) text is treated as chat, which is how pair2peer 3.0 and earlier sent it.

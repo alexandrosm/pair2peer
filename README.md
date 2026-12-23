@@ -37,6 +37,9 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 - A code is also a link: the second phone needs no app open and no camera permission.
 - *Settings → Both phones must scan* keeps out anyone who merely saw your code.
 - Devices remember each other (Settings).
+- Experiment (`?flags=group` on every device): groups of up to eight. One scan links a newcomer to
+  everyone, any phone can keep adding devices, and a [super-hub](lab/super-hub/README.md) on a
+  computer has one code that always works.
 - With no internet at all, a computer can hand the app to phones: `npm run serve`.
 - The connection is encrypted with DTLS, keyed to the fingerprints exchanged in the codes. Both
   screens show a check code derived from those fingerprints.
@@ -78,6 +81,8 @@ test/unit/             Node tests: codec (with golden vectors from 3.0), QR, pai
 test/e2e/              two browser contexts pairing in headless Chrome
 test/stress/           randomized pairing rounds (npm run test:stress)
 lab/v3-codec/          browser experiments behind the codec's design
+src/group/             groups: links between everyone, and who can do what
+lab/super-hub/         a hub on a computer, joined with a permanent code
 lab/knock/             replying through the ports of connectivity checks
 lab/rediscovery/       finding the hub again after DHCP moves it: stand-in hub, search, phone page
 docs/                  protocol, design, roadmap, prior art
@@ -135,5 +140,6 @@ runs a stand-in hub for phone tests (see [its README](lab/rediscovery/README.md)
 - [Roadmap](docs/roadmap.md): what comes next and what "done" means for it
 - [Prior art](docs/prior-art.md): serverless-webrtc, QWBP, libp2p WebRTC Direct, Matter
 - [Codec lab](lab/v3-codec/README.md): measurements and browser-behaviour experiments
+- [Super-hub lab](lab/super-hub/README.md): a computer as a member that is always there
 - [Knock lab](lab/knock/README.md): replying without a second scan
 - [Rediscovery lab](lab/rediscovery/README.md): how fast a phone finds the hub after its address changes

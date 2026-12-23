@@ -2,7 +2,7 @@
 
 Where pair2peer is, and the order of the next steps. The why is in [design.md](design.md).
 
-## Now: a solid two-phone pairing app (3.8)
+## Now: a solid two-phone pairing app (3.9)
 
 - One scan pairs two browsers on the same network (a second one is the backup),
   with no servers involved
@@ -15,7 +15,8 @@ Where pair2peer is, and the order of the next steps. The why is in [design.md](d
   permission; one rule covers every case (whoever scans a code replies to it); remembered devices reconnect with
   one scan in total ([protocol 1](protocol.md#1-pairing-flow)); `npm run serve` hands out the app
   without internet.
-- Experiments ship on master behind flags (none at the moment), and the browser report (`?test`)
+- Experiments ship on master behind flags (now: `group`, [groups and phones as
+  hubs](design.md#phones-as-hubs)), and the browser report (`?test`)
   checks any browser from the live site.
 - Unit tests and two-device browser tests run on every pull request; master deploys only if they pass.
 
@@ -25,7 +26,8 @@ Done when an iPhone and an Android phone pair with a single scan, reconnect afte
 scanning, receive a signed 1 MB bundle, relay it to each other, and all of it works with the
 router's internet connection unplugged.
 
-1. **Hub peer (`hub/`, Go + Pion).** An ICE-lite listener that a browser can connect to from QR data
+1. **Hub peer.** A first version in JavaScript is in [lab/super-hub](../lab/super-hub/README.md): a
+   permanent code, one scan, and it keeps the shared drawing. Still to do, there or in Go with Pion: an ICE-lite listener that a browser can connect to from QR data
    alone: the hub's code carries its fingerprint and address, the browser's checks reach the hub as
    peer-reflexive, so no second code is needed. This is the asymmetric "invite" mode. It keeps its
    key across restarts, listens on a fixed UDP port and derives its ICE credentials from its
