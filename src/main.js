@@ -88,6 +88,8 @@ $('via-stop').addEventListener('click', () => setVia(null));
 
 // ---------- status line ----------
 
+const HUB_TEXT = 'The hub doesn\'t answer. Is this device on the same Wi-Fi as the hub? Join it, then scan again.';
+const HUB_MS = 3000;
 const PHASE_TEXT = {
   starting: 'Preparing your code…',
   offering: 'Scan this with the other phone, or hold the two screens face to face.',
@@ -127,7 +129,7 @@ function showPhase() {
     holdTimer = setTimeout(showPhase, wait + 20);
     return;
   }
-  const text = (knocked && session.phase === 'offering' && KNOCK_TEXT) || (!useCamera && GUEST_TEXT[session.phase]) || PHASE_TEXT[session.phase];
+  const text = (session.phase === 'answered' && session.toHub && HUB_TEXT) || (knocked && session.phase === 'offering' && KNOCK_TEXT) || (!useCamera && GUEST_TEXT[session.phase]) || PHASE_TEXT[session.phase];
   if (text) setStatus(text);
 }
 
@@ -208,7 +210,8 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
   s.addEventListener('phase', e => {
     if (s !== session) return;
     console.log('Phase:', e.detail.phase);
-    if (e.detail.phase === 'answered' && s.sending) setStatus('Got it. Connecting…', 'info', SENDING_MS);   // then showPhase()
+    if (e.detail.phase === 'answered' && s.toHub) setStatus('That is a hub. Connecting…', 'info', HUB_MS);   // likewise
+    else if (e.detail.phase === 'answered' && s.sending) setStatus('Got it. Connecting…', 'info', SENDING_MS);   // then showPhase()
     else showPhase();
   });
   s.addEventListener('open', e => { if (s === session) onOpen(s, e.detail); });

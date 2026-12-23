@@ -34,7 +34,11 @@ const sha = async (bytes, alg = 'SHA-256') => new Uint8Array(await crypto.subtle
 const fromB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const toB64 = bytes => btoa(String.fromCharCode(...bytes));
 
-export const canKnock = () => !!globalThis.crypto?.subtle && !!globalThis.RTCPeerConnection;
+/**
+ * Only Chromium: other browsers don't show the ports of incoming checks, and merely opening this many
+ * sockets keeps Safari's engine and Firefox from connecting at all.
+ */
+export const canKnock = (nav = navigator) => !!globalThis.crypto?.subtle && /Chrom(e|ium)\/\d/.test(nav.userAgent || '');
 
 /** What a port stands for. A short message uses only the first SHORT bytes. */
 export async function vector(port) {
@@ -54,13 +58,16 @@ export async function agreedCreds(secret) {
   return toCreds(new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(secret), new TextEncoder().encode('pair2peer reply'))));
 }
 
+/** Do these credentials fit in a message? Firefox's don't. */
+export const fits = ({ ufrag, pwd }) => /^[A-Za-z0-9+/]{4}$/.test(ufrag) && /^[A-Za-z0-9+/]{24}$/.test(pwd);
+
 const withCheck = async body => Uint8Array.of(...body, ...(await sha(body)).slice(0, CHECK));
 
 /** Resolves to the message; without credentials if they are the `agreed` ones. Null if it can't be one. */
 export async function encodeKnock({ ufrag, pwd, sha1 }, agreed) {
   if (sha1?.length !== FP) return null;
   if (ufrag === agreed.ufrag && pwd === agreed.pwd) return withCheck(sha1);
-  if (!/^[A-Za-z0-9+/]{4}$/.test(ufrag) || !/^[A-Za-z0-9+/]{24}$/.test(pwd)) return null;   // Firefox's don't fit
+  if (!fits({ ufrag, pwd })) return null;
   return withCheck(Uint8Array.of(...fromB64(ufrag), ...fromB64(pwd), ...sha1));
 }
 

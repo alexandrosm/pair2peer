@@ -140,9 +140,17 @@ the screen, or a photo of it, and is on the network can get in, until someone el
 admits one device. Comparing the check code settles any doubt, and *Both phones must scan* restores
 the older rule, where a photo of one code gets nobody in.
 
-**A hub's code** is such an offer with a fixed port, password and certificate. The hub tells phones
-apart by address and port. It knows the reply's credentials from the password (short), or reads them
-from the ports itself (long), and learns the certificate from DTLS; the proof is what admits the phone.
+**Only Chromium knocks and listens.** Firefox and WebKit don't show the ports of incoming checks. And
+just opening the sockets keeps WebKit from connecting at all, which broke pairing with an iPhone's
+code in 3.8 and 3.9. So those browsers need the second scan, except with a hub:
+
+**Whispering to a hub.** A hub's code is an ordinary offer with a fixed port, password and certificate,
+and the ICE ufrag `hub1`. Browsers' are random, so that tells it apart. The phone names the hub's port
+as a TURN server, and the browser sends it the username the page chose: `p2p1.` and, in base64url, the
+reply's ufrag and password (each with its length), the SHA-256 of its certificate, the ports it will
+connect from, and an HMAC-SHA-256 over `pair2peer whisper`, the hub's fingerprint and all that, keyed
+with the password from the code. The hub answers 403, which ends the TURN side. One request, any
+browser, no changed credentials; and DTLS checks the certificate as usual, so no proof is needed later.
 
 ### 1.4 Earlier: one scan each
 
