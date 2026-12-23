@@ -427,7 +427,8 @@ export class PairingSession extends EventTarget {
 
   async #onOffer(info, bytes) {
     if (sameBytes(bytes, this.#reply?.to)) return { result: 'duplicate' };
-    const knocks = this.#canKnockAt(info);
+    // Firefox hears only those who go by the name it expects. If we can't, ask for the second scan now.
+    const knocks = this.#canKnockAt(info) && (fits(info) || await this.#agreeable());
     if (knocks && opensLate()) {
       await Promise.race([this.#prepareKnocker(), new Promise(r => setTimeout(r, SOCKETS_MS))]);
       if (this.#link || this.#closed) return { result: 'ignored' };

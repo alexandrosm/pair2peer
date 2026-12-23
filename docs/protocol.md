@@ -155,7 +155,10 @@ and connects to the first port, which is untouched by all this. Versions before 
   Firefox knocks with one socket per connection.
 - Firefox hears only callers whose ICE ufrag it expects. Sockets that knock therefore all go by
   `knck`. Under Chrome's ban on changing credentials Chrome can't, so scanning a Firefox code with
-  Chrome will then take the second scan again. All other pairs keep one.
+  Chrome will then take the second scan again, which the screen asks for right away. All other pairs
+  keep one, including Firefox scanning Chrome. Nothing on the network gets around it: Firefox answers
+  callers it doesn't expect, but no statistic or event tells the page (tried with 60 of them, at the
+  door and at the offer). A hub, or both phones scanning face to face, still makes it one step.
 - Checks that reach a Firefox offer before the reply does slow it down for seconds, so the scanner
   connects 0.3 s after knocking.
 - Firefox doesn't tell a page the SHA-1 of its own certificate. The page connects to itself and reads
