@@ -1,5 +1,4 @@
-// The app in Chrome against the hub, today and with changed ICE credentials refused. For phones with
-// addresses of their own, see separate.mjs.
+// The app in Chrome against the hub, today and with changed ICE credentials refused.
 //
 //   npm run build && (cd lab/super-hub && npm install) && node lab/super-hub/test.mjs
 import assert from 'node:assert/strict';
@@ -40,8 +39,6 @@ try {
         }
         console.log(`      from scan to joined: median ${times.sort((x, y) => x - y)[5]} ms, slowest ${times[9]} ms`);
       });
-      // Phones in one browser share an address, so their knocks would mix: separate.mjs has the rest.
-      if (!flags.length) {
       await check(`${label}: three phones at once end up linked to the hub and each other`, async () => {
         const devs = [await open(), await open(), await open()];
         await sleep(1500);
@@ -62,7 +59,6 @@ try {
         await Promise.all([a, b, d].map(members(3)));
         await close([a, b, c, d]);
       });
-      }
       await check(`${label}: the drawing is still there after everyone left and the hub restarted`, async () => {
         const a = await open();
         await scan(a);
@@ -90,7 +86,7 @@ try {
       await check(`${label}: someone who hasn't read the code properly is turned away`, async () => {
         const d = await openApp(browser, `${server.url}?flags=none`, { as: p => p.evaluateOnNewDocument(() => {
           const sign = SubtleCrypto.prototype.sign;
-          SubtleCrypto.prototype.sign = async function (...args) { const mac = new Uint8Array(await sign.apply(this, args)); if (args[2].length > 60) mac[0] ^= 1; return mac.buffer; };
+          SubtleCrypto.prototype.sign = async function (...args) { const mac = new Uint8Array(await sign.apply(this, args)); mac[0] ^= 1; return mac.buffer; };
         }) });
         await sleep(1000);
         const before = hub.group.size;

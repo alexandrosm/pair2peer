@@ -1,0 +1,8 @@
+{
+  "name": "pair2peer-browsers",
+  "private": true,
+  "type": "module",
+  "description": "The app in Chrome, Firefox and WebKit, with each other and with the hub.",
+  "scripts": { "install-browsers": "playwright-core install firefox webkit" },
+  "dependencies": { "playwright-core": "1.66.1" }
+}

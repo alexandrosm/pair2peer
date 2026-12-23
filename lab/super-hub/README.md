@@ -19,7 +19,6 @@ phone is also linked to everyone else at the hub, and shows the hub's code when 
 - It needs `openssl`, and `node-datachannel` (libdatachannel, MPL 2.0), which has builds for Linux,
   macOS and Windows.
 
-`test.mjs` runs it against the app in Chrome, and `separate.mjs` (root, Linux) with phones that each
-have an address of their own. Both also run with Chrome's coming ban on changed ICE credentials.
-Measured on one machine, from scan to joined: 0.10 s, or 0.31 s under the ban. Nothing here has run
-with real phones yet.
+`test.mjs` runs it against the app in Chrome, also with Chrome's coming ban on changed ICE credentials.
+`npm run test:browsers` in the project runs it with Firefox and WebKit too: all three join with one
+scan. Nothing here has run with real phones yet.

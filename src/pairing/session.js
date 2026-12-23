@@ -27,7 +27,8 @@
 
 import { encodeSDP, decode, parseSDP, toSDP, deriveCreds, withIceCreds, hexToBytes, bytesToFp, offerId } from '../codec/sdp-codec-v3.js';
 import { compareBytes, sameBytes } from './bytes.js';
-import { Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, isProof, knockTargets, ownSha1, peerSha256, proof, proves } from './knock.js';
+import { HUB_UFRAG, whisper } from './whisper.js';
+import { Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, fits, isProof, knockTargets, ownSha1, peerSha256, proof, proves } from './knock.js';
 
 const GATHER_TIMEOUT_MS = 2500;
 const SLOW_AFTER_MS = 12000;
@@ -130,6 +131,8 @@ export class PairingSession extends EventTarget {
   get code() { return this.#shown; }
   /** Is our reply on its way over the network, so that the second scan may not be needed? */
   get sending() { return !!this.#reply?.knocks; }
+  /** Are we answering a hub? It needs no second scan, only to be in reach. */
+  get toHub() { return !!this.#reply?.hub; }
   get fingerprint() { return this.#fp; }
   get peerFingerprint() { return this.#link?.fp ?? null; }
   get peerConnection() { return (this.#link ?? this.#reply ?? this.#offer)?.pc ?? null; }
@@ -389,15 +392,23 @@ export class PairingSession extends EventTarget {
   async #onOffer(info, bytes) {
     if (sameBytes(bytes, this.#reply?.to)) return { result: 'duplicate' };
     this.#drop(this.#reply);
-    const reply = this.#reply = this.#open({ code: null, to: bytes, fp: info.fp, knocks: this.#canKnockAt(info) });
+    const reply = this.#reply = this.#open({ code: null, to: bytes, fp: info.fp, knocks: this.#canKnockAt(info), hub: info.ufrag === HUB_UFRAG });
     const { pc, until } = reply;
     pc.addEventListener('datachannel', e => this.#watchChannel(reply, e.channel));
     try {
-      await until(pc.setRemoteDescription({ type: 'offer', sdp: toSDP(info) }));
+      // Firefox slows down for seconds when checks reach it before it has our reply. So don't send any,
+      // and let it find us; unless our own addresses are hidden, and only we can find it. (Another
+      // Firefox would rather give up than wait like this.)
+      const wait = /^[0-9a-f]{8}$/.test(info.ufrag) && !/Firefox/.test(navigator.userAgent);
+      await until(pc.setRemoteDescription({ type: 'offer', sdp: toSDP(wait ? { ...info, cands: [] } : info) }));
       const derived = await until(this.#setLocal(pc, await until(pc.createAnswer()), reply.knocks ? await agreedCreds(info.pwd) : null));
-      // Now rather than when we knock: a hub needs no knocks, and connects within milliseconds.
+      // Now rather than when we knock: the channel mustn't open before we can prove ourselves.
       if (reply.knocks) reply.proof = proof(info.pwd, info.fp, parseSDP(pc.localDescription.sdp).fp);
       await until(waitForGathering(pc));
+      if (wait && !parseSDP(pc.localDescription.sdp).cands.some(c => /^[\d.]+$/.test(c.addr))) {
+        for (const c of info.cands) pc.addIceCandidate({ candidate: `candidate:1 1 udp 2122260223 ${c.addr} ${c.port} typ ${c.kind}`, sdpMid: '0' }).catch(() => {});
+      }
+      if (reply.hub) whisper(info, pc.localDescription.sdp).catch(err => console.warn('Whispering failed:', err));   // it names our ports
       if (this.#link) return { result: 'answered' };   // a device that knows us was that quick
       if (this.#closed || reply !== this.#reply) return { result: 'ignored' };
       reply.code = encodeSDP(pc.localDescription.sdp, 'answer', { derived, replyTo: offerId(info) });
@@ -437,7 +448,7 @@ export class PairingSession extends EventTarget {
 
   // An offer with derived credentials comes from a device that isn't listening: its password is no secret.
   #canKnockAt(info) {
-    return this.#knocking && info.fpAlg === 'sha-256' && !info.derived && knockTargets(info).length > 0;
+    return this.#knocking && fits(info) && info.ufrag !== HUB_UFRAG && info.fpAlg === 'sha-256' && !info.derived && knockTargets(info).length > 0;
   }
 
   // Send the reply we're showing in the ports we connect from as well.

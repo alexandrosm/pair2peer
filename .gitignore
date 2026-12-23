@@ -5,3 +5,4 @@ dist/
 .env
 lab/super-hub/state/
 lab/super-hub/package-lock.json
+test/browsers/package-lock.json

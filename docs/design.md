@@ -134,7 +134,7 @@ codes through whoever told them; the larger fingerprint starts. Joining, merging
 repairing a lost link all follow. Nobody is in charge, and the group outlives whoever started it.
 
 **A hub speaks the phones' protocol.** Its code is an ordinary offer that never goes stale, answered
-like any other, knocking included. What a browser can't do is keep a port and a password for good and
+like any other; phones [whisper](protocol.md#13-one-scan-between-strangers) their reply to it. What a browser can't do is keep a port and a password for good and
 take many callers on them; that is all `reachable` is. So a phone with a hub in its group shows the
 hub's code instead of its own, which also makes one scan work where the phone's own browser can't
 hear knocks. A member who hears of a hub from another uses its code directly.
@@ -146,8 +146,8 @@ other on. Every member can add others, so a group is as careful as its least car
 hub's code is of the *printed* kind (below): whoever has seen it and is on the network can join.
 
 **Limits.** Eight devices, because everyone links to everyone. Beyond that messages should go through
-a hub, which would be another hub-only ability. *Both phones must scan* and a hub don't go together:
-the hub has no camera.
+a hub, which would be another hub-only ability. *Both phones must scan* is about who scans you, so it
+doesn't apply to a hub you scan yourself.
 
 ### Finding the hub again
 
