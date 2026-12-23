@@ -395,6 +395,8 @@ export class PairingSession extends EventTarget {
     try {
       await until(pc.setRemoteDescription({ type: 'offer', sdp: toSDP(info) }));
       const derived = await until(this.#setLocal(pc, await until(pc.createAnswer()), reply.knocks ? await agreedCreds(info.pwd) : null));
+      // Now rather than when we knock: a hub needs no knocks, and connects within milliseconds.
+      if (reply.knocks) reply.proof = proof(info.pwd, info.fp, parseSDP(pc.localDescription.sdp).fp);
       await until(waitForGathering(pc));
       if (this.#link) return { result: 'answered' };   // a device that knows us was that quick
       if (this.#closed || reply !== this.#reply) return { result: 'ignored' };
@@ -444,8 +446,7 @@ export class PairingSession extends EventTarget {
     const knocker = this.#knocker;
     knocker.usedFor = reply;
     const { sdp } = reply.pc.localDescription;
-    const { ufrag, pwd, fp } = parseSDP(sdp);
-    reply.proof = await proof(info.pwd, info.fp, fp);
+    const { ufrag, pwd } = parseSDP(sdp);
     const sha1 = await ownSha1(reply.pc);
     if (reply !== this.#reply) return;
     const count = await knocker.knock(info, { ufrag, pwd, sha1, sdp }, bytesToFp(info.fp));
@@ -512,7 +513,8 @@ export class PairingSession extends EventTarget {
     channel.addEventListener('message', keep);
     channel.addEventListener('open', async () => {
       if (connection.proof) {   // first, in case we got in by knocking
-        const prove = () => { if (channel.readyState === 'open') channel.send(connection.proof); };
+        const message = await connection.proof;
+        const prove = () => { if (channel.readyState === 'open') channel.send(message); };
         prove();
         setTimeout(prove, PROOF_AGAIN_MS);
       }

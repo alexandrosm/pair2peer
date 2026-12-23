@@ -140,7 +140,8 @@ export function mountCanvas({ canvas, palette, clearButton, send }) {
   paint();
 
   return {
-    receive(msg) {
+    /** `reply` sends to whoever `msg` came from. */
+    receive(msg, reply = send) {
       switch (msg.type) {
         case 'add-stroke': {
           const stroke = cleanStroke(msg.stroke);
@@ -155,7 +156,7 @@ export function mountCanvas({ canvas, palette, clearButton, send }) {
           paint();
           return true;
         case 'request-state':
-          send({ type: 'state-sync', state: { canvas: { strokes: fitStrokesForSync(strokes) } } });
+          reply({ type: 'state-sync', state: { canvas: { strokes: fitStrokesForSync(strokes) } } });
           return true;
         case 'state-sync': {
           const list = msg.state?.canvas?.strokes;

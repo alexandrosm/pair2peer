@@ -23,9 +23,10 @@ export function mountChat({ list, form, input, send }) {
   });
 
   return {
-    receive(msg) {
+    /** `from`: whose message it is, when that isn't obvious. */
+    receive(msg, from = null) {
       if (msg.type !== 'chat' || typeof msg.text !== 'string') return false;
-      add('theirs', msg.text.slice(0, MAX_TEXT));
+      add('theirs', (from ? `${from}: ` : '') + msg.text.slice(0, MAX_TEXT));
       return true;
     },
     note: text => add('note', text),

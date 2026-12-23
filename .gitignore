@@ -3,3 +3,5 @@ dist/
 *.log
 .DS_Store
 .env
+lab/super-hub/state/
+lab/super-hub/package-lock.json

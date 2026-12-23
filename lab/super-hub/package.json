@@ -1,0 +1,8 @@
+{
+  "name": "pair2peer-super-hub",
+  "private": true,
+  "type": "module",
+  "description": "A hub for pair2peer groups. Lab version.",
+  "scripts": { "start": "node hub.mjs" },
+  "dependencies": { "node-datachannel": "0.33.7" }
+}

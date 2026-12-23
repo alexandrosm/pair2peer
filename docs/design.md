@@ -113,6 +113,42 @@ the APK's own files at `https://appassets.androidplatform.net` (Jetpack's WebVie
 secure context with no internet at all. As Briar and F-Droid do with their apps, one phone could
 pass it to the next over a hotspot. iPhones have no equivalent, so rung 1 stays the iPhone path.
 
+### Phones as hubs
+
+A group needs somebody to let others in, connect them and bring newcomers up to date. None of that
+takes special hardware, so in pair2peer every member can do it, and a hub is a member that can do
+more. (Experiment `group`; `src/group/`.)
+
+| Ability | Who | What |
+|---|---|---|
+| `invite` | everyone, while the page is open | shows a code that lets others in; stays on screen for the next one |
+| `introduce` | everyone | connects the members it is linked to with each other |
+| `state` | everyone | gives newcomers the current drawing |
+| `reachable` | hub only | one code that always works: printed, or shown by any member |
+| `store` | hub only | keeps things when everyone has left |
+| `serve`, `run` | hub only, not built yet | hands out the app without internet; runs programs and models |
+
+**One rule makes the group.** Every member tells its links who else it is linked to, whenever that
+changes. Two devices that hear of each other and aren't linked connect directly, passing ordinary
+codes through whoever told them; the larger fingerprint starts. Joining, merging two groups and
+repairing a lost link all follow. Nobody is in charge, and the group outlives whoever started it.
+
+**A hub speaks the phones' protocol.** Its code is an ordinary offer that never goes stale, answered
+like any other, knocking included. What a browser can't do is keep a port and a password for good and
+take many callers on them; that is all `reachable` is. So a phone with a hub in its group shows the
+hub's code instead of its own, which also makes one scan work where the phone's own browser can't
+hear knocks. A member who hears of a hub from another uses its code directly.
+
+**Who believes what.** Anyone can claim to be a hub, so hub abilities count only from a device whose
+own code was used to reach it. An introduction is one member's word: the code that comes through it
+must carry the fingerprint it named, but whether that device belongs is for the members to trust each
+other on. Every member can add others, so a group is as careful as its least careful member. The
+hub's code is of the *printed* kind (below): whoever has seen it and is on the network can join.
+
+**Limits.** Eight devices, because everyone links to everyone. Beyond that messages should go through
+a hub, which would be another hub-only ability. *Both phones must scan* and a hub don't go together:
+the hub has no camera.
+
 ### Finding the hub again
 
 DHCP can give the hub a new address, and a phone that remembers the old one then finds nothing. The

@@ -140,6 +140,10 @@ the screen, or a photo of it, and is on the network can get in, until someone el
 admits one device. Comparing the check code settles any doubt, and *Both phones must scan* restores
 the older rule, where a photo of one code gets nobody in.
 
+**A hub's code** is such an offer with a fixed port, password and certificate. The hub tells phones
+apart by address and port. It knows the reply's credentials from the password (short), or reads them
+from the ports itself (long), and learns the certificate from DTLS; the proof is what admits the phone.
+
 ### 1.4 Earlier: one scan each
 
 3.4 had a separate mode in which each phone wrote the other's answer from its offer. It took the
