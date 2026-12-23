@@ -12,8 +12,7 @@ internet beyond loading the app once.
    **Connected** and the same check code (like `7KQ-M2D`).
 3. Chat or draw: everything goes straight from one device to the other.
 
-If nothing happens within a few seconds, let the first phone scan the second one's screen too. That
-is also how it works when the first phone isn't running Chrome or another Chromium browser.
+If nothing happens within a few seconds, let the first phone scan the second one's screen too.
 
 No camera on one side? Open **Can't scan?** to copy your code and paste theirs. After the first
 visit the app works with no internet at all.
@@ -51,8 +50,8 @@ Limits, for now:
 - **Same network.** Guest Wi-Fi and other networks with client isolation keep devices apart.
   *Settings → Allow pairing across networks* adds Google's public STUN server, which sometimes
   connects devices on different networks (it learns their public IP addresses).
-- **Browsers.** Automated tests run in Chrome. The app uses only standard APIs (WebRTC,
-  `getUserMedia`, service workers), but Safari and Firefox have not been verified for this version.
+- **Browsers.** Automated tests run in Chrome, and pairing is also tested in Firefox and WebKit,
+  Safari's engine (`npm run test:browsers`), also in older versions (`npm run test:versions`). Real iPhones have not been verified for this version.
 - **At least one scan.** Browsers can't listen for each other, so reconnecting still takes a scan,
   though usually just one.
 - **Secure page.** Browsers allow the camera only on HTTPS or localhost pages.

@@ -101,7 +101,8 @@ The default since 3.8, unless *Both phones must scan* is on at either end. The d
 *knocks*: it sends the same reply over the network, before the other side can be connected to.
 
 A page can see the port of every connectivity check that reaches its offer, through `getStats()`,
-before it has any remote description (Chromium; the address is hidden). So:
+before it has any remote description (Chromium; the address is hidden. Other browsers use a door,
+see below). So:
 
 1. After scanning, the device writes its reply as a message. *Short*, 22 bytes: SHA-1 of its
    certificate (20) and a check (2), the start of SHA-256(the rest). *Long*, 43 bytes: the same with
@@ -117,7 +118,7 @@ before it has any remote description (Chromium; the address is hidden). So:
    by the browser.
 4. The device showing the offer XORs the values of the ports it sees. Once the check of either kind
    fits, it has the reply, and applies it as a provisional answer.
-5. The knocker's first message is `{"type":"knock-proof","mac":…}`: HMAC-SHA-256 over
+5. The knocker's first message is `{"type":"knock-proof","mac":…,"cert":…}`: HMAC-SHA-256 over
    `pair2peer knock`, the offer's and the reply's SHA-256 fingerprints, keyed with the ICE password
    from the code. The offer's side doesn't treat
    the connection as open until it has it. It is sent twice, 0.4 s apart, because Chrome sometimes
@@ -140,9 +141,48 @@ the screen, or a photo of it, and is on the network can get in, until someone el
 admits one device. Comparing the check code settles any doubt, and *Both phones must scan* restores
 the older rule, where a photo of one code gets nobody in.
 
-**Only Chromium knocks and listens.** Firefox and WebKit don't show the ports of incoming checks. And
-just opening the sockets keeps WebKit from connecting at all, which broke pairing with an iPhone's
-code in 3.8 and 3.9. So those browsers need the second scan, except with a hub:
+**Doors.** Firefox and WebKit, Safari's engine, don't list the ports of checks at an offer nobody has
+answered. They do once a connection has a remote description. So their codes carry a second port at the
+same address (5 bytes, no change to the format): the *door*. It belongs to another connection, with the
+same ICE credentials as the offer, whose only job is to hear knocks. The scanner knocks at the door
+and connects to the first port, which is untouched by all this. Versions before 3.11 try both ports.
+
+- The door answers a companion connection on the same page. Without one, Firefox gives up after 5
+  seconds. Both think the other starts the encryption, so nothing more happens between them.
+- The door must be the side that answers. Those who knock have made an offer, so they lead (ICE
+  controlling). If the door did too, a random draw would decide, and when Firefox loses it a whole
+  connection goes quiet after its first knock. An offer in Chrome has no door and does contest it, so
+  Firefox knocks with one socket per connection.
+- Firefox hears only callers whose ICE ufrag it expects. Sockets that knock therefore all go by
+  `knck`. Under Chrome's ban on changing credentials Chrome can't, so scanning a Firefox code with
+  Chrome will then take the second scan again. All other pairs keep one.
+- Checks that reach a Firefox offer before the reply does slow it down for seconds, so the scanner
+  connects 0.3 s after knocking.
+- Firefox doesn't tell a page the SHA-1 of its own certificate. The page connects to itself and reads
+  it from the other end.
+
+3.8 and 3.9 knocked from every browser without doors, and pairing with iPhones broke. Two reasons, both
+measured in Safari's engine on Linux. It takes 3 s to say it has all its addresses; 0.3 s without a new
+one is enough now. And up to version 26, connections go quiet once a dozen or two sockets are opened
+after them. So there a phone that shows its code opens none, and one that scans opens them first and
+the connection it replies with last, which costs it about 0.5 s.
+
+Older browsers, tested with `npm run test:versions`:
+
+| | Shows the code | Scans it |
+|---|---|---|
+| Chrome 125 to 162 | one scan | one scan |
+| Safari's engine, current | one scan | one scan |
+| Safari's engine 18.0 to 26.0, on Linux | one scan | two: most knocks aren't sent |
+| Firefox, current | one scan | one scan |
+| Firefox 128 to 146 | one scan | two: it shows pages no certificate, so it can't tell its SHA-1 |
+
+Those Firefoxes also have no provisional answers, so there a knocked reply is final at once, and can't
+see who connected. So the knocker's proof carries its certificate too. It counts if it has the SHA-1
+that the browser checked during the handshake; the SHA-256 is then worked out from it.
+
+Measured on one computer (`npm run test:browsers`): one scan for every pair of current Chrome, Firefox
+and WebKit, 0.2 to 1.2 s. Not yet measured on phones. With a hub it takes one scan by other means:
 
 **Whispering to a hub.** A hub's code is an ordinary offer with a fixed port, password and certificate,
 and the ICE ufrag `hub1`. Browsers' are random, so that tells it apart. The phone names the hub's port

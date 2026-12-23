@@ -84,8 +84,9 @@ router's internet connection unplugged.
    per device (see the ladder in [design.md](design.md)). A candidate Android rung: a small APK that
    serves the loader through WebViewAssetLoader, shareable phone to phone offline as Briar and
    F-Droid share theirs.
-9. **One scan everywhere.** Between phones it needs Chromium on both sides: Firefox and WebKit don't show
-   the ports of incoming checks. With a hub in the group, whispering makes it one scan in any browser.
+9. **One scan everywhere.** Works between all browser engines on a computer, through
+   [doors](protocol.md#13-one-scan-between-strangers). To do: confirm it on real iPhones and in Firefox
+   for Android; "Pairing with one scan" in the browser report (`?test`) checks both roles on one phone.
 10. **Cross-browser verification.** Safari (iOS and macOS) and Firefox for: the base flow, the SHA-1
    and derived-credential tiers, and the rebuilt SDP template. The browser report (`?test`) covers
    most of it from the live site. Add a second browser to CI if a headless one can do WebRTC there.

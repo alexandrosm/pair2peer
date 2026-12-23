@@ -22,7 +22,8 @@ comes next.
    (protocol 1.2).
 3. Each device needs a camera or a screen, except a headless device, which carries a printed code
    instead (copy and paste is the fallback).
-4. Browser support varies. Automated tests run in Chrome; Safari and Firefox are not yet verified.
+4. Browser support varies. Automated tests run in Chrome, and pairing in Firefox and WebKit too; real iPhones
+   are not yet verified.
 5. A browser peer is reachable only while the page is open.
 6. Clearing site data breaks remembered pairings (once pairings are remembered).
 7. Addresses change, so a remembered peer may need finding again. For the hub, a phone searches
@@ -136,8 +137,7 @@ repairing a lost link all follow. Nobody is in charge, and the group outlives wh
 **A hub speaks the phones' protocol.** Its code is an ordinary offer that never goes stale, answered
 like any other; phones [whisper](protocol.md#13-one-scan-between-strangers) their reply to it. What a browser can't do is keep a port and a password for good and
 take many callers on them; that is all `reachable` is. So a phone with a hub in its group shows the
-hub's code instead of its own, which also makes one scan work where the phone's own browser can't
-hear knocks. A member who hears of a hub from another uses its code directly.
+hub's code instead of its own, which works in one scan even where knocking doesn't. A member who hears of a hub from another uses its code directly.
 
 **Who believes what.** Anyone can claim to be a hub, so hub abilities count only from a device whose
 own code was used to reach it. An introduction is one member's word: the code that comes through it

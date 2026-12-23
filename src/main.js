@@ -15,7 +15,7 @@ import { Scanner } from './qr/scanner.js';
 import { renderQR } from './qr/render.js';
 import { codeToText, textToCode } from './codec/text.js';
 import { codeToLink, linkToCode, scanToCode, lanBase, viaFromScan } from './codec/link.js';
-import { bytesToFp, hexToBytes } from './codec/sdp-codec-v3.js';
+import { bytesToFp } from './codec/sdp-codec-v3.js';
 import { MAX_MESSAGE_BYTES, encodeMessage, utf8ByteLength } from './net/protocol.js';
 import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
 import { mountChat } from './apps/chat.js';
@@ -359,7 +359,7 @@ function onOpen(s, detail) {
 
 function newGroup() {
   const g = new Group({
-    fp: known.certificate ? hexToBytes(known.certificate.getFingerprints().find(f => f.algorithm === 'sha-256').value) : new Uint8Array(32),
+    fp: known.fp ?? new Uint8Array(32),
     enabled: flags.has('group') && !!known.certificate,
     // Someone a member introduces, or a hub: no camera involved, so no guessing or getting ready.
     connect: ({ knock }) => newSession({ knock: knock && !settings.bothScan, scanning: false }),

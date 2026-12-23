@@ -15,10 +15,14 @@
 // the code, which both sides know. Chrome is going to stop allowing that. Long only reads the
 // credentials the browser made up, so it keeps working. (SHA-1 is the shortest hash browsers take.)
 //
+// Only Chromium lists who checks an offer nobody has answered. Other browsers do list them once the
+// connection has some reply. So there the code names a second port, a door: a connection that already
+// has a reply, from a companion on the same page, and does nothing but hear knocks. See Door.
+//
 // Anyone on the network could copy checks they overhear and send them from ports of their choice.
 // So the phone that knocked must also prove that it read the code: see proof().
 
-import { parseSDP } from '../codec/sdp-codec-v3.js';
+import { bytesToFp, parseSDP, withIceCreds } from '../codec/sdp-codec-v3.js';
 import { sameBytes } from './bytes.js';
 
 const FP = 20;
@@ -28,17 +32,31 @@ export const SHORT = FP + CHECK;
 export const LONG = CREDS + FP + CHECK;
 const SPARE = 12;               // more sockets than bits: no solution once in 4000 times
 const PER_CONNECTION = 24;      // sockets per RTCPeerConnection, one for each media section
+// Other browsers: one. At an offer without a door both sides think they lead, and when Firefox loses
+// that argument the whole connection goes quiet after its first knock.
+const perConnection = () => (needsDoor() ? 1 : PER_CONNECTION);
+
+/**
+ * Must sockets wait until there is something to say? In Safari's engine up to 26, connections stop
+ * receiving once a dozen or two are opened after them (seen on Linux). So a phone that is only showing
+ * its code opens none there, and one that scans opens them before the connection it replies with.
+ */
+export const opensLate = (nav = navigator) => needsDoor(nav) && !/Firefox/.test(nav.userAgent || '');
 const QUIET_MS = 1500;          // a pause this long separates one device's knocks from the next's
 
 const sha = async (bytes, alg = 'SHA-256') => new Uint8Array(await crypto.subtle.digest(alg, bytes));
 const fromB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const toB64 = bytes => btoa(String.fromCharCode(...bytes));
 
-/**
- * Only Chromium: other browsers don't show the ports of incoming checks, and merely opening this many
- * sockets keeps Safari's engine and Firefox from connecting at all.
- */
-export const canKnock = (nav = navigator) => !!globalThis.crypto?.subtle && /Chrom(e|ium)\/\d/.test(nav.userAgent || '');
+/** Needs https, or a page on this device. */
+export const canKnock = () => !!globalThis.crypto?.subtle;
+
+/** Does this browser need a door to hear knocks? */
+export const needsDoor = (nav = navigator) => !/Chrom(e|ium)\/\d/.test(nav.userAgent || '');
+
+// The credentials of every socket that knocks at a door. No secret: Firefox only hears callers whose
+// name it expects, and the sockets are opened before there is a code to agree on anything with.
+const KNOCKER = { ufrag: 'knck', pwd: 'pair2peerKnocksAtThisDoor' };
 
 /** What a port stands for. A short message uses only the first SHORT bytes. */
 export async function vector(port) {
@@ -58,7 +76,7 @@ export async function agreedCreds(secret) {
   return toCreds(new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(secret), new TextEncoder().encode('pair2peer reply'))));
 }
 
-/** Do these credentials fit in a message? Firefox's don't. */
+/** Do these credentials fit in a message? Those Firefox makes up don't. */
 export const fits = ({ ufrag, pwd }) => /^[A-Za-z0-9+/]{4}$/.test(ufrag) && /^[A-Za-z0-9+/]{24}$/.test(pwd);
 
 const withCheck = async body => Uint8Array.of(...body, ...(await sha(body)).slice(0, CHECK));
@@ -164,11 +182,18 @@ export function portToward(sdp, targets) {
   return null;
 }
 
+/** Splits the addresses of an offer: those to connect to, and its door, the second port at the same address. */
+export function splitDoor(cands) {
+  const isDoor = (c, i) => c.kind === 'host' && cands.findIndex(o => o.kind === 'host' && o.addr === c.addr) < i;
+  return { main: cands.filter((c, i) => !isDoor(c, i)), door: cands.filter(isDoor) };
+}
+
 /** The addresses of an offer to knock at. Empty if knocking can't work there. */
 export function knockTargets(info) {
   // With addresses outside the network in play, checks could arrive from ports we don't know.
   if (!info.cands.length || info.cands.some(c => c.kind !== 'host' || !isV4(c.addr))) return [];
-  return info.cands;
+  const { main, door } = splitDoor(info.cands);
+  return door.length ? door : main;
 }
 
 // What the other side would say, written from our own description: always allowed, unlike changing
@@ -192,7 +217,9 @@ export class Knocker {
   #closed = false;
   #config;
   #gathered;
+  #named = true;  // do our sockets go by the name that doors expect?
   usedFor;        // set by the owner: the connection whose reply it sends
+  opened;         // likewise: a promise
 
   constructor({ certificate = null, gathered }) {
     this.#config = { bundlePolicy: 'max-compat', ...(certificate && { certificates: [certificate] }) };
@@ -206,13 +233,28 @@ export class Knocker {
     for (const wanted = length * 8 + SPARE; !this.#closed && this.#sockets < wanted;) {
       const pc = new RTCPeerConnection(this.#config);
       this.#pcs.push(pc);
-      for (let i = 0; i < PER_CONNECTION && this.#sockets < wanted; i++, this.#sockets++) {
+      const each = perConnection();
+      if (each === 1) {
+        pc.createDataChannel('knock');   // quicker than audio
+        this.#sockets++;
+      } else for (let i = 0; i < each && this.#sockets < wanted; i++, this.#sockets++) {
         const transceiver = pc.addTransceiver('audio', { direction: 'inactive' });
         if (codecs?.length) transceiver.setCodecPreferences?.(codecs);
       }
-      this.#ready.push(pc.setLocalDescription().then(() => this.#gathered(pc)));
+      this.#ready.push(this.#start(pc));
     }
     await Promise.all(this.#ready);
+  }
+
+  async #start(pc) {
+    const offer = await pc.createOffer();
+    try {
+      await pc.setLocalDescription({ type: 'offer', sdp: withIceCreds(offer.sdp, KNOCKER) });
+    } catch {
+      await pc.setLocalDescription(offer);
+    }
+    if (parseSDP(pc.localDescription.sdp).ufrag !== KNOCKER.ufrag) this.#named = false;
+    await this.#gathered(pc);
   }
 
   /**
@@ -223,14 +265,15 @@ export class Knocker {
     const targets = knockTargets(info);
     const near = targets.map(c => c.addr);
     const message = await encodeKnock(reply, await agreedCreds(info.pwd));
-    const main = portToward(reply.sdp, near);
-    if (!targets.length || !message || !main) return 0;
+    const atDoor = splitDoor(info.cands).door.length > 0;
+    const main = atDoor ? null : portToward(reply.sdp, near);   // that one doesn't call at the door
+    if (!targets.length || !message || !(main || atDoor)) return 0;
     await this.open(message.length);
-    if (this.#closed) return 0;
+    if (this.#closed || (atDoor && !fits(info) && !this.#named)) return 0;
     const doors = this.#pcs.flatMap(pc => pc.localDescription.sdp.split(/^m=/m).slice(1)
       .map((sdp, section) => ({ pc, section, port: portToward(sdp, near) }))).filter(d => d.port);
     const vectors = await Promise.all(doors.map(d => vector(d.port)));
-    xorInto(message, await vector(main));
+    if (main) xorInto(message, await vector(main));
     const chosen = chooseSubset(vectors, message)?.map(i => doors[i]);
     if (!chosen || this.#closed) return 0;
     const addresses = targets.map(c => `a=candidate:1 1 udp 2130706431 ${c.addr} ${c.port} typ host\r\n`).join('');
@@ -238,7 +281,7 @@ export class Knocker {
     await Promise.all([...byConnection].map(([pc, own]) => pc.setRemoteDescription({
       type: 'answer', sdp: theirAnswer(pc.localDescription.sdp, { ufrag: info.ufrag, pwd: info.pwd, fp: fpText }, addresses, new Set(own.map(d => d.section))),
     })));
-    return chosen.length + 1;
+    return chosen.length + (main ? 1 : 0);
   }
 
   close() {
@@ -248,17 +291,66 @@ export class Knocker {
   }
 }
 
+// ---------- doors ----------
+
+/**
+ * Hears knocks for `offer`, a connection with a local description, in browsers that wouldn't list them
+ * there. It uses the same credentials, because the code has room for one set.
+ *
+ * It answers a companion, which keeps it open: without anyone Firefox gives up after 5 seconds.
+ * Neither starts the encryption, so nothing else happens between them. The door has to be the one
+ * answering. Whoever offers leads, as those who knock do, and Firefox goes quiet if it loses that
+ * argument.
+ */
+export class Door {
+  #door = new RTCPeerConnection();
+  #companion = new RTCPeerConnection();
+  #own = new Set();
+
+  async open(offer, gathered) {
+    const [door, companion] = [this.#door, this.#companion];
+    const creds = parseSDP(offer.localDescription.sdp);
+    const waiting = sdp => sdp.replace(/^a=setup:.*$/m, 'a=setup:active');   // both think the other one starts
+    companion.createDataChannel('door');
+    await companion.setLocalDescription({ type: 'offer', sdp: withIceCreds((await companion.createOffer()).sdp, KNOCKER) });
+    await gathered(companion);
+    for (const c of parseSDP(companion.localDescription.sdp).cands) this.#own.add(c.port);
+    await door.setRemoteDescription({ type: 'offer', sdp: waiting(companion.localDescription.sdp).replace(/^a=candidate:\S+ \d+ tcp .*\r\n/gim, '') });
+    await door.setLocalDescription({ type: 'answer', sdp: withIceCreds((await door.createAnswer()).sdp, creds) });
+    if (parseSDP(door.localDescription.sdp).pwd !== creds.pwd) throw new Error('this browser chose its own credentials');
+    await gathered(door);
+    await companion.setRemoteDescription({ type: 'answer', sdp: waiting(door.localDescription.sdp) });
+    return this;
+  }
+
+  /** Where to knock: those at an address in `cands`, so that they can be told from the offer's own. */
+  addresses(cands) {
+    return parseSDP(this.#door.localDescription.sdp).cands.filter(c => c.kind === 'host' && isV4(c.addr) && cands.some(o => o.addr === c.addr));
+  }
+
+  /** Everyone who has called so far, as in RTCPeerConnection.getStats(). */
+  async callers() {
+    return [...(await this.#door.getStats()).values()].filter(s => s.type === 'remote-candidate' && s.protocol !== 'tcp' && !this.#own.has(s.port));
+  }
+
+  close() {
+    this.#door.close();
+    this.#companion.close();
+  }
+}
+
 // ---------- proof ----------
 
 const proofText = (offerFp, replyFp) => Uint8Array.of(...new TextEncoder().encode('pair2peer knock'), ...offerFp, ...replyFp);
 
 /**
  * The first message of whoever knocked. The key is the ICE password in the code, random for every
- * offer and never sent; the text is both SHA-256 fingerprints, so it can't be passed on.
+ * offer and never sent; the text is both SHA-256 fingerprints, so it can't be passed on. The
+ * certificate comes along for browsers that don't show it, see provenSha256().
  */
-export async function proof(secret, offerFp, replyFp) {
+export async function proof(secret, offerFp, replyFp, certificate = null) {
   const mac = await crypto.subtle.sign('HMAC', await hmacKey(secret), proofText(offerFp, replyFp));
-  return JSON.stringify({ type: 'knock-proof', mac: toB64(new Uint8Array(mac)) });
+  return JSON.stringify({ type: 'knock-proof', mac: toB64(new Uint8Array(mac)), ...(certificate && { cert: toB64(new Uint8Array(certificate)) }) });
 }
 
 export const isProof = message => typeof message === 'string' && message.startsWith('{"type":"knock-proof"');
@@ -274,23 +366,64 @@ export async function proves(message, secret, offerFp, replyFp) {
 
 // ---------- certificates ----------
 
-/** SHA-1 fingerprint of the certificate `pc` uses, which isn't in its SDP. */
-export async function ownSha1(pc) {
-  const { fp } = parseSDP(pc.localDescription.sdp);
-  for (const s of (await pc.getStats()).values()) {
-    if (s.type !== 'certificate' || !s.base64Certificate) continue;
-    const der = fromB64(s.base64Certificate);
-    if (sameBytes(await sha(der), fp)) return sha(der, 'SHA-1');
+const ders = new WeakMap();
+
+/** The bytes of a certificate of ours, which browsers don't tell: show it to ourselves and look. Null if we can't. */
+export function ownCertificate(certificate) {
+  if (!certificate) return Promise.resolve(null);
+  if (!ders.has(certificate)) ders.set(certificate, showAndLook(certificate).catch(() => null));
+  return ders.get(certificate);
+}
+
+export async function ownSha1(certificate) {
+  const der = await ownCertificate(certificate);
+  return der && sha(der, 'SHA-1');
+}
+
+async function showAndLook(certificate) {
+  const [a, b] = [0, 1].map(() => new RTCPeerConnection({ certificates: [certificate] }));
+  try {
+    a.onicecandidate = e => e.candidate && b.addIceCandidate(e.candidate).catch(() => {});
+    b.onicecandidate = e => e.candidate && a.addIceCandidate(e.candidate).catch(() => {});
+    a.createDataChannel('x');
+    await a.setLocalDescription(await a.createOffer());
+    // Chrome and Safari list it right away.
+    for (const s of (await a.getStats()).values()) if (s.type === 'certificate' && s.base64Certificate) return fromB64(s.base64Certificate);
+    await b.setRemoteDescription(a.localDescription);
+    await b.setLocalDescription(await b.createAnswer());
+    await a.setRemoteDescription(b.localDescription);
+    return await peerCertificate(a);
+  } finally {
+    a.close();
+    b.close();
+  }
+}
+
+const canSeePeer = pc => !!pc.sctp?.transport?.getRemoteCertificates;
+
+// The channel can open before it's listed.
+async function peerCertificate(pc, timeoutMs = 3000) {
+  if (pc.sctp && !canSeePeer(pc)) return null;
+  for (const end = performance.now() + timeoutMs; performance.now() < end;) {
+    const der = pc.sctp?.transport?.getRemoteCertificates?.()[0];
+    if (der) return der;
+    await new Promise(r => setTimeout(r, 10));
   }
   return null;
 }
 
-/** SHA-256 fingerprint of the other side's certificate. The channel can open before it's listed. */
-export async function peerSha256(pc, timeoutMs = 3000) {
-  for (const end = performance.now() + timeoutMs; performance.now() < end;) {
-    const der = pc.sctp?.transport?.getRemoteCertificates?.()[0];
-    if (der) return sha(der);
-    await new Promise(r => setTimeout(r, 10));
+/**
+ * SHA-256 fingerprint of the certificate of whoever sent `message`, their proof, over `pc`. Older
+ * Firefoxes don't show it, so there it comes from the message, and counts only if it has the SHA-1
+ * that the browser checked when it connected.
+ */
+export async function provenSha256(pc, message) {
+  let der = await peerCertificate(pc);
+  if (!der && !canSeePeer(pc)) {
+    const { cert } = JSON.parse(message);
+    const [, checked] = /^a=fingerprint:sha-1 (\S+)/im.exec(pc.remoteDescription.sdp) ?? [];
+    der = cert && fromB64(cert);
+    if (!der || !checked || bytesToFp(await sha(der, 'SHA-1')).toLowerCase() !== checked.toLowerCase()) return null;
   }
-  return null;
+  return der && sha(der);
 }

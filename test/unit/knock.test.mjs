@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomInt } from 'node:crypto';
-import { encodeKnock, decodeKnock, agreedCreds, chooseSubset, vector, KnockReader, portToward, knockTargets, proof, proves, SHORT, LONG } from '../../src/pairing/knock.js';
+import { encodeKnock, decodeKnock, agreedCreds, chooseSubset, vector, KnockReader, portToward, knockTargets, needsDoor, opensLate, proof, proves, splitDoor, SHORT, LONG } from '../../src/pairing/knock.js';
 
 const rnd = n => new Uint8Array(randomBytes(n));
 const b64 = b => Buffer.from(b).toString('base64');
@@ -88,4 +88,28 @@ test('the proof fits one code and one pair of devices', async () => {
   assert.equal(await proves(p, 'secret', a, c), false);
   assert.equal(await proves(p, 'secret', c, b), false);
   for (const junk of ['', '{}', 'null', '{"type":"knock-proof"}', '{"type":"hello"}', undefined]) assert.equal(await proves(junk, 'secret', a, b), false);
+});
+
+test('a second port at the same address is a door: knock there, connect to the first', () => {
+  const c = (addr, port, kind = 'host') => ({ kind, addr, port });
+  const [wifi, cable, wifiDoor, cableDoor] = [c('192.168.1.9', 5), c('10.0.0.2', 6), c('192.168.1.9', 7), c('10.0.0.2', 8)];
+  const cands = [wifi, cable, wifiDoor, cableDoor];
+  assert.deepEqual(splitDoor(cands), { main: [wifi, cable], door: [wifiDoor, cableDoor] });
+  assert.deepEqual(knockTargets({ cands }), [wifiDoor, cableDoor]);
+  assert.deepEqual(splitDoor([wifi, cable]), { main: [wifi, cable], door: [] });
+  assert.deepEqual(splitDoor([c('1.2.3.4', 5, 'srflx'), c('1.2.3.4', 6, 'srflx')]).door, []);
+});
+
+test('it tells engines apart by more than the name on the box', () => {
+  const kind = userAgent => [needsDoor({ userAgent }), opensLate({ userAgent })];
+  const ios = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+  const android = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko)';
+  const [chromium, gecko, safari] = [[false, false], [true, false], [true, true]];
+  assert.deepEqual(kind(`${android} Chrome/159.0.0.0 Mobile Safari/537.36`), chromium);
+  assert.deepEqual(kind(`${android} SamsungBrowser/29.0 Chrome/140.0.0.0 Mobile Safari/537.36`), chromium);
+  assert.deepEqual(kind(`${android} Chrome/159.0.0.0 Mobile Safari/537.36 EdgA/159.0.0.0`), chromium);
+  assert.deepEqual(kind('Mozilla/5.0 (Android 16; Mobile; rv:150.0) Gecko/150.0 Firefox/150.0'), gecko);
+  assert.deepEqual(kind(`${ios} Version/26.0 Mobile/15E148 Safari/604.1`), safari);
+  assert.deepEqual(kind(`${ios} CriOS/159.0.0.0 Mobile/15E148 Safari/604.1`), safari);
+  assert.deepEqual(kind(`${ios} FxiOS/150.0 Mobile/15E148 Safari/605.1.15`), safari);
 });
