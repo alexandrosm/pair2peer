@@ -22,9 +22,12 @@ const others = {
   firefox: await firefox.launch({ firefoxUserPrefs: { 'media.navigator.streams.fake': true, 'media.navigator.permission.disabled': true, 'media.peerconnection.ice.obfuscate_host_addresses': false } }),
   webkit: await webkit.launch(),
 };
+// Chrome as it will be when pages can't change ICE credentials any more.
+const strict = await launchBrowser(['--force-fieldtrials=WebRTC-NoSdpMangleUfrag/Enabled/']);
 const errors = [];
 const open = async name => {
   if (name === 'chrome') return (await openApp(chrome, server.url)).page;
+  if (name === 'strict') return (await openApp(strict, server.url)).page;
   const page = await (await others[name].newContext()).newPage();
   // With the camera on, Safari shows real addresses. This one has no camera, so put them in.
   if (name === 'webkit' && !process.env.HIDDEN) await page.addInitScript(ip => {
@@ -80,6 +83,24 @@ try {
     await a.close();
     await b.close();
   }
+  // Only this pair needs the second scan then, and it should say so at once.
+  for (const [shows, scans] of [['strict', 'strict'], ['strict', 'firefox'], ['strict', 'webkit'], ['webkit', 'strict'], ['firefox', 'strict']]) {
+    const [a, b] = [await open(shows), await open(scans)];
+    await sleep(1500);
+    const cannot = shows === 'firefox';
+    await accept(b, await code(a));
+    let good;
+    if (cannot) {
+      await sleep(300);
+      good = /let their camera see this code/.test(await b.evaluate(() => document.querySelector('#status').textContent));
+      await accept(a, await code(b));
+    }
+    const ms = await within(8000, a, b);
+    if (ms === null || good === false) failed++;
+    console.log(`${shows.padEnd(8)} <- ${scans.padEnd(8)} ${ms === null ? 'NO CONNECTION' : cannot ? `two scans, ${ms} ms after the second${good ? ', asked for at once' : ', NOT ASKED FOR'}` : `one scan, ${ms} ms`}`);
+    await a.close();
+    await b.close();
+  }
   // The browser report's own check, which people run on their phones.
   for (const name of ['firefox', 'webkit']) {
     const p = await open(name);
@@ -92,7 +113,7 @@ try {
   }
   for (const e of new Set(errors)) console.log('page error:', e);
 } finally {
-  await Promise.all([chrome, ...Object.values(others)].map(b => b.close()));
+  await Promise.all([chrome, strict, ...Object.values(others)].map(b => b.close()));
   hub.close();
   await server.close();
   fs.rmSync(state, { recursive: true, force: true });
