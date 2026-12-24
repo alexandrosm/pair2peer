@@ -302,7 +302,14 @@ test('the report can be copied while a check hangs, and no check hangs for ever;
   await a.page.waitForFunction(() => document.querySelector('#report-copy').textContent === 'Copied', { timeout: 5000 });
   const early = await a.page.evaluate(() => navigator.clipboard.readText());
   assert.match(early, /Pairing\n[\s\S]*still running[\s\S]*a clue from before[\s\S]*app opened again/);
+  // The bar stands at the check that hangs, and says when the test moves on.
+  await a.page.waitForFunction(() => /moves on by itself within \d+ s/.test(document.querySelector('#report-wait').textContent), { timeout: 10000 });
+  const bar = () => a.page.$eval('#report-progress', el => [el.value, el.max]);
+  assert.deepEqual(await bar(), [4, 8]);
+  assert.match(await a.page.$eval('#report-status', el => el.textContent), /^Step 5 of 8/);
   await a.page.waitForFunction(() => pair2peer.report.done, { timeout: 40000 });
+  assert.deepEqual(await bar(), [8, 8]);
+  assert.equal(await a.page.$eval('#report-wait', el => el.hidden), true);
   assert.match(await a.page.evaluate(() => pair2peer.report.text), /Rear camera can be chosen: no answer within 10 s[\s\S]*Summary[\s\S]*a clue from before/);
   await context.close();
 });

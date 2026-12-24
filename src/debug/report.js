@@ -194,28 +194,34 @@ function header(flags) {
   ];
 }
 
+const SECTIONS = 8;            // how many checks there are, for the progress bar
 const SECTION_MS = 45000;
 const ASK_MS = 5000;           // for a question the browser should answer at once
 
+/** `onProgress(text, step, { done, total, until })`: `until` is when this check is given up, in performance.now() time. */
 export async function runReport({ flags = new Set(), onProgress = () => {} } = {}) {
   const lines = header(flags);
   const facts = {};
   let failures = 0;
   let current = '';
+  const progress = { done: 0, total: SECTIONS, until: 0 };
   const add = (mark, name, detail) => {
     if (mark === 'fail') failures++;
     lines.push(fmt(mark, name, detail));
-    onProgress(lines.join('\n'), current);
+    onProgress(lines.join('\n'), current, progress);
   };
   // No check may hold up the rest: some browsers never answer some questions.
   const section = async (title, fn, ms = SECTION_MS) => {
     current = title.toLowerCase();
     lines.push('', title);
-    onProgress(lines.join('\n'), current);
+    progress.until = performance.now() + ms;
+    onProgress(lines.join('\n'), current, progress);
     let over = false;
     const here = (...args) => { if (!over) add(...args); };
     try { await withTimeout(fn(here), ms, 'no answer'); } catch (err) { add('fail', 'stopped', errName(err)); }
     over = true;
+    progress.done++;
+    onProgress(lines.join('\n'), current, progress);
   };
 
   await section('Pairing', async add => {
@@ -256,7 +262,7 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
 
   await section('Camera', async add => {
     if (!navigator.mediaDevices?.getUserMedia) { add('no', 'Camera', 'not available on this page'); return; }
-    onProgress(lines.join('\n'), 'waiting for camera permission');
+    onProgress(lines.join('\n'), 'waiting for camera permission', progress);
     let stream;
     try {
       stream = await withTimeout(navigator.mediaDevices.getUserMedia({ video: true }), 60000, 'no answer to the camera prompt');
