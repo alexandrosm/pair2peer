@@ -92,7 +92,7 @@ const HUB_TEXT = 'The hub doesn\'t answer. Is this device on the same Wi-Fi as t
 const HUB_MS = 3000;
 const PHASE_TEXT = {
   starting: 'Preparing your code…',
-  offering: 'Scan this with the other phone, or hold the two screens face to face.',
+  offering: 'Scan this with the other phone, or point this one at theirs.',
   answered: 'Got it. Now let their camera see this code.',
   connecting: 'Connecting…',
 };
@@ -102,6 +102,10 @@ const GUEST_TEXT = {
   offering: 'Let the other phone scan this code, or turn on your camera to scan theirs.',
   answered: 'Almost there. Let the other phone scan this code.',
 };
+
+// Our front camera is on. If theirs is too, the second scan takes no more than staying put.
+const FACING_TEXT = 'Got it. Stay face to face: their camera has to see this code too.';
+const faceToFace = () => useCamera && !!scanner?.running && scanner.front;
 
 // Someone has scanned our code (we can tell, even before we have scanned theirs).
 const KNOCK_TEXT = 'Your turn: let this camera see their screen.';
@@ -129,7 +133,7 @@ function showPhase() {
     holdTimer = setTimeout(showPhase, wait + 20);
     return;
   }
-  const text = (session.phase === 'answered' && session.toHub && HUB_TEXT) || (knocked && session.phase === 'offering' && KNOCK_TEXT) || (!useCamera && GUEST_TEXT[session.phase]) || PHASE_TEXT[session.phase];
+  const text = (session.phase === 'answered' && session.toHub && HUB_TEXT) || (knocked && session.phase === 'offering' && KNOCK_TEXT) || (!useCamera && GUEST_TEXT[session.phase]) || (session.phase === 'answered' && faceToFace() && FACING_TEXT) || PHASE_TEXT[session.phase];
   if (text) setStatus(text);
 }
 
@@ -147,7 +151,7 @@ function cameraProblem(err) {
 // ---------- pairing ----------
 
 async function startCamera() {
-  scanner ??= new Scanner($('camera'), { onCode: bytes => acceptCode(bytes), facing: settings.facing });
+  scanner ??= new Scanner($('camera'), { onCode: bytes => acceptCode(bytes), facing: settings.camera });
   if (scanner.running) return null;
   try {
     await scanner.start();
@@ -205,7 +209,7 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
   known = await identity;
   if (gen !== generation) return;
   knocked = false;
-  const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), knock: !settings.bothScan, scanning: useCamera });
+  const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), knock: !settings.bothScan, scanning: useCamera, faceToFace });
   s.addEventListener('code', e => { if (s === session) showCode(e.detail.bytes, e.detail.kind); });
   s.addEventListener('phase', e => {
     if (s !== session) return;
@@ -490,7 +494,7 @@ async function refreshDetails() {
 $('switch-camera').addEventListener('click', async () => {
   if (!scanner?.running) return;
   try {
-    settings.facing = await scanner.switchCamera();
+    settings.camera = await scanner.switchCamera();
     saveSettings(settings);
   } catch (err) {
     setStatus(cameraProblem(err), 'warn', 6000);

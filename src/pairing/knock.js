@@ -1,12 +1,14 @@
 // Knocking: sending a reply without a second scan. See docs/protocol.md.
 //
-// When a phone sends connectivity checks to an offer, the page showing that offer sees the port each
-// check came from, even though it hasn't been told who is there. So the phone that scanned opens
-// many sockets, gives each port a fixed pseudo-random bit vector, and sends checks from exactly
-// those sockets whose vectors XOR to its reply. One scan is then enough.
+// A phone that shows a code also opens three doors: connections whose ports are in the code and that
+// do nothing but note who calls. A page sees the port of each caller, though not what it says. So
+// the phone that scanned opens many sockets, gives each port a fixed pseudo-random bit vector, and
+// calls from exactly those sockets whose vectors XOR to its reply. One scan is then enough.
 //
-// Every socket either knocks or doesn't, so it carries at most one bit, and a message of n bits takes
-// n sockets, opened in advance, and about n/2 knocks. So the message is as short as it can be:
+// Each socket calls one of the doors, or none: four choices, so two bits. Half the message is in who
+// calls the first door or the third, the other half in who calls the second or the third. (Calling
+// more than one doesn't work: once a door answers, browsers mostly leave the others alone.) A
+// message of n bits takes n/2 sockets, so it is as short as it can be:
 //
 //   short, 22 bytes: SHA-1 of the certificate (20), check (2)
 //   long,  43 bytes: ICE ufrag (3), ICE password (18), SHA-1 of the certificate (20), check (2)
@@ -15,9 +17,9 @@
 // the code, which both sides know. Chrome is going to stop allowing that. Long only reads the
 // credentials the browser made up, so it keeps working. (SHA-1 is the shortest hash browsers take.)
 //
-// Only Chromium lists who checks an offer nobody has answered. Other browsers do list them once the
-// connection has some reply. So there the code names a second port, a door: a connection that already
-// has a reply, from a companion on the same page, and does nothing but hear knocks. See Door.
+// With a single door, or in Chrome none, where callers show up at the offer itself, a socket says one
+// bit: it calls or it doesn't. Codes from 3.11 are like that, and Chrome's once it stops pages
+// choosing credentials, because a door needs the offer's.
 //
 // Anyone on the network could copy checks they overhear and send them from ports of their choice.
 // So the phone that knocked must also prove that it read the code: see proof().
@@ -30,7 +32,9 @@ const CREDS = 21;
 const CHECK = 2;
 export const SHORT = FP + CHECK;
 export const LONG = CREDS + FP + CHECK;
-const SPARE = 12;               // more sockets than bits: no solution once in 4000 times
+export const DOORS = 3;
+const PARTS = 2;                // bits a socket can say with that many
+const SPARE = 12;               // more sockets than bits of a part: no solution once in 4000 times
 const PER_CONNECTION = 24;      // sockets per RTCPeerConnection, one for each media section
 // Other browsers: one. At an offer without a door both sides think they lead, and when Firefox loses
 // that argument the whole connection goes quiet after its first knock.
@@ -42,6 +46,12 @@ const perConnection = () => (needsDoor() ? 1 : PER_CONNECTION);
  * its code opens none there, and one that scans opens them before the connection it replies with.
  */
 export const opensLate = (nav = navigator) => needsDoor(nav) && !/Firefox/.test(nav.userAgent || '');
+
+/**
+ * Is it one of those that go quiet, or can't we tell? Then it gets one door, and doesn't knock where the
+ * other phone sees its reply anyway.
+ */
+export const goesQuiet = (nav = navigator) => opensLate(nav) && !(Number(/ Version\/(\d+)/.exec(nav.userAgent)?.[1]) >= 27);
 const QUIET_MS = 1500;          // a pause this long separates one device's knocks from the next's
 
 const sha = async (bytes, alg = 'SHA-256') => new Uint8Array(await crypto.subtle.digest(alg, bytes));
@@ -51,7 +61,7 @@ const toB64 = bytes => btoa(String.fromCharCode(...bytes));
 /** Needs https, or a page on this device. */
 export const canKnock = () => !!globalThis.crypto?.subtle;
 
-/** Does this browser need a door to hear knocks? */
+/** Does this browser need a door to hear knocks? Others can list who calls an unanswered offer. */
 export const needsDoor = (nav = navigator) => !/Chrom(e|ium)\/\d/.test(nav.userAgent || '');
 
 // The credentials of every socket that knocks at a door. No secret: Firefox only hears callers whose
@@ -65,6 +75,7 @@ export async function vector(port) {
 }
 
 const xorInto = (sum, bytes) => { for (let i = 0; i < sum.length; i++) sum[i] ^= bytes[i]; };
+const xor = (a, b) => a.map((x, i) => x ^ b[i]);
 
 // ---------- the message ----------
 
@@ -89,11 +100,16 @@ export async function encodeKnock({ ufrag, pwd, sha1 }, agreed) {
   return withCheck(Uint8Array.of(...fromB64(ufrag), ...fromB64(pwd), ...sha1));
 }
 
-/** The reply in a sum of vectors, in the codec's terms, or null if it holds neither kind of message. */
-export async function decodeKnock(sum, agreed) {
+const half = (length, parts) => Math.ceil(length / parts);
+/** A message in `parts` pieces, the last of them perhaps shorter. */
+export const inParts = (message, parts) => Array.from({ length: parts }, (_, i) => message.slice(i * half(message.length, parts), (i + 1) * half(message.length, parts)));
+
+/** The reply in sums of vectors, one for each part, in the codec's terms, or null if there is none. */
+export async function decodeKnock(sums, agreed) {
   for (const length of [SHORT, LONG]) {
-    const body = sum.slice(0, length - CHECK);
-    if (!sameBytes(await withCheck(body), sum.slice(0, length))) continue;
+    const message = Uint8Array.from(sums.flatMap(sum => [...sum.slice(0, half(length, sums.length))])).slice(0, length);
+    const body = message.slice(0, length - CHECK);
+    if (!sameBytes(await withCheck(body), message)) continue;
     const creds = length === SHORT ? agreed : toCreds(body);
     return { type: 'answer', ufrag: creds.ufrag, pwd: creds.pwd, fpAlg: 'sha-1', fp: body.slice(-FP), cands: [] };
   }
@@ -132,35 +148,43 @@ export function chooseSubset(vectors, target) {
 
 // ---------- hearing knocks ----------
 
-/** Collects the ports seen at our offer, and reads the message once all of it has arrived. */
+/** Collects who called where, and reads the message once all of it has arrived. */
 export class KnockReader {
-  #ports = new Set();
-  #all = new Uint8Array(LONG);
-  #burst = new Uint8Array(LONG);   // since the last pause: an earlier attempt's knocks may still be listed
+  #seen = new Set();
+  #all;       // the sum of the callers of each door
+  #burst;     // the same since the last pause: an earlier attempt's knocks may still be listed
   #last = 0;
   #agreed;
 
-  /** `secret`: the ICE password of the offer. */
-  constructor(secret) { this.#agreed = agreedCreds(secret); }
+  /** `secret`: the ICE password of the offer. `doors`: 3, or 1 for a single door or the offer itself. */
+  constructor(secret, doors = 1) {
+    this.#agreed = agreedCreds(secret);
+    [this.#all, this.#burst] = [0, 1].map(() => Array.from({ length: doors }, () => new Uint8Array(LONG)));
+  }
 
-  get count() { return this.#ports.size; }
+  get count() { return this.#seen.size; }
   /** Milliseconds since something new was heard. */
   quiet(now = performance.now()) { return this.count ? now - this.#last : Infinity; }
 
-  /** Resolves to the reply, or null. */
+  /** `ports`: a list for each door. Resolves to the reply, or null. */
   async hear(ports, now = performance.now()) {
-    const fresh = ports.filter(p => p && !this.#ports.has(p));
+    const fresh = ports.flatMap((list, door) => [...new Set(list)].filter(p => p && !this.#seen.has(`${door} ${p}`)).map(port => ({ door, port })));
     if (!fresh.length) return null;
-    if (now - this.#last > QUIET_MS) this.#burst.fill(0);
+    if (now - this.#last > QUIET_MS) for (const sum of this.#burst) sum.fill(0);
     this.#last = now;
-    for (const port of new Set(fresh)) {
-      this.#ports.add(port);
+    for (const { door, port } of fresh) {
+      this.#seen.add(`${door} ${port}`);
       const v = await vector(port);
-      xorInto(this.#all, v);
-      xorInto(this.#burst, v);
+      xorInto(this.#all[door], v);
+      xorInto(this.#burst[door], v);
     }
     const agreed = await this.#agreed;
-    return await decodeKnock(this.#all, agreed) ?? decodeKnock(this.#burst, agreed);
+    for (const [a, b, c] of [this.#all, this.#burst]) {
+      // Phones with 3.11 call all three with the whole message, and the first one gets it.
+      const reply = (b && await decodeKnock([xor(a, c), xor(b, c)], agreed)) || await decodeKnock([a], agreed);
+      if (reply) return reply;
+    }
+    return null;
   }
 }
 
@@ -182,31 +206,38 @@ export function portToward(sdp, targets) {
   return null;
 }
 
-/** Splits the addresses of an offer: those to connect to, and its door, the second port at the same address. */
-export function splitDoor(cands) {
-  const isDoor = (c, i) => c.kind === 'host' && cands.findIndex(o => o.kind === 'host' && o.addr === c.addr) < i;
-  return { main: cands.filter((c, i) => !isDoor(c, i)), door: cands.filter(isDoor) };
+/**
+ * Splits the addresses of an offer: those to connect to, and those of each door. An address comes back
+ * once for every door, in order.
+ */
+export function splitDoors(cands) {
+  const main = [], doors = [];
+  cands.forEach((c, i) => {
+    const before = c.kind === 'host' ? cands.slice(0, i).filter(o => o.kind === 'host' && o.addr === c.addr).length : 0;
+    (before ? doors[before - 1] ??= [] : main).push(c);
+  });
+  return { main, doors };
 }
 
-/** The addresses of an offer to knock at. Empty if knocking can't work there. */
+/** Where to knock at an offer: a list of addresses for each door. Empty if knocking can't work there. */
 export function knockTargets(info) {
   // With addresses outside the network in play, checks could arrive from ports we don't know.
   if (!info.cands.length || info.cands.some(c => c.kind !== 'host' || !isV4(c.addr))) return [];
-  const { main, door } = splitDoor(info.cands);
-  return door.length ? door : main;
+  const { main, doors } = splitDoors(info.cands);
+  return doors.length >= DOORS ? doors.slice(0, DOORS) : [doors[0] ?? main];
 }
 
 // What the other side would say, written from our own description: always allowed, unlike changing
-// our own. They start the encryption, so our knocks stay quiet. Only the `chosen` sections get an
-// address to knock at. Doing it all in one go matters: adding addresses one by one makes the browser
+// our own. They start the encryption, so our knocks stay quiet. Only sections in `calls` get
+// addresses to knock at. Doing it all in one go matters: adding addresses one by one makes the browser
 // rebuild the description every time, which froze the page for most of a second.
-function theirAnswer(own, { ufrag, pwd, fp }, addresses, chosen) {
+function theirAnswer(own, { ufrag, pwd, fp }, calls) {
   const [head, ...sections] = own
     .replace(/^a=(candidate|end-of-candidates|group:BUNDLE).*\r\n/gm, '')
     .replace(/^a=ice-ufrag:.*$/gm, `a=ice-ufrag:${ufrag}`).replace(/^a=ice-pwd:.*$/gm, `a=ice-pwd:${pwd}`)
     .replace(/^a=fingerprint:.*$/gm, `a=fingerprint:sha-256 ${fp}`).replace(/^a=setup:.*$/gm, 'a=setup:active')
     .split(/^(?=m=)/m);
-  return head + sections.map((sdp, i) => (chosen.has(i) ? sdp + addresses : sdp)).join('');
+  return head + sections.map((sdp, i) => sdp + (calls.get(i) ?? '')).join('');
 }
 
 /** A set of open sockets, good for knocking once. Opening them takes a while, so do it early. */
@@ -226,11 +257,11 @@ export class Knocker {
     this.#gathered = gathered;
   }
 
-  /** Have enough sockets for a message of `length` bytes. */
-  async open(length) {
+  /** Have enough sockets for a message of `length` bytes, to be said in `parts`. */
+  async open(length, parts = PARTS) {
     // Audio sections that neither send nor receive, with a single codec: the cheapest way to a socket.
     const codecs = globalThis.RTCRtpReceiver?.getCapabilities?.('audio')?.codecs.filter(c => /pcmu/i.test(c.mimeType)).slice(0, 1);
-    for (const wanted = length * 8 + SPARE; !this.#closed && this.#sockets < wanted;) {
+    for (const wanted = half(length, parts) * 8 + SPARE; !this.#closed && this.#sockets < wanted;) {
       const pc = new RTCPeerConnection(this.#config);
       this.#pcs.push(pc);
       const each = perConnection();
@@ -263,25 +294,31 @@ export class Knocker {
    */
   async knock(info, reply, fpText) {
     const targets = knockTargets(info);
-    const near = targets.map(c => c.addr);
+    const near = targets.flat().map(c => c.addr);
     const message = await encodeKnock(reply, await agreedCreds(info.pwd));
-    const atDoor = splitDoor(info.cands).door.length > 0;
-    const main = atDoor ? null : portToward(reply.sdp, near);   // that one doesn't call at the door
+    const atDoor = splitDoors(info.cands).doors.length > 0;
+    const main = atDoor ? null : portToward(reply.sdp, near);   // that one doesn't call at a door
     if (!targets.length || !message || !(main || atDoor)) return 0;
-    await this.open(message.length);
+    const parts = targets.length === DOORS ? PARTS : 1;
+    await this.open(message.length, parts);
     if (this.#closed || (atDoor && !fits(info) && !this.#named)) return 0;
-    const doors = this.#pcs.flatMap(pc => pc.localDescription.sdp.split(/^m=/m).slice(1)
-      .map((sdp, section) => ({ pc, section, port: portToward(sdp, near) }))).filter(d => d.port);
-    const vectors = await Promise.all(doors.map(d => vector(d.port)));
+    const sockets = this.#pcs.flatMap(pc => pc.localDescription.sdp.split(/^m=/m).slice(1)
+      .map((sdp, section) => ({ pc, section, port: portToward(sdp, near), says: 0 }))).filter(d => d.port);
+    const vectors = await Promise.all(sockets.map(d => vector(d.port)));
     if (main) xorInto(message, await vector(main));
-    const chosen = chooseSubset(vectors, message)?.map(i => doors[i]);
-    if (!chosen || this.#closed) return 0;
-    const addresses = targets.map(c => `a=candidate:1 1 udp 2130706431 ${c.addr} ${c.port} typ host\r\n`).join('');
-    const byConnection = chosen.reduce((m, d) => m.set(d.pc, [...m.get(d.pc) ?? [], d]), new Map());
-    await Promise.all([...byConnection].map(([pc, own]) => pc.setRemoteDescription({
-      type: 'answer', sdp: theirAnswer(pc.localDescription.sdp, { ufrag: info.ufrag, pwd: info.pwd, fp: fpText }, addresses, new Set(own.map(d => d.section))),
+    for (const [i, part] of inParts(message, parts).entries()) {
+      const chosen = chooseSubset(vectors, part);
+      if (!chosen) return 0;
+      for (const j of chosen) sockets[j].says |= 1 << i;
+    }
+    if (this.#closed) return 0;
+    const addresses = targets.map(door => door.map(c => `a=candidate:1 1 udp 2130706431 ${c.addr} ${c.port} typ host\r\n`).join(''));
+    const calling = sockets.filter(d => d.says);   // 1, 2 or 3: which door
+    const byConnection = calling.reduce((m, d) => m.set(d.pc, (m.get(d.pc) ?? new Map()).set(d.section, addresses[d.says - 1])), new Map());
+    await Promise.all([...byConnection].map(([pc, calls]) => pc.setRemoteDescription({
+      type: 'answer', sdp: theirAnswer(pc.localDescription.sdp, { ufrag: info.ufrag, pwd: info.pwd, fp: fpText }, calls),
     })));
-    return chosen.length + (main ? 1 : 0);
+    return calling.length + (main ? 1 : 0);
   }
 
   close() {
@@ -294,8 +331,8 @@ export class Knocker {
 // ---------- doors ----------
 
 /**
- * Hears knocks for `offer`, a connection with a local description, in browsers that wouldn't list them
- * there. It uses the same credentials, because the code has room for one set.
+ * Hears knocks for `offer`, a connection with a local description. It uses the same credentials,
+ * because the code has room for one set.
  *
  * It answers a companion, which keeps it open: without anyone Firefox gives up after 5 seconds.
  * Neither starts the encryption, so nothing else happens between them. The door has to be the one
@@ -337,6 +374,28 @@ export class Door {
     this.#door.close();
     this.#companion.close();
   }
+}
+
+/**
+ * Opens the doors of `offer`: three, or one if not all of them open, or none. Resolves to a list.
+ * There is nothing in between, so that those who knock can tell from the code what we listen for.
+ */
+export async function openDoors(offer, gathered) {
+  // Safari's engine up to 26 stopped hearing with three.
+  const wanted = goesQuiet() ? 1 : DOORS;
+  const doors = Array.from({ length: wanted }, () => new Door());
+  const results = await Promise.allSettled(doors.map(d => d.open(offer, gathered)));
+  const open = doors.filter((_, i) => results[i].status === 'fulfilled');
+  const used = open.length === DOORS ? open : open.slice(0, 1);
+  for (const d of doors) if (!used.includes(d)) d.close();
+  if (used.length < wanted) console.warn(`${used.length} of ${wanted} doors open:`, results.find(r => r.reason)?.reason);
+  return used;
+}
+
+/** The addresses for the code, door by door. Only those that every door has, or they couldn't be told apart. */
+export function doorAddresses(doors, cands) {
+  const lists = doors.map(d => d.addresses(cands));
+  return lists.flatMap(list => list.filter(c => lists.every(l => l.some(o => o.addr === c.addr))));
 }
 
 // ---------- proof ----------

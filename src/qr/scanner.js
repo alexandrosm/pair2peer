@@ -34,6 +34,7 @@ export class Scanner {
   #video;
   #onCode;
   #facing;
+  #front = false;
   #stream = null;
   #timer = null;
   #canvas = null;
@@ -46,13 +47,15 @@ export class Scanner {
   #lastAt = 0;
   #startId = 0;
 
-  constructor(video, { onCode, facing = 'user' }) {
+  constructor(video, { onCode, facing = 'environment' }) {
     this.#video = video;
     this.#onCode = onCode;
     this.#facing = facing;
   }
 
   get facing() { return this.#facing; }
+  /** Is this the camera on the side of the screen? */
+  get front() { return this.#front; }
   get running() { return this.#stream !== null; }
 
   async start(facing = this.#facing) {
@@ -74,9 +77,10 @@ export class Scanner {
     }
     this.#stream = stream;
     this.#video.srcObject = stream;
-    // Mirror front cameras only. Desktop webcams often report no facingMode: assume front.
+    // Computers often don't say which way their camera faces, and it's hardly ever away from the screen.
     const actual = stream.getVideoTracks()[0]?.getSettings?.().facingMode;
-    this.#video.classList.toggle('mirrored', (actual || facing) === 'user');
+    this.#front = actual ? actual === 'user' : facing === 'user' || matchMedia('(pointer: fine)').matches;
+    this.#video.classList.toggle('mirrored', this.#front);
     await this.#video.play().catch(() => {});
     if (id !== this.#startId) return;
     this.#schedule(0);
