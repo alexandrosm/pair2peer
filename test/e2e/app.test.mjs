@@ -5,7 +5,10 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, launchBrowser, openApp, sleep, BROWSERS } from './helpers.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { startServer, launchBrowser, openApp, sleep, BROWSERS, DIST } from './helpers.mjs';
 import { decode, encodeInfo, offerId } from '../../src/codec/sdp-codec-v3.js';
 
 const PAIRS = [['chrome', 'chrome'], ['iphone', 'chrome'], ['iphone', 'iphone'], ['strict', 'strict'], ['strict', 'chrome']];
@@ -322,4 +325,52 @@ test('after one visit the app starts with the server gone', async () => {
   await a.page.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
   assert.equal(await a.page.$eval('#qr-card', el => el.dataset.state), 'ready');
   await a.context.close();
+});
+
+// The same app under another name, as after a deploy.
+function deploy(dir, version) {
+  fs.cpSync(DIST, dir, { recursive: true });
+  const sw = path.join(dir, 'sw.js');
+  fs.writeFileSync(sw, fs.readFileSync(sw, 'utf8').replace(/const BUILD = '[^']*';/, `const BUILD = '${version}';`));
+  const html = path.join(dir, 'index.html');
+  fs.writeFileSync(html, fs.readFileSync(html, 'utf8').replace('<title>pair2peer</title>', `<title>${version}</title>`));
+}
+
+test('a new version loads by itself, but waits while a sheet is open or two devices are connected', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pair2peer-'));
+  deploy(dir, 'one');
+  const own = await startServer(dir);
+  const [a, b] = [await openApp(browser, own.url), await openApp(browser, own.url)];
+  const loaded = (page, version) => page.waitForFunction(v => document.title === v && window.pair2peer?.code?.length > 0, { timeout: 15000 }, version);
+  const look = page => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));   // back from another app
+  for (const { page } of [a, b]) {
+    await loaded(page, 'one');
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, { timeout: 15000 });
+  }
+
+  deploy(dir, 'two');
+  await b.page.click('#open-settings');
+  await look(a.page);
+  await loaded(a.page, 'two');
+  await look(b.page);
+  await b.page.waitForFunction(() => !document.querySelector('#update-banner').hidden, { timeout: 15000 });
+  await sleep(2500);
+  assert.equal(await b.page.title(), 'one', 'not while Settings is open');
+  await b.page.evaluate(() => document.querySelector('#settings').close());
+  await loaded(b.page, 'two');
+
+  const code = await a.page.evaluate(() => [...pair2peer.code]);
+  await b.page.evaluate(c => void pair2peer.accept(c), code);
+  for (const { page } of [a, b]) await page.waitForFunction(() => pair2peer.connected, { timeout: 15000 });
+  deploy(dir, 'three');
+  await look(a.page);
+  await a.page.waitForFunction(() => !document.querySelector('#update-banner').hidden, { timeout: 15000 });
+  await sleep(2500);
+  assert.equal(await a.page.title(), 'two');
+  assert.equal(await a.page.evaluate(() => pair2peer.connected), true, 'an update must not drop a connection');
+  await a.page.click('#disconnect');
+  await loaded(a.page, 'three');
+  for (const { context } of [a, b]) await context.close();
+  await own.close();
+  fs.rmSync(dir, { recursive: true });
 });

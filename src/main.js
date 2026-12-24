@@ -866,7 +866,9 @@ const built = BUILD_DATE ? ` · built ${new Date(BUILD_DATE).toISOString().slice
 $('version').textContent = `pair2peer ${VERSION} · ${COMMIT}${built}`;
 console.log(`pair2peer ${VERSION} (${COMMIT})${built}`);
 
-const busy = () => connected() || !!linkCode || knocked || ['answered', 'connecting'].includes(session?.phase);
+// What an update would interrupt. Reports and open sheets count too: someone is reading or typing there.
+const busy = () => connected() || !!linkCode || knocked || testing || ['answered', 'connecting'].includes(session?.phase)
+  || !!document.querySelector('dialog[open]');
 const pwa = DEV ? { applyUpdate() {} } : registerServiceWorker({
   isBusy: busy,
   onUpdateWaiting: () => { $('update-banner').hidden = false; },
