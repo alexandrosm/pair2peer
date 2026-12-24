@@ -6,7 +6,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, launchBrowser, openApp, sleep, BROWSERS } from './helpers.mjs';
-import { decode } from '../../src/codec/sdp-codec-v3.js';
+import { decode, encodeInfo, offerId } from '../../src/codec/sdp-codec-v3.js';
 
 const PAIRS = [['chrome', 'chrome'], ['iphone', 'chrome'], ['iphone', 'iphone'], ['strict', 'strict'], ['strict', 'chrome']];
 const openPair = ([x, y], bothScan = true) => Promise.all([x, y].map(b => openApp(browser, server.url, { as: BROWSERS[b], bothScan })));
@@ -204,7 +204,7 @@ test('the second scan can come much later', async () => {
 test('pairing by copy and paste, without cameras', async () => {
   const a = await openApp(browser, server.url, { bothScan: true });
   const b = await openApp(browser, server.url, { bothScan: true });
-  for (const dev of [a, b]) await dev.page.click('#no-camera summary');   // open "Can't scan?"
+  for (const dev of [a, b]) await dev.page.click('#cant-scan');
   const paste = async (from, to) => {
     if ((await state(to)).connected) return;
     const text = await from.page.$eval('#my-code-text', el => el.value);
@@ -233,6 +233,7 @@ test('scanning a QR code that is not a pair2peer code says so', async () => {
 test('the built-in self-test passes, recognising devices included', async () => {
   const a = await openApp(browser, server.url);
   assert.equal(await a.page.$eval('#debug', el => el.hidden), true);
+  await a.page.click('#open-settings');
   await a.page.click('#version');
   await a.page.click('#debug summary');
   await a.page.click('#run-selftest');
@@ -260,6 +261,56 @@ test('the browser report runs here, finds nothing broken, and leaves pairing off
   assert.equal(await page.$eval('#report-copy', el => el.disabled), false);
   assert.deepEqual(errors, []);
   await context.close();
+});
+
+test('the test is in the app: from Settings, with what happened before it, and back to pairing', async () => {
+  const a = await openApp(browser, server.url);
+  await a.page.click('#open-settings');
+  await a.page.click('#open-report');
+  await a.page.waitForFunction(() => pair2peer.report.done, { timeout: 60000 });
+  const text = await a.page.evaluate(() => pair2peer.report.text);
+  assert.match(text, /Pairing: works/);
+  assert.match(text, /What happened before the test\n[\s\S]*Showing offer code/);
+  assert.equal(await a.page.evaluate(() => pair2peer.code), null);
+  assert.equal(await a.page.$eval('#view-pair', el => el.hidden), true);
+  await a.page.click('#report-back');
+  await a.page.waitForFunction(() => pair2peer.code?.length > 0, { timeout: 15000 });
+  assert.equal(await a.page.$eval('#view-report', el => el.hidden), true);
+  assert.equal(await a.page.$eval('#view-pair', el => el.hidden), false);
+  assert.deepEqual(a.errors, []);
+  await a.context.close();
+});
+
+// Someone who can't be reached: their codes name an address where nobody is.
+const FAR = [{ kind: 'host', addr: '10.99.99.99', port: 40000 }];
+const stranger = Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 1);
+
+test('a reply stays on screen, made anew, until the other phone has scanned it', async () => {
+  const a = await openApp(browser, server.url);
+  const offer = encodeInfo({ type: 'offer', ufrag: 'abcd', pwd: 'abcdefghijklmnopqrstuvwx', fpAlg: 'sha-256', fp: stranger, cands: FAR }, 'offer');
+  assert.equal(await a.page.evaluate(c => pair2peer.accept(c), [...offer]), 'answered');
+  const first = await a.page.evaluate(() => pair2peer.codeText);
+  await a.page.waitForFunction(old => pair2peer.codeText !== old, { timeout: 30000 }, first);
+  await sleep(500);
+  assert.equal(await a.page.evaluate(() => pair2peer.phase), 'answered');
+  assert.equal(await a.page.$eval('#qr-card', el => el.dataset.kind), 'answer');
+  await a.context.close();
+});
+
+test('both codes scanned and no way through: the app says why, and stops scanning until asked', async () => {
+  const a = await openApp(browser, server.url);
+  const mine = decode(Uint8Array.from(await a.page.evaluate(() => [...pair2peer.code])));
+  const reply = encodeInfo({ type: 'answer', ufrag: 'wxyz', pwd: 'zyxwvutsrqponmlkjihgfedc', fpAlg: 'sha-256', fp: stranger, cands: FAR }, 'answer', { replyTo: offerId(mine) });
+  assert.equal(await a.page.evaluate(c => pair2peer.accept(c), [...reply]), 'connecting');
+  await a.page.waitForFunction(() => document.querySelector('#trouble').open, { timeout: 40000 });
+  assert.match(await a.page.$eval('#trouble-title', el => el.textContent), /different networks|can't reach each other|blocking/);
+  assert.ok(await a.page.$$eval('#trouble-steps li', lis => lis.length) >= 2);
+  assert.equal(await a.page.evaluate(c => pair2peer.accept(c), [...reply]), 'ignored');
+  await a.page.click('#trouble-again');
+  await a.page.waitForFunction(() => pair2peer.phase === 'offering' && pair2peer.code?.length > 0, { timeout: 15000 });
+  assert.equal(await a.page.evaluate(c => pair2peer.accept(c), [...reply]), 'stale');
+  assert.match(await a.page.$eval('#status', el => el.textContent), /older one/);
+  await a.context.close();
 });
 
 test('after one visit the app starts with the server gone', async () => {

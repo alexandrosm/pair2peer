@@ -49,9 +49,14 @@ Other rules:
   once.
 - A second, different reply to the same offer means the other device started over (or a third one
   joined in). A connection takes one answer, so the device puts up a fresh offer.
-- If the offer connection fails after a reply was applied, or the path works but the channel doesn't
-  open within 10 s, the device puts up a fresh offer. If its reply's connection fails, its own offer,
-  still open, goes back on screen. After a failure it uses the browser's random ICE credentials.
+- If the offer connection fails after a reply was applied, or has no path 20 s after both scans (a
+  browser that blocks the local network never reports a failure), or the path works but the channel
+  doesn't open within 10 s, the device puts up a fresh offer. If both codes were scanned, the app
+  also says why: see `src/net/trouble.js`.
+- A browser gives up on a reply after about 15 s, less than people take to swap phones. The device
+  then replies again to the same offer and keeps that on screen, for up to 3 minutes. Up to 3.12 it
+  went back to its own offer, so the roles flipped and two slow people never finished. After those
+  3 minutes its own offer, which is still good, comes back.
 - If the device changes networks, the offer on screen is redrawn with the new address. Connection
   and credentials stay the same, so the earlier code still works.
 - After the channel has opened, a failure or a close ends the session and pairing starts again.

@@ -1,57 +1,79 @@
+/* Two halves: your code on white, their code through the camera, and a band in between that says what
+   to do. Its colour is the state, so it can be read at arm's length: blue, amber (now you), green. */
 :root {
-  --bg: #0b0d12;
-  --panel: #151922;
-  --panel-2: #1f2533;
-  --line: #2b3346;
-  --text: #e9ecf2;
-  --muted: #9aa3b5;
-  --accent: #4f8cff;
-  --ok: #35c47c;
-  --warn: #f0b429;
-  --error: #ff6464;
+  --bg: #ffffff;
+  --panel: #eef1f8;
+  --panel-2: #dfe4f0;
+  --line: #c3cbdd;
+  --text: #101b3b;
+  --muted: #55607d;
+  --accent: #2456e6;
+  --ok: #0b7f4f;
+  --warn: #9a5b00;
+  --error: #c62f2f;
+  --ink: #101b3b;
+  --amber: #ffc83d;
   --radius: 14px;
-  color-scheme: dark;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101b3b;
+    --panel: #1b2850;
+    --panel-2: #2b3a6b;
+    --line: #42528a;
+    --text: #f2f5ff;
+    --muted: #b3bddb;
+    --accent: #4a78ff;
+    --ok: #43d694;
+    --warn: #ffc83d;
+    --error: #ff8a8a;
+    color-scheme: dark;
+  }
 }
 
 * { box-sizing: border-box; }
 
 html, body { margin: 0; background: var(--bg); color: var(--text); }
+/* Behind the halves of the pairing screen, and beside them on a computer. */
+body:has(#view-pair:not([hidden])) { background: var(--ink); }
 
 body {
   font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   -webkit-text-size-adjust: 100%;
-  min-height: 100dvh;
 }
 
 #app {
+  width: 100%;
   max-width: 30rem;
+  min-height: 100dvh;
   margin: 0 auto;
-  padding: max(12px, env(safe-area-inset-top)) 14px max(16px, env(safe-area-inset-bottom));
+  background: var(--bg);
   display: flex;
   flex-direction: column;
-  gap: 12px;
 }
 
 [hidden] { display: none !important; }
 
-h1 { font-size: 1.05rem; margin: 0; letter-spacing: .02em; color: var(--muted); font-weight: 600; }
-h2 { font-size: 1.25rem; margin: 0; }
-.top { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+h1 { font-size: 1.05rem; margin: 0; font-weight: 700; }
+h2 { font-size: 1.25rem; line-height: 1.25; margin: 0; overflow-wrap: anywhere; }
+h3 { font-size: 1rem; margin: 10px 0 0; }
+.top { display: flex; align-items: center; gap: 10px; padding: max(6px, env(safe-area-inset-top)) 8px 6px 16px; }
+.top .icon-button { margin-left: auto; }
 .badge { margin: 0; font-size: .8rem; color: var(--warn); }
-.view { display: flex; flex-direction: column; gap: 12px; }
+.view { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px max(16px, env(safe-area-inset-bottom)); }
 
 /* --- pairing --- */
 
-.qr-card {
-  width: min(100%, 58dvh);
-  aspect-ratio: 1;
-  margin: 0 auto;
-  background: #fff;
-  border-radius: 18px;
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-}
+/* White whatever the theme: the code needs it, and then the top bar belongs to your half. */
+#app:has(#view-pair:not([hidden])) > .top { background: #fff; color: var(--ink); }
+#app:has(#view-pair:not([hidden])) > .top .badge { color: #9a5b00; }
+
+.pair { flex: 1; display: flex; flex-direction: column; background: var(--ink); }
+.your-half { background: #fff; color: var(--ink); }
+.your-half .banner { margin: 0 16px 8px; }
+
+.qr-card { width: min(100%, 47dvh); aspect-ratio: 1; margin: -10px auto 0; }
 .qr-card canvas {
   width: 100%;
   height: 100%;
@@ -59,47 +81,53 @@ h2 { font-size: 1.25rem; margin: 0; }
   image-rendering: crisp-edges;
   display: block;
 }
-.qr-card[data-state="empty"] { background: var(--panel); }
 .qr-card[data-state="empty"] canvas { visibility: hidden; }
-.qr-card[data-kind="answer"] { box-shadow: 0 0 0 4px var(--ok); }
 
-.caption { margin: -4px 0 0; text-align: center; color: var(--muted); font-size: .9rem; }
+.todo { padding: 14px 20px; text-align: center; background: #2456e6; color: #fff; transition: background-color .2s; }
+.todo[data-tone="turn"], .todo[data-tone="warn"] { background: var(--amber); color: var(--ink); }
+.todo[data-tone="ok"] { background: #0b7f4f; }
+.todo[data-tone="error"] { background: #c62f2f; }
+.todo .status { margin: 0; font-size: 1.3rem; line-height: 1.25; font-weight: 700; text-wrap: balance; }
+.todo[data-tone="warn"] .status, .todo[data-tone="error"] .status { font-size: 1.05rem; }
+.hint { margin: 4px 0 0; font-size: .95rem; text-wrap: balance; }
 
-.status {
-  margin: 0;
-  padding: 10px 14px;
-  border-radius: 12px;
-  background: var(--panel);
-  text-align: center;
-  border-left: 4px solid var(--accent);
-}
-.status[data-tone="ok"] { border-left-color: var(--ok); }
-.status[data-tone="warn"] { border-left-color: var(--warn); }
-.status[data-tone="error"] { border-left-color: var(--error); }
-
-.camera {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  max-height: 32dvh;
-  border-radius: var(--radius);
-  overflow: hidden;
-  background: #000;
-}
+.their-half { flex: 1 1 11rem; min-height: 11rem; position: relative; background: #000; }
+.camera { position: absolute; inset: 0; overflow: hidden; color: #fff; }
 .camera video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .camera video.mirrored { transform: scaleX(-1); }
-.camera-label {
-  position: absolute; left: 10px; bottom: 8px; margin: 0;
-  font-size: .78rem; color: #fff; opacity: .75; text-shadow: 0 1px 2px #000;
+.aim { position: absolute; inset: 14px 0 44px; margin: auto; height: calc(100% - 58px); max-width: 80%; aspect-ratio: 1; filter: drop-shadow(0 0 2px #0008); }
+.camera-label { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 8px 16px; text-align: center; font-size: .95rem; background: rgb(16 27 59 / .72); }
+.camera .icon-button { position: absolute; top: 8px; right: 8px; background: rgb(16 27 59 / .72); }
+/* Now it's the other phone's turn, or this one's for certain: no "or". */
+.pair:has(.todo[data-tone="turn"]) .camera-label { display: none; }
+.pair:has(.qr-card[data-kind="answer"]) .camera { opacity: .35; }
+.pair:has(.qr-card[data-kind="answer"]) :is(.aim, .camera-label) { display: none; }
+.camera-off { position: absolute; inset: 0; padding: 16px 28px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; background: #1b2850; color: #f2f5ff; }
+.camera-off p { margin: 0; text-wrap: balance; }
+
+.cant-scan { background: var(--ink); color: #f2f5ff; border-radius: 0; font-weight: 400; min-height: 48px; padding: 10px 16px max(10px, env(safe-area-inset-bottom)); text-decoration: underline; text-underline-offset: 3px; }
+.cant-scan:focus-visible { outline-offset: -4px; outline-color: #fff; }
+
+/* Short screens, such as small phones with the browser's bars: keep both halves in view. */
+@media (orientation: portrait) and (max-height: 760px) {
+  .qr-card { width: 43dvh; }
+  .todo { padding: 8px 16px; }
+  .todo .status { font-size: 1.1rem; }
+  .hint { margin-top: 2px; font-size: .85rem; }
+  .their-half { flex-basis: 6.5rem; min-height: 6.5rem; }
+  .aim { inset: 6px 0 40px; height: calc(100% - 46px); }
 }
-.icon-button {
-  position: absolute; top: 8px; right: 8px;
-  display: grid; place-items: center;
-  width: 38px; height: 38px; padding: 0;
-  border-radius: 50%;
-  background: rgba(20, 24, 33, .75);
-  color: #fff;
+
+/* A phone on its side, or a wide low window: the halves go side by side. */
+@media (orientation: landscape) and (max-height: 560px) {
+  #app:has(#view-pair:not([hidden])) { max-width: none; }
+  .pair { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto 1fr auto; }
+  .your-half { grid-row: 1 / -1; }
+  .qr-card { width: calc(100dvh - 56px); }
+  .their-half { min-height: 7rem; }
 }
+
+.icon-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: none; color: inherit; }
 
 /* --- controls --- */
 
@@ -108,14 +136,15 @@ button {
   font-weight: 600;
   border: 0;
   border-radius: 10px;
-  padding: 9px 14px;
-  background: var(--accent);
+  min-height: 44px;
+  padding: 9px 16px;
+  background: #2456e6;
   color: #fff;
   cursor: pointer;
 }
 button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.secondary { background: var(--panel-2); color: var(--text); }
-a.button { display: inline-block; font-weight: 600; border-radius: 10px; padding: 9px 14px; background: var(--accent); color: #fff; text-decoration: none; }
+a.button { display: inline-block; font-weight: 600; border-radius: 10px; padding: 10px 16px; background: #2456e6; color: #fff; text-decoration: none; }
 a.button.secondary { background: var(--panel-2); color: var(--text); }
 a.button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.wide { width: 100%; }
@@ -151,22 +180,45 @@ input:not([type]), input[type="text"] {
 .experiment + .experiment { margin-top: 10px; }
 .report { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .78rem; line-height: 1.45; margin: 0; padding: 12px; min-height: 6rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
 
+.notice, .view > .status { margin: 0; padding: 10px 14px; border-radius: 10px; background: var(--amber); color: var(--ink); }
+.view > .status[data-tone="info"] { background: var(--panel); color: var(--text); }
+.view > .status[data-tone="ok"] { background: #0b7f4f; color: #fff; }
+.view > .status[data-tone="error"] { background: #c62f2f; color: #fff; }
+
+/* --- sheets: everything you don't need for pairing --- */
+
+.sheet { width: min(100%, 30rem); max-width: none; max-height: 88dvh; margin: auto auto 0; padding: 0 16px max(16px, env(safe-area-inset-bottom)); border: 0; border-radius: 18px 18px 0 0; background: var(--bg); color: var(--text); overflow: auto; overscroll-behavior: contain; }
+.sheet::backdrop { background: rgb(8 14 34 / .6); }
+.sheet-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0 10px; background: var(--bg); }
+.sheet > .panel { margin-top: 12px; }
+.sheet > .toggle { margin-top: 14px; min-height: 32px; font-weight: 600; }
+.sheet > .fine { margin-top: 2px; }
+.sheet .toggle + .fine { padding-left: 30px; }
+.sheet p:not(.fine) { margin: 4px 0 12px; }
+.sheet > h2 { margin: 18px 0 6px; }
+.sheet > h3 { margin: 22px 0 2px; }
+.sheet > .wide + .wide { margin-top: 10px; }
+.steps { margin: 0 0 16px; padding-left: 1.2rem; display: grid; gap: 8px; }
+
 /* --- connected --- */
 
-.connected-head { display: flex; align-items: center; gap: 12px; }
-.connected-head .fine { margin: 2px 0 0; }
-.ok-icon { color: var(--ok); flex: none; }
-.check-code { color: var(--text); font-size: 1.05rem; letter-spacing: .08em; }
+.connected { flex: 1; }
+.connected-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#check-line { margin: -6px 0 0; }
+.connected-head button { flex: none; }
+#panel-chat:not([hidden]) { flex: 1; display: flex; flex-direction: column; min-height: 14rem; }
+.check-code { white-space: nowrap; color: var(--text); font-size: 1.05rem; letter-spacing: .08em; }
 
 .tabs { display: flex; gap: 4px; padding: 4px; background: var(--panel); border-radius: 12px; }
 .tabs [role="tab"] { flex: 1; background: transparent; color: var(--muted); }
-.tabs [role="tab"][aria-selected="true"] { background: var(--panel-2); color: var(--text); }
+.tabs [role="tab"][aria-selected="true"] { background: var(--bg); color: var(--text); }
 
 .messages {
   list-style: none;
   margin: 0;
   padding: 10px;
-  height: 15rem;
+  flex: 1 1 0;
+  min-height: 8rem;
   overflow-y: auto;
   background: var(--panel);
   border-radius: var(--radius);
@@ -181,13 +233,13 @@ input:not([type]), input[type="text"] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.msg.mine { align-self: flex-end; background: var(--accent); color: #fff; }
+.msg.mine { align-self: flex-end; background: #2456e6; color: #fff; }
 .msg.theirs { align-self: flex-start; background: var(--panel-2); }
 .msg.note { align-self: center; background: none; color: var(--muted); font-size: .8rem; }
 
 .palette { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .palette [data-color] {
-  width: 30px; height: 30px; padding: 0;
+  width: 40px; height: 40px; min-height: 0; padding: 0;
   border-radius: 50%;
   background: var(--c);
   border: 2px solid var(--line);
@@ -200,6 +252,7 @@ input:not([type]), input[type="text"] {
   aspect-ratio: 4 / 3;
   display: block;
   background: #fff;
+  border: 1px solid var(--line);
   border-radius: 12px;
   touch-action: none;
   cursor: crosshair;
@@ -216,7 +269,7 @@ input:not([type]), input[type="text"] {
   z-index: 10;
   display: grid;
   place-items: center;
-  background: var(--ok);
+  background: #0b7f4f;
   color: #fff;
   pointer-events: none;
   animation: connect-flash 1.2s ease-out forwards;
@@ -230,10 +283,11 @@ input:not([type]), input[type="text"] {
   .connect-flash { animation: none; }
 }
 
-/* --- footer --- */
+/* --- small things --- */
 
-footer { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
-.banner { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--panel-2); font-size: .85rem; text-align: center; }
+.banner { margin: 0; padding: 8px 12px; border-radius: 10px; background: #dfe4f0; color: var(--ink); font-size: .9rem; text-align: center; }
+#app > .banner { border-radius: 0; }
+.banner p { margin: 0 0 6px; }
 .version { width: 100%; padding: 6px; border: 0; background: none; color: var(--muted); font-weight: 400; text-align: center; font-size: .75rem; }
 
 .results { list-style: none; padding: 0; margin: 8px 0 0; font-size: .85rem; }
@@ -249,14 +303,15 @@ footer { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
   margin-top: 8px;
   padding: 8px;
   border-radius: 10px;
-  background: #07080b;
+  background: #0b1229;
+  color: #f2f5ff;
   font: .72rem/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.log .warn { color: var(--warn); }
-.log .error { color: var(--error); }
-.log:empty::before { content: "No log entries yet."; color: var(--muted); }
+.log .warn { color: #ffc83d; }
+.log .error { color: #ff8a8a; }
+.log:empty::before { content: "No log entries yet."; color: #b3bddb; }
 
 .banner .row { justify-content: center; }
 .peers { list-style: none; padding: 0; margin: 8px 0 0; font-size: .85rem; }
