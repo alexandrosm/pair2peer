@@ -756,6 +756,8 @@ function openReport() {
   showView();
   return startReport().catch(err => {
     console.error('Report failed:', err);
+    clearInterval(reportTimer);
+    $('report-wait').hidden = true;
     reportStatus(`The test stopped: ${err?.message || err}`, 'error');
     $('report-again').disabled = false;
   });
@@ -763,14 +765,39 @@ function openReport() {
 
 function closeReport() {
   if (testMode) return void location.assign('./');
+  reportRun++;
+  clearInterval(reportTimer);
   testing = false;
   adding = false;
   if (connected()) showView();
   else startPairing();
 }
 
+// A check that takes a while looks like one that hangs, so say when the test moves on.
+const SLOW_CHECK_MS = 4000;
+let reportRun = 0;       // going back and starting again leaves the old run behind
+let reportTimer = null;
+
+function showProgress(step, { done, total, until }) {
+  $('report-progress').max = total;
+  $('report-progress').value = done;
+  if (done < total) reportStatus(`Step ${done + 1} of ${total}: ${step}…`);
+  const since = performance.now();
+  clearInterval(reportTimer);
+  $('report-wait').hidden = true;
+  if (done === total) return;
+  reportTimer = setInterval(() => {
+    const now = performance.now();
+    if (now - since < SLOW_CHECK_MS) return;
+    $('report-wait').textContent = `Still waiting for an answer. The test moves on by itself within ${Math.max(1, Math.ceil((until - now) / 1000))} s.`;
+    $('report-wait').hidden = false;
+  }, 1000);
+}
+
 async function startReport() {
+  const run = ++reportRun;
   report.done = false;
+  $('report-progress').value = 0;
   $('report-again').disabled = true;
   $('report-copy').textContent = 'Copy report';
   $('report-share').hidden = !navigator.share;
@@ -778,7 +805,12 @@ async function startReport() {
   const { runReport } = await import('./debug/report.js');
   const t0 = performance.now();
   reportStatus('Running the checks…');
-  const result = await runReport({ flags, onProgress: (text, step) => { showReport(text); reportStatus(`Running: ${step}…`); } });
+  const result = await runReport({ flags, onProgress: (text, step, progress) => {
+    if (run !== reportRun) return;
+    showReport(text);
+    showProgress(step, progress);
+  } });
+  if (run !== reportRun) return;
   report.done = true;
   showReport(result.text);
   // The next report shows what this one found.
