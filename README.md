@@ -6,13 +6,13 @@ internet beyond loading the app once.
 
 **Try it:** open <https://alexandrosm.github.io/pair2peer/> on one phone, with another on the same Wi-Fi.
 
-1. Point the second phone's normal camera at the code and open the link. Or, with the app open on
-   both, scan one with the other.
+1. Point the second phone's normal camera at the code and open the link. With the app open on both,
+   point either one at the other's code.
 2. A moment later both screens flash green (you'll see it on the other phone), then show
    **Connected** and the same check code (like `7KQ-M2D`).
 3. Chat or draw: everything goes straight from one device to the other.
 
-If nothing happens within a few seconds, let the first phone scan the second one's screen too.
+If nothing happens within a few seconds after scanning just one, let the first phone scan the second one's screen too.
 
 No camera on one side? Open **Can't scan?** to copy your code and paste theirs. After the first
 visit the app works with no internet at all.

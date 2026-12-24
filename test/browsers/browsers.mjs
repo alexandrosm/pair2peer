@@ -42,7 +42,7 @@ const open = async name => {
   for (let i = 0; i < 100 && !await page.evaluate(() => window.pair2peer?.code?.length > 0); i++) await sleep(100);
   return page;
 };
-const code = p => p.evaluate(() => Array.from(pair2peer.code));
+const code = p => p.evaluate(() => Array.from(pair2peer.code ?? []));
 const accept = (p, c) => p.evaluate(x => pair2peer.accept(x), c);
 const within = async (ms, ...pages) => {
   const t = Date.now();
@@ -83,6 +83,27 @@ try {
     await a.close();
     await b.close();
   }
+  // Face to face each camera sees the other's screen, whatever is on it. Then no pair may notice.
+  const all = ['strict', 'firefox', 'webkit'];
+  for (const [i, x] of all.entries()) for (const y of all.slice(i)) {
+    const [a, b] = [await open(x), await open(y)];
+    await sleep(1000);
+    let on = true;
+    const watch = async (eye, screen, delay) => {
+      for (await sleep(delay); on; await sleep(150)) {
+        const seen = await code(screen);
+        if (on && seen.length) await accept(eye, seen);
+      }
+    };
+    const eyes = [watch(a, b, 0), watch(b, a, 300)];
+    const ms = await within(5000, a, b);
+    on = false;
+    await Promise.allSettled(eyes);
+    if (ms === null) failed++;
+    console.log(`${x.padEnd(8)} == ${y.padEnd(8)} face to face: ${ms === null ? 'NO CONNECTION' : `${ms} ms`}`);
+    await a.close();
+    await b.close();
+  }
   // Only this pair needs the second scan then, and it should say so at once.
   for (const [shows, scans] of [['strict', 'strict'], ['strict', 'firefox'], ['strict', 'webkit'], ['webkit', 'strict'], ['firefox', 'strict']]) {
     const [a, b] = [await open(shows), await open(scans)];
@@ -92,7 +113,7 @@ try {
     let good;
     if (cannot) {
       await sleep(300);
-      good = /let their camera see this code/.test(await b.evaluate(() => document.querySelector('#status').textContent));
+      good = /their camera (has to )?see this code/.test(await b.evaluate(() => document.querySelector('#status').textContent));
       await accept(a, await code(b));
     }
     const ms = await within(8000, a, b);

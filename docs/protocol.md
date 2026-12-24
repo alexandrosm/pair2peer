@@ -100,24 +100,26 @@ notice the scan.
 The default since 3.8, unless *Both phones must scan* is on at either end. The device that scans shows its reply as always, and also
 *knocks*: it sends the same reply over the network, before the other side can be connected to.
 
-A page can see the port of every connectivity check that reaches its offer, through `getStats()`,
-before it has any remote description (Chromium; the address is hidden. Other browsers use a door,
-see below). So:
+A device that shows an offer also opens three *doors*: connections of their own, with the same ICE
+credentials as the offer, whose ports are in the code too. A page can see the port of whoever sends
+connectivity checks to a door, through `getStats()`; the address is hidden. So:
 
 1. After scanning, the device writes its reply as a message. *Short*, 22 bytes: SHA-1 of its
    certificate (20) and a check (2), the start of SHA-256(the rest). *Long*, 43 bytes: the same with
    its ICE ufrag (3) and password (18) in front. Short is for browsers that let a page choose its
    ICE credentials: they are then the first 21 bytes of HMAC-SHA-256(`pair2peer reply`), keyed with
    the ICE password from the code, which both sides can work out.
-2. A socket either knocks or doesn't, so it carries at most one bit. A device whose camera is on
-   therefore opens one per bit in advance (idle, they cost next to nothing), and 12 to spare: 188 for a short message, 356 for a long one. They
-   are inactive audio sections of unbundled connections, the lightest kind.
-3. Each port stands for the first 43 bytes of SHA-256(port, 0) ‖ SHA-256(port, 1), cut to the length
-   of the message. It picks the sockets whose values XOR to the message, counting the port of the
-   reply connection itself, and sends checks from just those: about half. Lost checks are repeated
-   by the browser.
-4. The device showing the offer XORs the values of the ports it sees. Once the check of either kind
-   fits, it has the reply, and applies it as a provisional answer.
+2. A socket calls one of the doors or none, so it can say two bits. A device whose camera is on
+   therefore opens one for every two bits in advance (idle, they cost next to nothing), and 12 to
+   spare: 100 for a short message, 188 for a long one. In Chrome they are inactive audio sections of
+   unbundled connections, the lightest kind.
+3. The message is cut into two halves, the first longer by a byte if need be. Each port stands for
+   the first 43 bytes of SHA-256(port, 0) ‖ SHA-256(port, 1), cut to the length of a half. For each
+   half it picks the sockets whose values XOR to it. A socket picked for the first half only calls
+   door 1, for the second only door 2, for both door 3. Lost checks are repeated by the browser.
+4. The device showing the offer XORs the values of the ports seen at doors 1 and 3, and at 2 and 3.
+   Once the check of either kind of message fits, it has the reply, and applies it as a provisional
+   answer.
 5. The knocker's first message is `{"type":"knock-proof","mac":…,"cert":…}`: HMAC-SHA-256 over
    `pair2peer knock`, the offer's and the reply's SHA-256 fingerprints, keyed with the ICE password
    from the code. The offer's side doesn't treat
@@ -141,24 +143,36 @@ the screen, or a photo of it, and is on the network can get in, until someone el
 admits one device. Comparing the check code settles any doubt, and *Both phones must scan* restores
 the older rule, where a photo of one code gets nobody in.
 
-**Doors.** Firefox and WebKit, Safari's engine, don't list the ports of checks at an offer nobody has
-answered. They do once a connection has a remote description. So their codes carry a second port at the
-same address (5 bytes, no change to the format): the *door*. It belongs to another connection, with the
-same ICE credentials as the offer, whose only job is to hear knocks. The scanner knocks at the door
-and connects to the first port, which is untouched by all this. Versions before 3.11 try both ports.
+**Doors.** In the code a door is another host candidate with the address of an earlier one: the first
+time an address comes up is the offer, the second door 1, and so on. That costs 37 bits each on
+192.168 networks and no change to the format. The scanner connects to the offer, which is untouched
+by all this. A code has three doors, one or none, so that both sides know how to read it:
+
+- *One*, in Safari's engine up to 26, which stopped hearing with three, or if the browser couldn't
+  open three. Then a socket says one bit, calling or not, and the
+  message takes 188 or 356 of them. Codes from 3.11 are like that. (Scanners with 3.11 call all three
+  doors of a newer code with the whole message. Browsers mostly stop at the first that answers, so
+  the first is also read on its own.)
+- *None*, in Chrome once pages can't choose credentials, because a door needs the offer's. Chrome
+  lists callers at an unanswered offer too, so there the scanner knocks at the offer, again one bit
+  each, and counts the port of the reply connection itself.
+
+Calling several doors from one socket doesn't work: once one answers, browsers mostly leave the others
+alone. Seven doors would take 63 sockets, but the code would grow by more than that saves. See
+[lab/doors](../lab/doors/README.md).
 
 - The door answers a companion connection on the same page. Without one, Firefox gives up after 5
   seconds. Both think the other starts the encryption, so nothing more happens between them.
 - The door must be the side that answers. Those who knock have made an offer, so they lead (ICE
   controlling). If the door did too, a random draw would decide, and when Firefox loses it a whole
-  connection goes quiet after its first knock. An offer in Chrome has no door and does contest it, so
-  Firefox knocks with one socket per connection.
+  connection goes quiet after its first knock. An offer without a door does contest it, so Firefox
+  knocks with one socket per connection.
 - Firefox hears only callers whose ICE ufrag it expects. Sockets that knock therefore all go by
   `knck`. Under Chrome's ban on changing credentials Chrome can't, so scanning a Firefox code with
   Chrome will then take the second scan again, which the screen asks for right away. All other pairs
-  keep one, including Firefox scanning Chrome. Nothing on the network gets around it: Firefox answers
-  callers it doesn't expect, but no statistic or event tells the page (tried with 60 of them, at the
-  door and at the offer). A hub, or both phones scanning face to face, still makes it one step.
+  keep one, including Firefox scanning Chrome. Firefox answers callers it doesn't expect, but no
+  statistic or event tells the page. A way around that works in the lab, not yet in the app:
+  [rolling names](../lab/names/README.md). A hub still makes it one step.
 - Checks that reach a Firefox offer before the reply does slow it down for seconds, so the scanner
   connects 0.3 s after knocking.
 - Firefox doesn't tell a page the SHA-1 of its own certificate. The page connects to itself and reads
@@ -186,6 +200,11 @@ that the browser checked during the handshake; the SHA-256 is then worked out fr
 
 Measured on one computer (`npm run test:browsers`): one scan for every pair of current Chrome, Firefox
 and WebKit, 0.2 to 1.2 s. Not yet measured on phones. With a hub it takes one scan by other means:
+
+**Face to face doesn't need any of this.** With both front cameras on, two phones held screen to
+screen scan each other: the second scan happens by itself, in every browser, and whichever way gets
+through first wins. The rear camera is the default, since that is easier to aim. Safari's engine up
+to 26 skips knocking when its front camera is on, because opening the sockets stalled it for some 10 s.
 
 **Whispering to a hub.** A hub's code is an ordinary offer with a fixed port, password and certificate,
 and the ICE ufrag `hub1`. Browsers' are random, so that tells it apart. The phone names the hub's port

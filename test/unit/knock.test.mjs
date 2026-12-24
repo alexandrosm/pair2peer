@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomInt } from 'node:crypto';
-import { encodeKnock, decodeKnock, agreedCreds, chooseSubset, vector, KnockReader, portToward, knockTargets, needsDoor, opensLate, proof, proves, splitDoor, SHORT, LONG } from '../../src/pairing/knock.js';
+import { encodeKnock, decodeKnock, agreedCreds, chooseSubset, vector, KnockReader, portToward, goesQuiet, inParts, knockTargets, needsDoor, opensLate, proof, proves, splitDoors, SHORT, LONG } from '../../src/pairing/knock.js';
 
 const rnd = n => new Uint8Array(randomBytes(n));
 const b64 = b => Buffer.from(b).toString('base64');
@@ -15,10 +15,10 @@ test('a message carries the reply, and leaves out credentials both sides know', 
   for (const [r, length] of [[long(), LONG], [short(), SHORT]]) {
     const message = await encodeKnock(r, agreed);
     assert.equal(message.length, length);
-    const back = await decodeKnock(padded(message), agreed);
+    const back = await decodeKnock([padded(message)], agreed);
     assert.deepEqual([back.ufrag, back.pwd, back.fpAlg, back.fp], [r.ufrag, r.pwd, 'sha-1', r.sha1]);
     message[5] ^= 1;
-    assert.equal(await decodeKnock(padded(message), agreed), null);
+    assert.equal(await decodeKnock([padded(message)], agreed), null);
   }
   assert.equal(await encodeKnock({ ...long(), ufrag: 'deadbeef' }, agreed), null);   // Firefox
   assert.equal(await encodeKnock({ ...long(), sha1: null }, agreed), null);
@@ -42,10 +42,10 @@ test('the reply is heard once every knock has arrived, in any order', async () =
   for (const r of [long(), short()]) {
     const ports = await knocksFor(await encodeKnock(r, agreed));
     const reader = new KnockReader(secret);
-    assert.equal(await reader.hear(ports.slice(0, 50)), null);
-    assert.equal(await reader.hear(ports.slice(20, -1).reverse()), null);
-    assert.deepEqual((await reader.hear(ports)).fp, r.sha1);
-    assert.equal(await reader.hear(ports), null, 'nothing new');
+    assert.equal(await reader.hear([ports.slice(0, 50)]), null);
+    assert.equal(await reader.hear([ports.slice(20, -1).reverse()]), null);
+    assert.deepEqual((await reader.hear([ports])).fp, r.sha1);
+    assert.equal(await reader.hear([ports]), null, 'nothing new');
   }
 });
 
@@ -54,8 +54,33 @@ test('knocks left over from an earlier attempt do not spoil the next', async () 
   const reader = new KnockReader(secret);
   const a = await knocksFor(await encodeKnock(first, agreed));
   const b = await knocksFor(await encodeKnock(second, agreed), { from: 47000 });
-  assert.equal(await reader.hear(a.slice(0, 60), 1000), null);
-  assert.deepEqual((await reader.hear([...a.slice(0, 60), ...b], 9000)).fp, second.sha1);
+  assert.equal(await reader.hear([a.slice(0, 60)], 1000), null);
+  assert.deepEqual((await reader.hear([[...a.slice(0, 60), ...b]], 9000)).fp, second.sha1);
+});
+
+test('three doors take half as many sockets, and each caller chooses one', async () => {
+  for (const r of [long(), short()]) {
+    const message = await encodeKnock(r, agreed);
+    const parts = inParts(message, 2);
+    assert.equal(parts[0].length, Math.ceil(message.length / 2));
+    const ports = new Set();
+    while (ports.size < parts[0].length * 8 + 20) ports.add(randomInt(32768, 60000));
+    const list = [...ports];
+    const vectors = await Promise.all(list.map(vector));
+    const says = list.map(() => 0);
+    parts.forEach((part, i) => { for (const j of chooseSubset(vectors, part)) says[j] |= 1 << i; });
+    const doors = [1, 2, 3].map(door => list.filter((_, i) => says[i] === door));
+    const reader = new KnockReader(secret, 3);
+    assert.equal(await reader.hear([doors[0], doors[1], doors[2].slice(1)]), null);
+    assert.deepEqual((await reader.hear(doors)).fp, r.sha1);
+  }
+});
+
+test('phones with 3.11 are still heard: they call the first door with all of it', async () => {
+  const r = short();
+  const reader = new KnockReader(secret, 3);
+  const ports = await knocksFor(await encodeKnock(r, agreed));
+  assert.deepEqual((await reader.hear([ports, ports.slice(0, 7), []])).fp, r.sha1);
 });
 
 test('too few sockets give no answer rather than a wrong one', async () => {
@@ -74,7 +99,7 @@ test('it knocks from the port the other phone will see', () => {
 
 test('it only knocks at plain addresses on the network', () => {
   const host = { kind: 'host', addr: '192.168.1.9', port: 5 };
-  assert.deepEqual(knockTargets({ cands: [host] }), [host]);
+  assert.deepEqual(knockTargets({ cands: [host] }), [[host]]);
   assert.deepEqual(knockTargets({ cands: [host, { kind: 'srflx', addr: '1.2.3.4', port: 5 }] }), []);
   assert.deepEqual(knockTargets({ cands: [{ kind: 'host', addr: 'x.local', port: 5 }] }), []);
   assert.deepEqual(knockTargets({ cands: [] }), []);
@@ -90,14 +115,16 @@ test('the proof fits one code and one pair of devices', async () => {
   for (const junk of ['', '{}', 'null', '{"type":"knock-proof"}', '{"type":"hello"}', undefined]) assert.equal(await proves(junk, 'secret', a, b), false);
 });
 
-test('a second port at the same address is a door: knock there, connect to the first', () => {
+test('more ports at the same address are doors: knock there, connect to the first', () => {
   const c = (addr, port, kind = 'host') => ({ kind, addr, port });
-  const [wifi, cable, wifiDoor, cableDoor] = [c('192.168.1.9', 5), c('10.0.0.2', 6), c('192.168.1.9', 7), c('10.0.0.2', 8)];
-  const cands = [wifi, cable, wifiDoor, cableDoor];
-  assert.deepEqual(splitDoor(cands), { main: [wifi, cable], door: [wifiDoor, cableDoor] });
-  assert.deepEqual(knockTargets({ cands }), [wifiDoor, cableDoor]);
-  assert.deepEqual(splitDoor([wifi, cable]), { main: [wifi, cable], door: [] });
-  assert.deepEqual(splitDoor([c('1.2.3.4', 5, 'srflx'), c('1.2.3.4', 6, 'srflx')]).door, []);
+  const [wifi, cable] = [c('192.168.1.9', 5), c('10.0.0.2', 6)];
+  const doors = [7, 9, 11].map(p => [c('192.168.1.9', p), c('10.0.0.2', p + 1)]);
+  const cands = [wifi, cable, ...doors.flat()];
+  assert.deepEqual(splitDoors(cands), { main: [wifi, cable], doors });
+  assert.deepEqual(knockTargets({ cands }), doors);
+  assert.deepEqual(knockTargets({ cands: cands.slice(0, 4) }), [doors[0]]);   // 3.11
+  assert.deepEqual(splitDoors([wifi, cable]), { main: [wifi, cable], doors: [] });
+  assert.deepEqual(splitDoors([c('1.2.3.4', 5, 'srflx'), c('1.2.3.4', 6, 'srflx')]).doors, []);
 });
 
 test('it tells engines apart by more than the name on the box', () => {
@@ -111,5 +138,8 @@ test('it tells engines apart by more than the name on the box', () => {
   assert.deepEqual(kind('Mozilla/5.0 (Android 16; Mobile; rv:150.0) Gecko/150.0 Firefox/150.0'), gecko);
   assert.deepEqual(kind(`${ios} Version/26.0 Mobile/15E148 Safari/604.1`), safari);
   assert.deepEqual(kind(`${ios} CriOS/159.0.0.0 Mobile/15E148 Safari/604.1`), safari);
+  const quiet = version => goesQuiet({ userAgent: `${ios} ${version} Mobile/15E148 Safari/604.1` });
+  assert.deepEqual(['Version/18.6', 'Version/26.0', 'Version/27.1', 'CriOS/159.0.0.0'].map(quiet), [true, true, false, true]);
+  assert.equal(goesQuiet({ userAgent: `${android} Chrome/159.0.0.0 Mobile Safari/537.36` }), false);
   assert.deepEqual(kind(`${ios} FxiOS/150.0 Mobile/15E148 Safari/605.1.15`), safari);
 });
