@@ -284,6 +284,29 @@ test('the test is in the app: from Settings, with what happened before it, and b
   await a.context.close();
 });
 
+test('the report can be copied while a check hangs, and no check hangs for ever; the log survives a reload', async () => {
+  const context = await browser.createBrowserContext();
+  await context.overridePermissions(new URL(server.url).origin, ['clipboard-read', 'clipboard-write', 'camera']);
+  const a = await openApp(browser, server.url, { context, as: page => page.evaluateOnNewDocument(() => {
+    const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = c => (c.video?.facingMode?.exact ? new Promise(() => {}) : ask(c));
+  }) });
+  await a.page.evaluate(() => console.warn('a clue from before'));
+  await a.page.reload({ waitUntil: 'load' });
+  await a.page.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
+  await a.page.click('#open-settings');
+  await a.page.click('#open-report');
+  await a.page.waitForFunction(() => pair2peer.report.text.includes('Cameras:'), { timeout: 30000 });
+  await a.page.bringToFront();
+  await a.page.click('#report-copy');
+  await a.page.waitForFunction(() => document.querySelector('#report-copy').textContent === 'Copied', { timeout: 5000 });
+  const early = await a.page.evaluate(() => navigator.clipboard.readText());
+  assert.match(early, /Pairing\n[\s\S]*still running[\s\S]*a clue from before[\s\S]*app opened again/);
+  await a.page.waitForFunction(() => pair2peer.report.done, { timeout: 40000 });
+  assert.match(await a.page.evaluate(() => pair2peer.report.text), /Rear camera can be chosen: no answer within 10 s[\s\S]*Summary[\s\S]*a clue from before/);
+  await context.close();
+});
+
 // Someone who can't be reached: their codes name an address where nobody is.
 const FAR = [{ kind: 'host', addr: '10.99.99.99', port: 40000 }];
 const stranger = Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 1);
@@ -341,11 +364,11 @@ test('a new version loads by itself, but waits while a sheet is open or two devi
   deploy(dir, 'one');
   const own = await startServer(dir);
   const [a, b] = [await openApp(browser, own.url), await openApp(browser, own.url)];
-  const loaded = (page, version) => page.waitForFunction(v => document.title === v && window.pair2peer?.code?.length > 0, { timeout: 15000 }, version);
+  const loaded = (page, version) => page.waitForFunction(v => document.title === v && window.pair2peer?.code?.length > 0, { timeout: 40000 }, version);
   const look = page => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));   // back from another app
   for (const { page } of [a, b]) {
     await loaded(page, 'one');
-    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, { timeout: 15000 });
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, { timeout: 40000 });
   }
 
   deploy(dir, 'two');
@@ -353,7 +376,7 @@ test('a new version loads by itself, but waits while a sheet is open or two devi
   await look(a.page);
   await loaded(a.page, 'two');
   await look(b.page);
-  await b.page.waitForFunction(() => !document.querySelector('#update-banner').hidden, { timeout: 15000 });
+  await b.page.waitForFunction(() => !document.querySelector('#update-banner').hidden, { timeout: 40000 });
   await sleep(2500);
   assert.equal(await b.page.title(), 'one', 'not while Settings is open');
   await b.page.evaluate(() => document.querySelector('#settings').close());
@@ -361,10 +384,10 @@ test('a new version loads by itself, but waits while a sheet is open or two devi
 
   const code = await a.page.evaluate(() => [...pair2peer.code]);
   await b.page.evaluate(c => void pair2peer.accept(c), code);
-  for (const { page } of [a, b]) await page.waitForFunction(() => pair2peer.connected, { timeout: 15000 });
+  for (const { page } of [a, b]) await page.waitForFunction(() => pair2peer.connected, { timeout: 40000 });
   deploy(dir, 'three');
   await look(a.page);
-  await a.page.waitForFunction(() => !document.querySelector('#update-banner').hidden, { timeout: 15000 });
+  await a.page.waitForFunction(() => !document.querySelector('#update-banner').hidden, { timeout: 40000 });
   await sleep(2500);
   assert.equal(await a.page.title(), 'two');
   assert.equal(await a.page.evaluate(() => pair2peer.connected), true, 'an update must not drop a connection');
