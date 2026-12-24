@@ -28,6 +28,7 @@
 import { encodeSDP, encodeInfo, decode, parseSDP, toSDP, deriveCreds, withIceCreds, hexToBytes, bytesToFp, offerId } from '../codec/sdp-codec-v3.js';
 import { compareBytes, sameBytes } from './bytes.js';
 import { HUB_UFRAG, whisper } from './whisper.js';
+import { diagnose, localNetworkPermission, traffic } from '../net/trouble.js';
 import { Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, fits, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
 
 const GATHER_TIMEOUT_MS = 2500;
@@ -46,6 +47,9 @@ const KNOCK_FOR_MS = 15000;      // when to stop knocking if nobody listens
 const GUESS_MS = 150;            // how long to try each remembered device, and how many times over
 const GUESS_ROUNDS = 3;
 const SETTLED_MS = 4000;         // after this long without a channel, believe a new reply instead
+const GIVE_UP_MS = 20000;        // both codes scanned, but no path: a browser that blocks us never says so
+const REPLY_FOR_MS = 180000;     // how long to keep a reply on screen for the other phone to scan
+const LOOK_MS = 1000;            // how often to note what goes over a connection, for when it fails
 const RIVAL_MS = 350;            // two connections formed: how long to wait for the preferred one
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -168,7 +172,7 @@ export class PairingSession extends EventTarget {
 
   /**
    * Feed every scanned (or pasted) code here. Resolves to { result }: answered, connecting,
-   * restarted, duplicate, own-code, ignored, invalid, unsupported, error or closed.
+   * restarted, duplicate, stale (a reply to a code we no longer show), own-code, ignored, invalid, unsupported, error or closed.
    */
   accept(bytes) {
     return this.#enqueue(() => this.#accept(bytes));
@@ -245,6 +249,8 @@ export class PairingSession extends EventTarget {
     if (!connection) return;
     clearTimeout(connection.timer);
     clearTimeout(connection.stallTimer);
+    clearTimeout(connection.giveUpTimer);
+    clearInterval(connection.lookTimer);
     for (const door of connection.doors ?? []) door.close();
     connection.pc.close();
     connection.drop?.();
@@ -424,8 +430,8 @@ export class PairingSession extends EventTarget {
     return info.type === 'offer' ? this.#onOffer(info, bytes) : this.#onReply(info, bytes);
   }
 
-  async #onOffer(info, bytes) {
-    if (sameBytes(bytes, this.#reply?.to)) return { result: 'duplicate' };
+  async #onOffer(info, bytes, since = performance.now()) {
+    if (sameBytes(bytes, this.#reply?.to) && !this.#reply.failed) return { result: 'duplicate' };
     // Firefox hears only those who go by the name it expects. If we can't, ask for the second scan now.
     const knocks = this.#canKnockAt(info) && !(this.#faceToFace() && goesQuiet()) && (fits(info) || await this.#agreeable());
     if (knocks && opensLate()) {
@@ -433,9 +439,10 @@ export class PairingSession extends EventTarget {
       if (this.#link || this.#closed) return { result: 'ignored' };
     }
     this.#drop(this.#reply);
-    const reply = this.#reply = this.#open({ code: null, to: bytes, fp: info.fp, knocks, hub: info.ufrag === HUB_UFRAG });
+    const reply = this.#reply = this.#open({ code: null, to: bytes, info, since, fp: info.fp, knocks, hub: info.ufrag === HUB_UFRAG });
     const { pc, until } = reply;
     pc.addEventListener('datachannel', e => this.#watchChannel(reply, e.channel));
+    this.#noteTraffic(reply);
     try {
       // Firefox slows down for seconds when checks reach it before it has our reply. So don't send any,
       // and let it find us; unless our own addresses are hidden, and only we can find it. (Another
@@ -522,8 +529,15 @@ export class PairingSession extends EventTarget {
     if (!offer?.code) return { result: 'ignored' };
     if (sameBytes(bytes, offer.reply?.bytes)) return { result: 'duplicate' };
     // Left on their screen from before one of us started over. (3.4 and earlier don't say.)
-    if (info.replyTo !== null && !offer.ids.has(info.replyTo)) return { result: 'ignored' };
+    if (info.replyTo !== null && !offer.ids.has(info.replyTo)) return { result: 'stale' };
     if (offer.reply?.scanned) {
+      const { ufrag, pwd, fp } = offer.reply.info;
+      if (ufrag === info.ufrag && pwd === info.pwd && sameBytes(fp, info.fp)) {
+        // The same device renewed its reply: all that changed is where to reach it.
+        offer.reply.bytes = bytes;
+        for (const c of info.cands) offer.pc.addIceCandidate({ candidate: `candidate:1 1 udp 2122260223 ${c.addr} ${c.port} typ ${c.kind}`, sdpMid: '0' }).catch(() => {});
+        return { result: 'duplicate' };
+      }
       // A second reply to the same offer: the other device started over, or it's another device.
       // A connection takes one answer, so give it a fresh offer.
       await this.#makeOffer();
@@ -546,7 +560,11 @@ export class PairingSession extends EventTarget {
     } catch (error) {
       return this.#link ? { result: 'ignored' } : { result: 'error', error };
     }
-    if (!this.#link) this.#setPhase('connecting');
+    if (!this.#link) {
+      this.#setPhase('connecting');
+      this.#noteTraffic(offer);
+      offer.giveUpTimer = setTimeout(() => { if (!offer.settled) this.#attemptFailed(offer, 'no way through'); }, GIVE_UP_MS);
+    }
     return { result: 'connecting' };
   }
 
@@ -633,6 +651,8 @@ export class PairingSession extends EventTarget {
     const other = role === 'offerer' ? this.#reply : this.#offer;
     clearTimeout(connection.timer);
     clearTimeout(connection.stallTimer);
+    clearTimeout(connection.giveUpTimer);
+    clearInterval(connection.lookTimer);
     this.#link = { pc: connection.pc, channel, role, fp };
     this.#offer = this.#reply = this.#held = null;
     this.#drop(other);
@@ -658,13 +678,42 @@ export class PairingSession extends EventTarget {
     if (this.#offer?.code) this.#setPhase(this.#offer.reply?.scanned ? 'connecting' : 'offering');
   }
 
-  // Not connected yet: our offer goes (back) on screen, a fresh one if it was the offer that failed.
+  // Remember what gets through, because a failed connection no longer tells.
+  #noteTraffic(connection) {
+    const { pc } = connection;
+    const look = () => pc.getStats().then(stats => { const seen = traffic(stats); if (seen.pairs) connection.seen = seen; }).catch(() => {});
+    clearInterval(connection.lookTimer);
+    connection.lookTimer = setInterval(look, LOOK_MS);
+  }
+
+  // Not connected yet. A reply stays on screen, made anew, because people take longer to swap phones
+  // than a browser waits. Otherwise our offer goes back on screen, a fresh one if that was what failed.
   #attemptFailed(connection, reason) {
     if (this.#closed || this.#link || connection.failed || (connection !== this.#offer && connection !== this.#reply)) return;
     connection.failed = true;   // ICE and the connection both report it
+    const isReply = connection === this.#reply;
+    if (isReply && connection.code && performance.now() - connection.since < REPLY_FOR_MS) {
+      console.log('Reply not used yet, making it anew');
+      this.#enqueue(async () => {
+        if (connection !== this.#reply || this.#link || this.#closed) return;
+        const { result, error } = await this.#onOffer(connection.info, connection.to, connection.since);
+        if (result === 'error') throw error;
+      }).catch(err => console.warn('Renewing the reply failed:', err));
+      return;
+    }
     this.#failures++;
-    this.#emit('retry', { reason, failures: this.#failures });
-    if (connection === this.#reply) this.#withdrawReply();
+    // Both codes were scanned and still no path? Then another scan won't help, but knowing why might.
+    const both = !isReply && !!connection.reply?.scanned;
+    this.#emit('retry', { reason, failures: this.#failures, both });
+    if (both) this.#explain(connection).catch(err => console.warn('Looking for the cause failed:', err));
+    if (isReply) this.#withdrawReply();
     else this.#enqueue(() => (connection === this.#offer ? this.#makeOffer() : null));
+  }
+
+  async #explain({ pc, reply, seen = null }) {
+    const ours = pc.localDescription ? parseSDP(pc.localDescription.sdp).cands.filter(c => c.kind === 'host').map(c => c.addr) : [];
+    const theirs = reply.info.cands.map(c => c.addr);
+    const trouble = diagnose({ ours: [...new Set(ours)], theirs: [...new Set(theirs)], seen, permission: await localNetworkPermission() });
+    if (!this.#closed) this.#emit('trouble', trouble);
   }
 }

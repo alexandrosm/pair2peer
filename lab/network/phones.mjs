@@ -1,0 +1,95 @@
+// Two phones on a home Wi-Fi, each with a network of its own (Linux network namespaces), and people
+// who take a few seconds to swap them. Needs root, iproute2, iptables and Chrome.
+//
+//   npm run build && node lab/network/phones.mjs [scenario…]      SWAP=6000 between scans, SCANS=6, V=1 for logs
+//
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { execSync, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer-core';
+
+const here = fileURLToPath(import.meta.url);
+const PORT = 8123;
+let T0 = Date.now();
+if (process.argv[2] === 'serve') {   // inside a phone: the app on its own localhost
+  const dir = process.argv[3], types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', png: 'image/png' };
+  http.createServer((q, r) => { let f = path.join(dir, new URL(q.url, 'http://x').pathname.replace(/^\/pair2peer/, '')); if (f.endsWith('/')) f += 'index.html';
+    if (!fs.existsSync(f)) return r.writeHead(404).end(); r.writeHead(200, { 'Content-Type': types[f.split('.').pop()] ?? 'text/plain' }); fs.createReadStream(f).pipe(r); }).listen(PORT, '127.0.0.1');
+} else {
+  const sh = c => execSync(c, { stdio: ['ignore', 'pipe', 'pipe'], shell: '/bin/bash' }).toString();
+  const chrome = process.env.CHROME_PATH || '/usr/bin/google-chrome';
+  const LNA = ['--enable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebRTC'];
+  // A phone sends what comes from its mobile address out over the mobile network, not the Wi-Fi.
+  const mobile = (n, ip, strays = false) => `ip -n ${n} link add rmnet0 type veth peer name rmnet1; ip -n ${n} link set rmnet1 up; ip -n ${n} addr add ${ip}/30 dev rmnet0; ip -n ${n} link set rmnet0 up${strays ? '' : `; ip netns exec ${n} iptables -A OUTPUT -s ${ip} -o wlan0 -j DROP`}`;
+  const lossy = p => ['pa', 'pb'].map(n => `ip netns exec ${n} iptables -A INPUT -i wlan0 -m statistic --mode random --probability ${p} -j DROP`).join('; ');
+  const v6 = 'for n in pa pb; do ip netns exec $n sysctl -qw net.ipv6.conf.all.disable_ipv6=0; done; ip -n pa addr add fd00::20/64 dev wlan0 nodad; ip -n pb addr add fd00::31/64 dev wlan0 nodad; ip -n pa addr add 2001:db8::20/64 dev wlan0 nodad; ip -n pb addr add 2001:db8::31/64 dev wlan0 nodad';
+  const SCENARIOS = {
+    'plain Wi-Fi': {},
+    'Wi-Fi that loses 20%': { net: lossy(0.2) },
+    'Wi-Fi that loses 50%': { net: lossy(0.5) },
+    'mobile data on as well': { net: `${mobile('pa', '10.44.1.2')}; ${mobile('pb', '10.91.7.2')}` },
+    'mobile data, same-looking addresses': { net: `${mobile('pa', '10.44.1.2')}; ${mobile('pb', '10.44.1.2')}` },
+    'mobile data, strays on the Wi-Fi': { net: `${mobile('pa', '10.44.1.2', true)}; ${mobile('pb', '10.91.7.2', true)}` },
+    'mobile data and IPv6': { net: `${mobile('pa', '10.44.1.2')}; ${mobile('pb', '10.91.7.2')}; ${v6}` },
+    'mobile data (public) and IPv6': { net: `${mobile('pa', '100.64.3.2')}; ${mobile('pb', '100.71.9.2')}; ${v6}` },
+    'public page, Chrome as shipped': { public: true },
+    'public page, local network rule on, no answer': { args: LNA, public: true },
+    'public page, local network rule on, allowed': { args: LNA, public: true, grant: 'granted' },
+    'public page, local network rule on, refused': { args: LNA, public: true, grant: 'denied' },
+    'one scan not possible': { net: 'ip netns exec pa iptables -A INPUT -i wlan0 -p udp -m conntrack --ctstate NEW -j DROP' },
+    'mobile data on the phone that scans': { net: mobile('pb', '10.91.7.2') },
+    'mobile data on the phone that shows': { net: mobile('pa', '10.44.1.2') },
+    'two scans needed both ways': { net: ['pa', 'pb'].map(n => `ip netns exec ${n} iptables -A INPUT -i wlan0 -p udp -m conntrack --ctstate NEW -j DROP`).join('; ') },
+    'Wi-Fi keeps phones apart': { net: 'ip netns exec ap bridge link set dev vpa isolated on; ip netns exec ap bridge link set dev vpb isolated on' },
+    'different networks': { net: 'ip -n pb addr flush dev wlan0; ip -n pb addr add 192.168.50.31/24 dev wlan0' },
+  };
+  const SETUP = `for n in pa pb ap; do ip netns del $n 2>/dev/null; done; set -e; for n in pa pb ap; do ip netns add $n; ip -n $n link set lo up; done
+ip -n ap link add br0 type bridge; ip -n ap link set br0 up; ip -n ap addr add 192.168.1.1/24 dev br0
+i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netns ap; ip -n ap link set v$n master br0 up; ip -n $n addr add 192.168.1.$i/24 dev wlan0; ip -n $n link set wlan0 up; ip -n $n route add default via 192.168.1.1; i=$((i+11)); done`;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const SWAP = Number(process.env.SWAP) || 6000, SCANS = Number(process.env.SCANS) || 6;
+  const wanted = process.argv.slice(2);
+  for (const [name, s] of Object.entries(SCENARIOS)) {
+    if (wanted.length && !wanted.some(w => name.includes(w))) continue;
+    sh(SETUP); try { if (s.net) sh(s.net); } catch (e) { console.log(`skip ${name}: this machine can't simulate it (${String(e.stderr).trim().split('\n')[0]})`); continue; }
+    const servers = ['pa', 'pb'].map(n => spawn('ip', ['netns', 'exec', n, process.execPath, here, 'serve', path.resolve(process.env.DIST || 'dist')], { stdio: 'ignore' }));
+    await sleep(500);
+    const browsers = [];
+    try {
+      const phones = [];
+      for (const n of ['pa', 'pb']) {
+        const run = `/tmp/chrome-${n}.sh`;
+        fs.writeFileSync(run, `#!/bin/sh\nexec ip netns exec ${n} ${chrome} "$@"\n`, { mode: 0o755 });
+        const b = await puppeteer.launch({ executablePath: run, pipe: true, args: ['--headless=new', '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', ...(s.args ?? []), ...(s.public ? [`--ip-address-space-overrides=127.0.0.1:${PORT}=public`] : [])] });
+        browsers.push(b);
+        if (s.grant) { const cdp = await b.target().createCDPSession(); for (const n of ['local-network-access', 'local-network', 'loopback-network']) await cdp.send('Browser.setPermission', { permission: { name: n }, setting: s.grant, origin: `http://localhost:${PORT}` }).catch(() => {}); }
+        const p = await b.newPage(); p.log = [];
+        p.on('console', m => p.log.push(`${((Date.now() - T0) / 1000).toFixed(1)} ${n} ${m.text().slice(0, 150)}`));
+        await p.goto(`http://localhost:${PORT}/pair2peer/`); await p.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
+        phones.push(p);
+      }
+      await sleep(1500);
+      const [a, b] = phones; T0 = Date.now();
+      const up = async () => (await Promise.all(phones.map(p => p.evaluate(() => pair2peer.connected)))).every(Boolean);
+      const story = []; let done = false;
+      for (let i = 0; i < SCANS && !done; i++) {
+        const [eye, screen] = i % 2 ? [a, b] : [b, a];
+        const kind = await screen.evaluate(() => document.querySelector('#qr-card').dataset.kind);
+        const result = await eye.evaluate(c => Promise.race([pair2peer.accept(c), new Promise(r => setTimeout(() => r('no answer'), 4000))]), await screen.evaluate(() => Array.from(pair2peer.code)));
+        story.push(`${i % 2 ? 'A' : 'B'} scans ${kind === 'offer' ? 'a code' : 'a reply'}: ${result}`);
+        for (const end = Date.now() + SWAP; Date.now() < end && !done; await sleep(50)) done = await up();
+      }
+      const why = (await Promise.all(phones.map(p => p.evaluate(() => (document.querySelector('#trouble')?.open ? document.querySelector('#trouble-title').textContent : ''))))).filter(Boolean).join(', ');
+      const size = await a.evaluate(() => document.querySelector('#code-info').textContent).catch(() => '');
+      console.log(`${done ? 'ok  ' : 'LOOP'} ${name}: ${done ? `connected ${((Date.now() - T0) / 1000).toFixed(1)} s after the first scan, ${story.length} scan${story.length > 1 ? 's' : ''}` : `${story.length} scans and no connection`}${why ? `. The app says: ${why}` : ''}\n       ${story.join(' | ')}\n       A says “${await a.evaluate(() => document.querySelector('#status').textContent)}”, B says “${await b.evaluate(() => document.querySelector('#status').textContent)}” ${size}`);
+      if (process.env.V) console.log(phones.flatMap(p => p.log).filter(l => !/version|Service/.test(l)).sort((x, y) => parseFloat(x) - parseFloat(y)).join('\n'));
+    } catch (e) { console.log('FAIL', name, e.message.slice(0, 200)); }
+    for (const b of browsers) await Promise.race([b.close().catch(() => {}), sleep(3000)]);
+    for (const p of servers) p.kill();
+  }
+  sh('for n in pa pb ap; do ip netns del $n 2>/dev/null; done; true');
+  process.exit();
+}
+

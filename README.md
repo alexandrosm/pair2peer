@@ -14,7 +14,7 @@ internet beyond loading the app once.
 
 If nothing happens within a few seconds after scanning just one, let the first phone scan the second one's screen too.
 
-No camera on one side? Open **Can't scan?** to copy your code and paste theirs. After the first
+No camera on one side? **Can't scan?** sends a link to open there, or lets you copy your code and paste theirs. After the first
 visit the app works with no internet at all.
 
 ## Why
@@ -115,10 +115,10 @@ to your dev address, or the copy/paste path, which needs no camera.
 
 **Experiments and the browser report.** Unfinished features go to master behind a flag, so they can be
 tried on the live site rather than on a branch. Turn one on in Experiments or with a link such as `…/pair2peer/?flags=<name>` (`?flags=none` turns them all off);
-the choice is kept per device, and a home-screen app keeps its own. `…/pair2peer/?test` (also in the
-debug panel, which the version number at the bottom opens) runs the browser report: pairing, recognising a device, hub-search timing, whether a
+the choice is kept per device, and a home-screen app keeps its own. Settings → Test this phone (or
+`…/pair2peer/?test`) runs the browser report: pairing, recognising a device, hub-search timing, whether a
 certificate can be stored, permissions, cameras. It takes a few seconds and produces text to copy
-or share. Flags live in [`src/flags.js`](src/flags.js).
+or share, with the log of what happened before it. Flags live in [`src/flags.js`](src/flags.js).
 
 **Releases.** Every pull request runs the unit and browser tests. A push to master that passes
 builds and deploys to GitHub Pages. The version comes from GitVersion: commit messages follow

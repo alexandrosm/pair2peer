@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>pair2peer</title>
   <meta name="description" content="Pair two devices on the same network by scanning each other's QR codes. No servers, no accounts.">
-  <meta name="theme-color" content="#0b0d12">
-  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light dark">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="icon" href="icons/favicon.png" type="image/png" sizes="32x32">
@@ -19,64 +19,70 @@
     <header class="top">
       <h1>pair2peer</h1>
       <p id="flags-badge" class="badge" hidden></p>
+      <button id="open-settings" class="icon-button" type="button" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/>
+        </svg>
+      </button>
     </header>
+    <p id="update-banner" class="banner" hidden>A new version is ready. It loads when you disconnect.</p>
 
-    <section id="view-pair" class="view" aria-label="Pair with another device">
-      <div id="adding" class="banner" hidden>
-        <p id="adding-text"></p>
-        <button id="adding-done" type="button">Done</button>
-      </div>
-      <div class="qr-card" id="qr-card" data-state="empty">
-        <canvas id="qr" role="img" aria-label="Your pairing code"></canvas>
-      </div>
-      <p id="qr-caption" class="caption">Your code</p>
-
-      <div id="via" class="banner" hidden>
-        <p id="via-text"></p>
-        <div class="row">
-          <button id="via-use" type="button">Use it</button>
-          <button id="via-stop" type="button" class="secondary">Stop</button>
+    <!-- Your half on top, theirs below, and what to do in between. -->
+    <section id="view-pair" class="pair" aria-label="Pair with another device">
+      <div class="your-half">
+        <div id="adding" class="banner" hidden>
+          <p id="adding-text"></p>
+          <button id="adding-done" type="button">Done</button>
+        </div>
+        <div id="via" class="banner" hidden>
+          <p id="via-text"></p>
+          <div class="row">
+            <button id="via-use" type="button">Use it</button>
+            <button id="via-stop" type="button" class="secondary">Stop</button>
+          </div>
+        </div>
+        <div class="qr-card" id="qr-card" data-state="empty">
+          <canvas id="qr" role="img" aria-label="Your pairing code"></canvas>
         </div>
       </div>
 
-      <p id="status" class="status" role="status" aria-live="polite" data-tone="info">Starting…</p>
+      <div class="todo" id="todo" data-tone="info">
+        <p id="status" class="status" role="status" aria-live="polite" data-tone="info">Starting…</p>
+        <p id="hint" class="hint" hidden></p>
+      </div>
 
-      <div class="camera" id="camera-wrap">
-        <video id="camera" playsinline muted autoplay></video>
-        <button id="switch-camera" class="icon-button" type="button" aria-label="Switch camera" title="Switch camera">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/>
-            <circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3"/><path d="m6 2 3 3-3 3"/>
+      <div class="their-half">
+        <div class="camera" id="camera-wrap">
+          <video id="camera" playsinline muted autoplay></video>
+          <svg class="aim" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true">
+            <path d="M2 24V8a6 6 0 0 1 6-6h16M76 2h16a6 6 0 0 1 6 6v16M98 76v16a6 6 0 0 1-6 6H76M24 98H8a6 6 0 0 1-6-6V76"/>
           </svg>
-        </button>
-        <p class="camera-label">Their code</p>
+          <button id="switch-camera" class="icon-button" type="button" aria-label="Switch camera" title="Switch camera">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/>
+              <circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3"/><path d="m6 2 3 3-3 3"/>
+            </svg>
+          </button>
+          <p class="camera-label">Or point this phone at their code</p>
+        </div>
+        <div id="camera-off" class="camera-off" hidden>
+          <p id="camera-off-text"></p>
+          <button id="use-camera" type="button">Turn on the camera</button>
+        </div>
       </div>
 
-      <button id="use-camera" type="button" class="secondary wide" hidden>Use my camera</button>
-
-      <details id="no-camera" class="panel">
-        <summary>Can't scan?</summary>
-        <p class="fine">Send your code to the other device some other way (message, email), then paste theirs here. It works the same as scanning.</p>
-        <div class="row">
-          <input id="my-code-text" readonly aria-label="Your code as text" spellcheck="false">
-          <button id="copy-code" type="button" class="secondary">Copy</button>
-        </div>
-        <form id="paste-form" class="row">
-          <input id="their-code-text" placeholder="Paste their code" aria-label="Their code" autocomplete="off" spellcheck="false">
-          <button type="submit">Use</button>
-        </form>
-      </details>
+      <button id="cant-scan" class="cant-scan" type="button">Can't scan?</button>
     </section>
 
     <section id="view-report" class="view" hidden aria-label="Browser report">
-      <h2>Browser report</h2>
-      <p class="fine">Checks what this browser can do for pair2peer and writes it up to copy or share. Everything runs on this device. It asks for the camera once.</p>
+      <h2>Test this phone</h2>
+      <p class="fine">Checks what this browser can do and adds what happened when you tried to pair. Run it on both phones. Nothing is sent anywhere unless you share it. It includes this phone's address on your Wi-Fi.</p>
       <p id="report-status" class="status" role="status" aria-live="polite" data-tone="info">Starting…</p>
       <div class="row wrap">
         <button id="report-copy" type="button" disabled>Copy report</button>
         <button id="report-share" type="button" class="secondary" disabled hidden>Share</button>
-        <a class="button secondary" href="?test">Run again</a>
-        <a class="button secondary" href="./">Back to pairing</a>
+        <button id="report-again" type="button" class="secondary" disabled>Run again</button>
+        <button id="report-back" type="button" class="secondary">Back</button>
       </div>
       <details id="report-hub" class="panel">
         <summary>Hub search (optional)</summary>
@@ -89,17 +95,13 @@
       <pre id="report-text" class="report mono"></pre>
     </section>
 
-    <section id="view-connected" class="view" hidden aria-label="Connected">
+    <section id="view-connected" class="view connected" hidden aria-label="Connected">
       <div class="connected-head">
-        <svg class="ok-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/>
-        </svg>
-        <div>
-          <h2 id="connected-title">Connected</h2>
-          <p id="check-line" class="fine">Both screens should show <strong id="check-code" class="check-code">…</strong></p>
-        </div>
+        <h2 id="connected-title">Connected</h2>
+        <button id="disconnect" type="button" class="secondary">Disconnect</button>
       </div>
-      <p id="link-status" class="status" data-tone="warn" hidden></p>
+      <p id="check-line" class="fine">Both screens should show <strong id="check-code" class="check-code">…</strong></p>
+      <p id="link-status" class="notice" role="status" hidden></p>
       <ul id="members" class="peers" aria-label="Connected devices" hidden></ul>
       <button id="add-device" type="button" class="secondary wide" hidden>Add a device</button>
 
@@ -126,61 +128,87 @@
         </div>
         <canvas id="board" class="board" aria-label="Shared drawing: changes appear on both screens"></canvas>
       </div>
-
-      <details id="details" class="panel">
-        <summary>Connection details</summary>
-        <dl id="diagnostics" class="facts"></dl>
-        <button id="refresh-details" type="button" class="secondary">Refresh</button>
-      </details>
-
-      <button id="disconnect" type="button" class="secondary wide">Disconnect</button>
     </section>
-
-    <footer>
-      <details id="settings" class="panel">
-        <summary>Settings</summary>
-        <label class="toggle">
-          <input type="checkbox" id="both-scan">
-          <span>Both phones must scan</span>
-        </label>
-        <p class="fine">Normally one scan connects two phones on the same Wi-Fi. With this on, whoever scans your code gets in only after you scan theirs too. Useful where strangers share the Wi-Fi and might see your screen.</p>
-        <label class="toggle">
-          <input type="checkbox" id="public-stun">
-          <span>Allow pairing across networks</span>
-        </label>
-        <p class="fine">Asks Google's public STUN server for each device's public address, which sometimes lets devices on different networks connect. The server sees the devices' IP addresses, nothing else. Off by default: then nothing but the two devices takes part.</p>
-        <label class="toggle">
-          <input type="checkbox" id="remember">
-          <span>Remember devices I pair with</span>
-        </label>
-        <p class="fine">You'll see when you meet one again. Kept only on this device. Turning it off forgets them all.</p>
-        <ul id="peers" class="peers"></ul>
-        <button id="forget-all" type="button" class="secondary" hidden>Forget all</button>
-      </details>
-
-      <details id="experiments" class="panel">
-        <summary>Experiments</summary>
-        <p class="fine">Features being tried out, off by default. Each switch changes only this device. A link ending in <span class="mono">?flags=</span> and a name turns that one on; <span class="mono">?flags=none</span> turns them all off.</p>
-        <div id="experiment-list"></div>
-      </details>
-
-      <details id="debug" class="panel" hidden>
-        <summary>Debug</summary>
-        <div class="row wrap">
-          <a id="open-report" class="button" href="?test">Browser report</a>
-          <button id="run-selftest" type="button" class="secondary">Run self-test</button>
-          <button id="copy-log" type="button" class="secondary">Copy log</button>
-          <button id="clear-log" type="button" class="secondary">Clear log</button>
-        </div>
-        <ul id="selftest-results" class="results"></ul>
-        <p id="code-info" class="fine mono"></p>
-        <div id="log" class="log" role="log"></div>
-      </details>
-
-      <p id="update-banner" class="banner" hidden>A new version is ready. It loads when you disconnect.</p>
-      <button id="version" type="button" class="fine version" title="Show or hide the debug tools"></button>
-    </footer>
   </main>
+
+  <dialog id="no-camera" class="sheet" aria-labelledby="no-camera-title">
+    <form method="dialog" class="sheet-head"><h2 id="no-camera-title">Pair without scanning</h2><button class="secondary">Close</button></form>
+    <div id="send-link-part">
+      <p>Send a link to the other device and open it there. Both have to be on the same Wi-Fi. Keep this page open.</p>
+      <button id="send-link" type="button" class="wide">Send a link</button>
+    </div>
+    <h3>Or swap codes as text</h3>
+    <p class="fine">Send your code to the other device, then paste theirs here.</p>
+    <div class="row">
+      <input id="my-code-text" readonly aria-label="Your code as text" spellcheck="false">
+      <button id="copy-code" type="button" class="secondary">Copy</button>
+    </div>
+    <form id="paste-form" class="row">
+      <input id="their-code-text" placeholder="Paste their code" aria-label="Their code" autocomplete="off" spellcheck="false">
+      <button type="submit">Use code</button>
+    </form>
+    <p id="paste-status" class="notice" role="status" hidden></p>
+  </dialog>
+
+  <dialog id="settings" class="sheet" aria-labelledby="settings-title">
+    <form method="dialog" class="sheet-head"><h2 id="settings-title">Settings</h2><button class="secondary">Close</button></form>
+    <details id="details" class="panel" hidden>
+      <summary>This connection</summary>
+      <dl id="diagnostics" class="facts"></dl>
+      <button id="refresh-details" type="button" class="secondary">Refresh</button>
+    </details>
+    <label class="toggle">
+      <input type="checkbox" id="both-scan">
+      <span>Both phones must scan</span>
+    </label>
+    <p class="fine">Normally one scan connects two phones on the same Wi-Fi. With this on, whoever scans your code gets in only after you scan theirs too. Useful where strangers share the Wi-Fi and might see your screen.</p>
+    <label class="toggle">
+      <input type="checkbox" id="public-stun">
+      <span>Allow pairing across networks</span>
+    </label>
+    <p class="fine">Asks Google's public STUN server for each device's public address, which sometimes lets devices on different networks connect. The server sees the devices' IP addresses, nothing else. Off by default: then nothing but the two devices takes part.</p>
+    <label class="toggle">
+      <input type="checkbox" id="remember">
+      <span>Remember devices I pair with</span>
+    </label>
+    <p class="fine">You'll see when you meet one again. Kept only on this device. Turning it off forgets them all.</p>
+    <ul id="peers" class="peers"></ul>
+    <button id="forget-all" type="button" class="secondary" hidden>Forget all</button>
+
+    <h3>Something not working?</h3>
+    <p class="fine">Checks this phone and writes a report you can copy or share. Takes less than a minute.</p>
+    <button id="open-report" type="button" class="secondary wide">Test this phone</button>
+
+    <details id="experiments" class="panel">
+      <summary>Experiments</summary>
+      <p class="fine">Features being tried out, off by default. Each switch changes only this device. A link ending in <span class="mono">?flags=</span> and a name turns that one on; <span class="mono">?flags=none</span> turns them all off.</p>
+      <div id="experiment-list"></div>
+    </details>
+
+    <details id="debug" class="panel" hidden>
+      <summary>Debug</summary>
+      <div class="row wrap">
+        <button id="run-selftest" type="button" class="secondary">Run self-test</button>
+        <button id="copy-log" type="button" class="secondary">Copy log</button>
+        <button id="clear-log" type="button" class="secondary">Clear log</button>
+      </div>
+      <ul id="selftest-results" class="results"></ul>
+      <p id="code-info" class="fine mono"></p>
+      <div id="log" class="log" role="log"></div>
+    </details>
+
+    <button id="version" type="button" class="fine version" title="Show or hide the debug tools"></button>
+  </dialog>
+
+  <!-- Both codes were scanned and it still didn't connect: another scan won't help, this might. -->
+  <dialog id="trouble" class="sheet" aria-labelledby="trouble-title">
+    <h2 id="trouble-title"></h2>
+    <p id="trouble-text"></p>
+    <ul id="trouble-steps" class="steps"></ul>
+    <button id="trouble-allow" type="button" class="wide" hidden>Allow the local network</button>
+    <button id="trouble-again" type="button" class="wide">Try again</button>
+    <button id="trouble-test" type="button" class="secondary wide">Test this phone</button>
+  </dialog>
 
   <!-- Shown for a moment on connect: phones held face to face can't see their own screens, but each
        person sees the other phone light up. -->

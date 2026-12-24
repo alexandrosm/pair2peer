@@ -18,6 +18,7 @@ import { codeToLink, linkToCode, scanToCode, lanBase, viaFromScan } from './code
 import { bytesToFp } from './codec/sdp-codec-v3.js';
 import { MAX_MESSAGE_BYTES, encodeMessage, utf8ByteLength } from './net/protocol.js';
 import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
+import { askForLocalNetwork } from './net/trouble.js';
 import { mountChat } from './apps/chat.js';
 import { mountCanvas } from './apps/canvas.js';
 import { runSelfTest } from './debug/selftest.js';
@@ -29,7 +30,8 @@ const $ = id => document.getElementById(id);
 const settings = loadSettings();
 const flags = loadFlags();
 const params = new URLSearchParams(location.search);
-const testMode = params.has('test');   // ?test: the browser report instead of pairing
+const testMode = params.has('test');   // ?test: open with the report; it's also in Settings
+let testing = testMode;                // the report is on screen
 let identity = testMode ? null : Identity.load({ keep: settings.remember });   // a promise
 let known = null;                                      // the Identity, once loaded
 
@@ -92,23 +94,24 @@ const HUB_TEXT = 'The hub doesn\'t answer. Is this device on the same Wi-Fi as t
 const HUB_MS = 3000;
 const PHASE_TEXT = {
   starting: 'Preparing your code…',
-  offering: 'Scan this with the other phone, or point this one at theirs.',
-  answered: 'Got it. Now let their camera see this code.',
+  offering: 'Scan this code with the other phone',
+  answered: 'Got it. Now let their camera see this code',
   connecting: 'Connecting…',
 };
 
 // On the phone that came in through a link, with its camera off.
 const GUEST_TEXT = {
-  offering: 'Let the other phone scan this code, or turn on your camera to scan theirs.',
-  answered: 'Almost there. Let the other phone scan this code.',
+  offering: 'Let the other phone scan this code',
+  answered: 'Almost there. Let the other phone scan this code',
 };
 
 // Our front camera is on. If theirs is too, the second scan takes no more than staying put.
-const FACING_TEXT = 'Got it. Stay face to face: their camera has to see this code too.';
+const FACING_TEXT = 'Got it. Stay face to face: their camera has to see this code too';
 const faceToFace = () => useCamera && !!scanner?.running && scanner.front;
 
 // Someone has scanned our code (we can tell, even before we have scanned theirs).
-const KNOCK_TEXT = 'Your turn: let this camera see their screen.';
+const KNOCK_TEXT = 'Your turn: point this phone at their screen';
+const HINT = 'Its normal camera app will do. Both phones need the same Wi-Fi.';
 let knocked = false;
 
 // How long a scan may take to connect by itself before we ask for the second one.
@@ -119,7 +122,14 @@ let holdTimer = null;
 
 function setStatus(text, tone = 'info', holdMs = 0) {
   $('status').textContent = text;
-  $('status').dataset.tone = tone;
+  $('status').dataset.tone = $('todo').dataset.tone = tone;
+  const start = !holdMs && session?.phase === 'offering' && !knocked && !adding;
+  $('hint').textContent = start ? HINT : '';
+  $('hint').hidden = !start;
+  if ($('no-camera').open) {
+    $('paste-status').textContent = start ? '' : text;
+    $('paste-status').hidden = start;
+  }
   holdUntil = holdMs ? Date.now() + holdMs : 0;
   clearTimeout(holdTimer);
   if (holdMs) holdTimer = setTimeout(showPhase, holdMs);
@@ -134,33 +144,48 @@ function showPhase() {
     return;
   }
   const text = (session.phase === 'answered' && session.toHub && HUB_TEXT) || (knocked && session.phase === 'offering' && KNOCK_TEXT) || (!useCamera && GUEST_TEXT[session.phase]) || (session.phase === 'answered' && faceToFace() && FACING_TEXT) || PHASE_TEXT[session.phase];
-  if (text) setStatus(text);
+  // The other colour means: now you.
+  if (text) setStatus(text, session.phase === 'answered' || (knocked && session.phase === 'offering') ? 'turn' : 'info');
 }
 
 function cameraProblem(err) {
   switch (err?.name) {
-    case 'NotAllowedError': return "Camera access is blocked. Allow it in the browser's site settings, or use “Can't scan?” below.";
+    case 'NotAllowedError': return 'The camera is blocked. Allow it for this site in the browser\'s settings, then try again.';
     case 'NotFoundError':
-    case 'OverconstrainedError': return "No camera found. Use “Can't scan?” below to pair by copy and paste.";
-    case 'NotReadableError': return 'The camera is busy in another app. Close it and reload this page.';
-    case 'InsecureContextError': return "The browser only allows the camera on secure (https://) pages. Use “Can't scan?” below.";
-    default: return `The camera didn't start (${err?.message || err}). Use “Can't scan?” below.`;
+    case 'OverconstrainedError': return 'This device has no camera. Use “Can\'t scan?” below.';
+    case 'NotReadableError': return 'Another app is using the camera. Close that app, then try again.';
+    case 'InsecureContextError': return 'The browser only allows the camera on secure (https://) pages. Use “Can\'t scan?” below.';
+    default: return `The camera didn't start (${err?.message || err}).`;
   }
+}
+
+// The lower half of the screen: the camera, or why there is none and what to do about it.
+function showCamera(problem = null) {
+  const canAsk = !!navigator.mediaDevices?.getUserMedia;
+  $('camera-wrap').hidden = !useCamera || !!problem;
+  $('camera-off').hidden = !$('camera-wrap').hidden;
+  $('camera-off-text').textContent = problem ?? (canAsk ? 'Or scan their code with this phone.' : 'The browser only allows the camera on secure (https://) pages.');
+  $('use-camera').textContent = problem ? 'Try again' : 'Turn on the camera';
+  $('use-camera').hidden = !canAsk;
 }
 
 // ---------- pairing ----------
 
+const ASKING_MS = 700;   // a camera that takes longer than this is waiting for permission
+
 async function startCamera() {
   scanner ??= new Scanner($('camera'), { onCode: bytes => acceptCode(bytes), facing: settings.camera });
-  if (scanner.running) return null;
+  if (scanner.running) return;
+  showCamera();
+  const asking = setTimeout(() => setStatus('Allow the camera, so this phone can read the other one\'s code'), ASKING_MS);
   try {
     await scanner.start();
     updateCameraSwitch();
-    return null;
   } catch (err) {
     console.warn('Camera unavailable:', err.name, err.message);
-    $('no-camera').open = true;
-    return cameraProblem(err);
+    showCamera(cameraProblem(err));
+  } finally {
+    clearTimeout(asking);
   }
 }
 
@@ -184,7 +209,7 @@ function drawCode(bytes, kind) {
   $('qr-card').dataset.state = 'ready';
   $('qr-card').dataset.kind = kind;
   $('qr').setAttribute('aria-label', kind === 'offer' ? 'Your pairing code' : 'Your answer code');
-  $('qr-caption').textContent = kind === 'offer' ? 'Your code' : 'Your answer: let their camera see this';
+  $('send-link-part').hidden = !link;
   $('my-code-text').value = codeToText(bytes);
   $('code-info').textContent = `Showing ${kind}: ${bytes.length} bytes${link ? ' as a link' : ''}, QR version ${version} (${modules}×${modules} modules)`;
   console.log(`Showing ${kind} code: ${bytes.length} bytes, QR v${version}`);
@@ -201,11 +226,10 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
   if (!connected()) pwa.applyUpdate();
   showView();
   $('qr-card').dataset.state = 'empty';
-  $('camera-wrap').hidden = !useCamera;
-  $('use-camera').hidden = useCamera || !navigator.mediaDevices?.getUserMedia;
+  showCamera();
   setStatus(note || (useCamera ? 'Starting the camera…' : 'Preparing your code…'), note ? tone : 'info', note ? 6000 : 0);
 
-  const problem = useCamera ? await startCamera() : null;
+  if (useCamera) await startCamera();
   known = await identity;
   if (gen !== generation) return;
   knocked = false;
@@ -234,10 +258,13 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
     if (s !== session) return;
     console.warn('Pairing attempt failed:', e.detail.reason);
     knocked = false;
+    if (e.detail.both) useCamera = true;   // a link's code is used up: the next one is scanned here
+    if (e.detail.both) return void setStatus('It didn\'t connect. Looking for the reason…', 'warn', 3000);   // then 'trouble'
     const hint = e.detail.failures >= 2 ? ' Are both devices on the same Wi-Fi?' : '';
     if (!useCamera && navigator.mediaDevices?.getUserMedia) turnOnCamera();   // the link's code is used up: scan the new one here
     setStatus(`That attempt didn't connect, so here is a fresh code.${hint}`, 'warn', 6000);
   });
+  s.addEventListener('trouble', e => { if (s === session) showTrouble(e.detail); });
   try {
     const outcome = await s.start(offer);
     if (outcome) console.log('Code from the link:', outcome.result, outcome.error?.message || '');
@@ -254,7 +281,6 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
   } finally {
     if (offer === linkCode) linkCode = null;
   }
-  if (problem && gen === generation) setStatus(problem, 'warn', 15000);
 }
 
 const newSession = options => new PairingSession({
@@ -264,10 +290,13 @@ const newSession = options => new PairingSession({
 });
 
 function showView() {
+  $('view-report').hidden = !testing;
+  if (testing) { $('view-pair').hidden = $('view-connected').hidden = true; return; }
   const pairing = !connected() || adding;
   $('view-connected').hidden = pairing;
   $('view-pair').hidden = !pairing;
   $('adding').hidden = !(adding && connected());
+  $('details').hidden = !connected();
   $('adding-text').textContent = `${connectedTo()}. Each device that scans this code joins you.`;
 }
 
@@ -275,21 +304,18 @@ function showView() {
 function showCode(bytes, kind) {
   const hub = kind === 'offer' && adding && group?.hub;
   drawCode(hub ? hub.code : bytes, kind);
-  if (kind === 'offer') $('qr-caption').textContent = hub ? `The code of ${hub.name}` : 'Your code';
 }
 
 function turnOnCamera() {
   useCamera = true;
   if (session) session.scanning = true;
-  $('camera-wrap').hidden = false;
-  $('use-camera').hidden = true;
-  startCamera().then(problem => { if (problem) setStatus(problem, 'warn', 15000); });
+  startCamera().then(showPhase);
 }
-$('use-camera').addEventListener('click', () => { turnOnCamera(); showPhase(); });
+$('use-camera').addEventListener('click', turnOnCamera);
 
 // The app was already open in this tab when a link brought another code.
 window.addEventListener('hashchange', () => {
-  const code = testMode ? null : takeLinkCode();
+  const code = testing ? null : takeLinkCode();
   if (!code || (connected() && !group.enabled)) return;
   adding = connected();
   linkCode = code;
@@ -300,7 +326,7 @@ window.addEventListener('hashchange', () => {
 
 async function acceptCode(scanned) {
   const s = session;
-  if (!s) return 'ignored';
+  if (!s || $('trouble').open) return 'ignored';
   const viaHost = viaFromScan(scanned);
   if (viaHost) {
     if (viaHost !== via) showVia(viaHost);
@@ -312,9 +338,49 @@ async function acceptCode(scanned) {
   if (result !== 'duplicate') console.log('Scanned code:', result, error?.message || '');
   if (result === 'invalid') setStatus("That QR code isn't a pair2peer code.", 'warn', 2500);
   else if (result === 'unsupported') setStatus('That code comes from a newer version of pair2peer. Reload this page to update.', 'error', 8000);
+  else if (result === 'stale') setStatus('That code answers an older one. Point their phone at this screen instead', 'turn', 5000);
   else if (result === 'error') setStatus(`Couldn't use that code: ${error?.message || 'unknown error'}.`, 'warn', 4000);
   return result;
 }
+
+// ---------- when both codes were scanned and it still didn't connect ----------
+
+const netOf = list => [...new Set(list.filter(a => /^[\d.]+$/.test(a)).map(a => a.replace(/\d+$/, 'x')))].join(' and ');
+const SAME_WIFI = 'Check that both show the same Wi-Fi name, and not a guest network. Guest Wi-Fi often keeps phones apart.';
+const NO_VPN = 'Turn off any VPN on both phones.';
+const HOTSPOT = 'Still nothing? Try another Wi-Fi, or turn on one phone\'s hotspot and join it with the other.';
+const TROUBLE = {
+  blocked: () => ({ title: 'The browser is blocking this', text: 'This page isn\'t allowed to reach other devices on your Wi-Fi, so the phones can\'t connect.',
+    steps: ['Tap the icon to the left of the web address, then Permissions, and allow “Local network”.', 'Do the same on the other phone, then try again.'] }),
+  networks: ({ ours, theirs }) => ({ title: 'The phones are on different networks', text: `This phone is on ${netOf(ours)}, the other one on ${netOf(theirs)}.`,
+    steps: ['Connect both to the same Wi-Fi.', NO_VPN] }),
+  apart: () => ({ title: 'The phones can\'t reach each other', text: 'Both codes were read, but the network let nothing through. Scanning again won\'t help until that changes.',
+    steps: [SAME_WIFI, NO_VPN, HOTSPOT] }),
+  unknown: () => ({ title: 'The connection didn\'t come up', text: 'Both codes were read, but the phones didn\'t manage to connect.',
+    steps: [SAME_WIFI, NO_VPN, 'If it happens again, test both phones and share the reports.'] }),
+};
+let troubleWith = null;
+
+function showTrouble(trouble) {
+  console.warn('Why it failed:', trouble);
+  troubleWith = trouble;
+  const { title, text, steps } = TROUBLE[trouble.kind](trouble);
+  $('trouble-title').textContent = title;
+  $('trouble-text').textContent = text;
+  $('trouble-steps').replaceChildren(...steps.map(step => Object.assign(document.createElement('li'), { textContent: step })));
+  // Once refused, only the browser's own settings can change it. Before that, it can ask.
+  $('trouble-allow').hidden = !(trouble.kind === 'blocked' && trouble.permission === 'prompt');
+  if (!$('trouble').open) $('trouble').showModal();
+}
+$('trouble-allow').addEventListener('click', async () => {
+  const state = await askForLocalNetwork(troubleWith.theirs.find(a => /^[\d.]+$/.test(a)));
+  console.log('Local network permission:', state);
+  if (state === 'granted') $('trouble').close();
+  else showTrouble({ ...troubleWith, permission: state });
+});
+$('trouble-again').addEventListener('click', () => $('trouble').close());
+$('trouble').addEventListener('close', () => { if (!testing) startPairing(); });
+$('trouble-test').addEventListener('click', () => openReport());
 
 // ---------- connected ----------
 
@@ -358,6 +424,7 @@ function onOpen(s, detail) {
   if (adding && !group.full) return void startPairing(`${connectedTo()}. Scan the next one, or press Done.`, { tone: 'info' });
   adding = false;
   scanner?.stop();
+  $('no-camera').close();
   showView();
 }
 
@@ -410,7 +477,7 @@ function showMembers() {
   if (!connected()) return;
   const { links } = group;
   const many = links.length > 1;
-  $('connected-title').textContent = connectedTo();
+  $('connected-title').textContent = !many && links[0].version ? `Connected to ${links[0].name}` : connectedTo();
   $('check-line').hidden = many;
   $('check-code').textContent = links[0].check ?? (globalThis.crypto?.subtle ? '…' : 'needs https');
   $('members').hidden = !many && !links[0].hub;
@@ -499,6 +566,26 @@ $('switch-camera').addEventListener('click', async () => {
   } catch (err) {
     setStatus(cameraProblem(err), 'warn', 6000);
     await scanner.start().catch(() => {});
+  }
+});
+
+// ---------- sheets ----------
+
+$('open-settings').addEventListener('click', () => $('settings').showModal());
+$('cant-scan').addEventListener('click', () => { $('paste-status').hidden = true; $('no-camera').showModal(); });
+for (const id of ['settings', 'no-camera']) {
+  $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).close(); });   // a tap beside it
+}
+
+$('send-link').addEventListener('click', async () => {
+  const url = $('qr').dataset.link;
+  try {
+    if (navigator.share) return void await navigator.share({ title: 'Pair with me', url });
+    await navigator.clipboard.writeText(url);
+    $('send-link').textContent = 'Link copied';
+    setTimeout(() => { $('send-link').textContent = 'Send a link'; }, 2000);
+  } catch (err) {
+    if (err.name !== 'AbortError') setStatus('The link couldn\'t be shared. Copy the code below instead.', 'warn', 5000);
   }
 });
 
@@ -636,7 +723,7 @@ $('experiment-list').replaceChildren(...Object.entries(EXPERIMENTS).map(([name, 
     if (box.checked) flags.add(name); else flags.delete(name);
     saveFlags(flags);
     showFlags();
-    if (testMode) return;
+    if (testing) return;
     if (connected()) chat.note('The experiment setting applies from the next pairing.');
     else startPairing('Experiment setting changed, so here is a new code.');
   });
@@ -645,38 +732,67 @@ $('experiment-list').replaceChildren(...Object.entries(EXPERIMENTS).map(([name, 
 showFlags();
 $('experiments').hidden = !Object.keys(EXPERIMENTS).length;
 
-// ---------- browser report (?test) ----------
+// ---------- the report (Settings, or ?test) ----------
 
 const report = { done: false, text: '' };
+const reportStatus = (text, tone = 'info') => { $('report-status').textContent = text; $('report-status').dataset.tone = tone; };
+const showReport = text => { report.text = text; $('report-text').textContent = text; };
+
+// What happened before the test is what someone wants to know about, so it goes in too.
+let before = '';
+
+function openReport() {
+  if (!testing) before = logAsText();
+  testing = true;
+  for (const id of ['settings', 'trouble', 'no-camera']) $(id).close();
+  generation++;   // in case pairing was still starting. It would get in the way of the test, and is over
+  session?.close();
+  session = null;
+  scanner?.stop();
+  showView();
+  return startReport().catch(err => {
+    console.error('Report failed:', err);
+    reportStatus(`The test stopped: ${err?.message || err}`, 'error');
+    $('report-again').disabled = false;
+  });
+}
+
+function closeReport() {
+  if (testMode) return void location.assign('./');
+  testing = false;
+  adding = false;
+  if (connected()) showView();
+  else startPairing();
+}
 
 async function startReport() {
-  $('view-pair').hidden = true;
-  $('view-connected').hidden = true;
-  $('view-report').hidden = false;
-  const status = (text, tone = 'info') => { $('report-status').textContent = text; $('report-status').dataset.tone = tone; };
-  const show = text => { report.text = text; $('report-text').textContent = text; };
-  const { runReport, runHubSearch } = await import('./debug/report.js');
+  report.done = false;
+  for (const id of ['report-copy', 'report-share', 'report-again']) $(id).disabled = true;
+  const { runReport } = await import('./debug/report.js');
   const t0 = performance.now();
-  status('Running the checks…');
-  const result = await runReport({ flags, onProgress: (text, step) => { show(text); status(`Running: ${step}…`); } });
-  show(result.text);
+  reportStatus('Running the checks…');
+  const result = await runReport({ flags, onProgress: (text, step) => { showReport(text); reportStatus(`Running: ${step}…`); } });
+  showReport(`${result.text}${before ? `\n\nWhat happened before the test\n${before}` : ''}`);
   report.done = true;
-  status(`Done in ${((performance.now() - t0) / 1000).toFixed(1)} s. Copy the report and paste it in the chat.`, result.failures ? 'warn' : 'ok');
-  console.log(result.text);
-  $('report-copy').disabled = false;
-  if (navigator.share) { $('report-share').hidden = false; $('report-share').disabled = false; }
-
-  $('report-hub-form').addEventListener('submit', async e => {
-    e.preventDefault();
-    const address = $('report-hub-address').value.trim();
-    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) { status('Enter the IPv4 address the stand-in hub printed, like 192.168.1.20.', 'warn'); return; }
-    status(`Searching for the stand-in hub at ${address}…`);
-    show(`${report.text}\n${await runHubSearch(address)}`);
-    status('Done. Copy the report and paste it in the chat.', 'ok');
-  });
-  const hub = params.get('hub');
-  if (hub) { $('report-hub-address').value = hub; $('report-hub').open = true; $('report-hub-form').requestSubmit(); }
+  reportStatus(`Done in ${((performance.now() - t0) / 1000).toFixed(1)} s. Copy or share the report.`, result.failures ? 'warn' : 'ok');
+  if (testMode) console.log(result.text);
+  for (const id of ['report-copy', 'report-share', 'report-again']) $(id).disabled = false;
+  $('report-copy').textContent = 'Copy report';
+  $('report-share').hidden = !navigator.share;
 }
+
+async function searchHub() {
+  const address = $('report-hub-address').value.trim();
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) return reportStatus('Enter the IPv4 address the stand-in hub printed, like 192.168.1.20.', 'warn');
+  const { runHubSearch } = await import('./debug/report.js');
+  reportStatus(`Searching for the stand-in hub at ${address}…`);
+  showReport(`${report.text}\n${await runHubSearch(address)}`);
+  reportStatus('Done. Copy or share the report.', 'ok');
+}
+$('report-hub-form').addEventListener('submit', e => { e.preventDefault(); searchHub(); });
+$('open-report').addEventListener('click', () => openReport());
+$('report-again').addEventListener('click', () => openReport());
+$('report-back').addEventListener('click', closeReport);
 
 $('report-copy').addEventListener('click', async () => {
   try {
@@ -687,7 +803,7 @@ $('report-copy').addEventListener('click', async () => {
     $('report-copy').textContent = 'Selected: copy it';
   }
 });
-$('report-share').addEventListener('click', () => navigator.share({ title: 'pair2peer browser report', text: report.text }).catch(() => {}));
+$('report-share').addEventListener('click', () => navigator.share({ title: 'pair2peer report', text: report.text }).catch(() => {}));
 
 // ---------- debug ----------
 
@@ -742,7 +858,7 @@ $('run-selftest').addEventListener('click', async () => {
 
 // Tools for when something is wrong stay out of the way: the version at the bottom shows them.
 $('version').addEventListener('click', () => { $('debug').hidden = !$('debug').hidden; });
-if (params.has('debug')) { $('debug').hidden = false; $('debug').open = true; }
+if (params.has('debug')) { $('debug').hidden = false; $('debug').open = true; $('settings').showModal(); }
 
 // ---------- page lifecycle ----------
 
@@ -777,7 +893,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     keepAwake();
     if (session && useCamera) session.scanning = true;
-    if (session && useCamera) startCamera().then(problem => { if (problem) setStatus(problem, 'warn', 15000); });
+    if (session && useCamera) startCamera().then(showPhase);
   } else if (session) {
     session.scanning = false;
     scanner?.stop();   // the OS would cut the camera off anyway; restart cleanly on return
@@ -807,10 +923,9 @@ window.pair2peer = {
 };
 
 if (testMode) {
-  startReport().catch(err => {
-    console.error('Browser report failed:', err);
-    $('report-status').textContent = `The report stopped: ${err?.message || err}`;
-    $('report-status').dataset.tone = 'error';
+  openReport().then(() => {
+    const hub = params.get('hub');
+    if (hub) { $('report-hub-address').value = hub; $('report-hub').open = true; $('report-hub-form').requestSubmit(); }
   });
 } else {
   const offered = params.get('via');

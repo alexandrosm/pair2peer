@@ -104,7 +104,33 @@ test('whoever scans an offer replies, whatever the fingerprints; our own offer s
   });
 });
 
-test('a reply that fails brings back our offer, with the browser\'s own credentials next time', async () => {
+const fail = pc => {
+  pc.iceConnectionState = pc.connectionState = 'failed';
+  pc.dispatchEvent(new Event('iceconnectionstatechange'));
+  pc.dispatchEvent(new Event('connectionstatechange'));
+};
+
+test('a reply that nobody scanned in time stays on screen, made anew; roles do not flip', async () => {
+  await withMockWebRTC(async () => {
+    const a = new PairingSession({ certificate: { fp256: new Uint8Array(32).fill(1) } });
+    const b = new PairingSession({ certificate: { fp256: new Uint8Array(32).fill(2) } });
+    await Promise.all([a.start(), b.start()]);
+    await b.accept(a.code);
+    const seen = [];
+    for (const type of ['retry', 'phase']) b.addEventListener(type, () => seen.push(type));
+    const pc = b.peerConnection;
+    fail(pc);
+    assert.equal((await b.accept(b.code)).result, 'own-code');   // queued after the renewal
+    assert.deepEqual(seen, []);
+    assert.equal(b.phase, 'answered');
+    assert.equal(decode(b.code).type, 'answer');
+    assert.notEqual(b.peerConnection, pc);
+    a.close();
+    b.close();
+  });
+});
+
+test('after a few minutes a reply gives way to our offer, with the browser\'s own credentials next time', async () => {
   await withMockWebRTC(async () => {
     const a = new PairingSession({ certificate: { fp256: new Uint8Array(32).fill(1) } });
     const b = new PairingSession({ certificate: { fp256: new Uint8Array(32).fill(2) } });
@@ -113,10 +139,9 @@ test('a reply that fails brings back our offer, with the browser\'s own credenti
     await b.accept(a.code);
     const retries = [];
     b.addEventListener('retry', e => retries.push(e.detail.failures));
-    const pc = b.peerConnection;
-    pc.iceConnectionState = pc.connectionState = 'failed';
-    pc.dispatchEvent(new Event('iceconnectionstatechange'));
-    pc.dispatchEvent(new Event('connectionstatechange'));
+    const now = performance.now;
+    performance.now = () => now.call(performance) + 200000;
+    try { fail(b.peerConnection); } finally { performance.now = now; }
     assert.deepEqual(retries, [1], 'reported once');
     assert.deepEqual(b.code, offer, 'the same offer, still open');
     assert.equal(b.phase, 'offering');
