@@ -736,13 +736,17 @@ $('experiments').hidden = !Object.keys(EXPERIMENTS).length;
 
 const report = { done: false, text: '' };
 const reportStatus = (text, tone = 'info') => { $('report-status').textContent = text; $('report-status').dataset.tone = tone; };
-const showReport = text => { report.text = text; $('report-text').textContent = text; };
+// What there is so far, ready to copy at any time: a check that never ends must not keep the rest from you.
+const showReport = text => {
+  report.text = `${text}${report.done ? '' : '\n\n(The test was still running.)'}${before ? `\n\nWhat happened before the test\n${before}` : ''}`;
+  $('report-text').textContent = report.text;
+};
 
 // What happened before the test is what someone wants to know about, so it goes in too.
 let before = '';
 
 function openReport() {
-  if (!testing) before = logAsText();
+  before = logAsText();
   testing = true;
   for (const id of ['settings', 'trouble', 'no-camera']) $(id).close();
   generation++;   // in case pairing was still starting. It would get in the way of the test, and is over
@@ -767,18 +771,20 @@ function closeReport() {
 
 async function startReport() {
   report.done = false;
-  for (const id of ['report-copy', 'report-share', 'report-again']) $(id).disabled = true;
+  $('report-again').disabled = true;
+  $('report-copy').textContent = 'Copy report';
+  $('report-share').hidden = !navigator.share;
+  showReport('');
   const { runReport } = await import('./debug/report.js');
   const t0 = performance.now();
   reportStatus('Running the checks…');
   const result = await runReport({ flags, onProgress: (text, step) => { showReport(text); reportStatus(`Running: ${step}…`); } });
-  showReport(`${result.text}${before ? `\n\nWhat happened before the test\n${before}` : ''}`);
   report.done = true;
+  showReport(result.text);
+  // The next report shows what this one found.
+  console.log(`Test done, ${result.failures} failed:`, result.text.split('\n').filter(l => /^ +(no|FAIL) /.test(l)).map(l => l.trim()).join('; ') || 'everything works');
   reportStatus(`Done in ${((performance.now() - t0) / 1000).toFixed(1)} s. Copy or share the report.`, result.failures ? 'warn' : 'ok');
-  if (testMode) console.log(result.text);
-  for (const id of ['report-copy', 'report-share', 'report-again']) $(id).disabled = false;
-  $('report-copy').textContent = 'Copy report';
-  $('report-share').hidden = !navigator.share;
+  $('report-again').disabled = false;
 }
 
 async function searchHub() {
@@ -786,7 +792,8 @@ async function searchHub() {
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) return reportStatus('Enter the IPv4 address the stand-in hub printed, like 192.168.1.20.', 'warn');
   const { runHubSearch } = await import('./debug/report.js');
   reportStatus(`Searching for the stand-in hub at ${address}…`);
-  showReport(`${report.text}\n${await runHubSearch(address)}`);
+  report.text += `\n${await runHubSearch(address)}`;
+  $('report-text').textContent = report.text;
   reportStatus('Done. Copy or share the report.', 'ok');
 }
 $('report-hub-form').addEventListener('submit', e => { e.preventDefault(); searchHub(); });
@@ -794,14 +801,21 @@ $('open-report').addEventListener('click', () => openReport());
 $('report-again').addEventListener('click', () => openReport());
 $('report-back').addEventListener('click', closeReport);
 
-$('report-copy').addEventListener('click', async () => {
+// The clipboard can be refused, or never answer. The older way often still works, and else it's selected to copy by hand.
+async function copyReport() {
   try {
-    await navigator.clipboard.writeText(report.text);
-    $('report-copy').textContent = 'Copied';
-  } catch {
-    getSelection().selectAllChildren($('report-text'));   // copy by hand
-    $('report-copy').textContent = 'Selected: copy it';
+    await Promise.race([navigator.clipboard.writeText(report.text), new Promise((_, reject) => setTimeout(() => reject(new Error('no answer')), 1500))]);
+    return true;
+  } catch (err) {
+    console.warn('Clipboard:', err?.message || err);
+    getSelection().selectAllChildren($('report-text'));
+    return document.execCommand('copy');
   }
+}
+$('report-copy').addEventListener('click', async () => {
+  const copied = await copyReport();
+  $('report-copy').textContent = copied ? 'Copied' : 'Selected: copy it';
+  setTimeout(() => { $('report-copy').textContent = 'Copy report'; }, 3000);
 });
 $('report-share').addEventListener('click', () => navigator.share({ title: 'pair2peer report', text: report.text }).catch(() => {}));
 

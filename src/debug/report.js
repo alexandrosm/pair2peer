@@ -194,18 +194,31 @@ function header(flags) {
   ];
 }
 
+const SECTION_MS = 45000;
+const ASK_MS = 5000;           // for a question the browser should answer at once
+
 export async function runReport({ flags = new Set(), onProgress = () => {} } = {}) {
   const lines = header(flags);
   const facts = {};
   let failures = 0;
-  const add = (mark, name, detail) => { if (mark === 'fail') failures++; lines.push(fmt(mark, name, detail)); };
-  const section = async (title, fn) => {
+  let current = '';
+  const add = (mark, name, detail) => {
+    if (mark === 'fail') failures++;
+    lines.push(fmt(mark, name, detail));
+    onProgress(lines.join('\n'), current);
+  };
+  // No check may hold up the rest: some browsers never answer some questions.
+  const section = async (title, fn, ms = SECTION_MS) => {
+    current = title.toLowerCase();
     lines.push('', title);
-    onProgress(lines.join('\n'), title.toLowerCase());
-    try { await fn(); } catch (err) { add('fail', 'stopped', errName(err)); }
+    onProgress(lines.join('\n'), current);
+    let over = false;
+    const here = (...args) => { if (!over) add(...args); };
+    try { await withTimeout(fn(here), ms, 'no answer'); } catch (err) { add('fail', 'stopped', errName(err)); }
+    over = true;
   };
 
-  await section('Pairing', async () => {
+  await section('Pairing', async add => {
     const { results } = await runSelfTest();
     const required = results.filter(r => !r.optional);
     for (const r of required) add(r.ok ? 'ok' : 'fail', r.name, r.detail);
@@ -213,14 +226,14 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
     facts.recogniseRows = results.filter(r => r.optional);
   });
 
-  await section('Recognising a remembered device', async () => {
+  await section('Recognising a remembered device', async add => {
     const rows = facts.recogniseRows || [];
     for (const r of rows) add(r.ok ? 'ok' : 'no', rowName(r.name), r.detail);
     facts.recognise = rows.length > 0 && rows.every(r => r.ok);
     add('info', 'Used by this browser', canDerive() ? 'yes' : 'not yet: this result decides');
   });
 
-  await section('Permissions', async () => {
+  await section('Permissions', async add => {
     facts.cameraBefore = await permission('camera');
     add('info', 'Secure context', yes(globalThis.isSecureContext));
     add('info', 'crypto.subtle', yes(globalThis.crypto?.subtle));
@@ -229,7 +242,7 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
     add('info', 'Home-screen app', yes(matchMedia('(display-mode: standalone)').matches || navigator.standalone === true));
   });
 
-  await section('Finding the hub', async () => {
+  await section('Finding the hub', async add => {
     const already = facts.cameraBefore === 'granted';
     const p = await measurePacing();
     facts.pacing = p;
@@ -241,7 +254,7 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
     add(c.error ? 'no' : 'ok', 'Connections a page can open', c.error ? `stopped at ${c.opened} (${c.error})` : 'at least 100');
   });
 
-  await section('Camera', async () => {
+  await section('Camera', async add => {
     if (!navigator.mediaDevices?.getUserMedia) { add('no', 'Camera', 'not available on this page'); return; }
     onProgress(lines.join('\n'), 'waiting for camera permission');
     let stream;
@@ -266,21 +279,25 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
     const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
     add('info', 'Cameras', String(cams.length));
     try {
-      const rear = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: 'environment' } } });
+      const asked = navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: 'environment' } } });
+      const rear = await withTimeout(asked, ASK_MS * 2, 'no answer').catch(err => {
+        asked.then(late => { for (const t of late.getTracks()) t.stop(); }).catch(() => {});
+        throw err;
+      });
       for (const t of rear.getTracks()) t.stop();
       add('ok', 'Rear camera can be chosen', 'yes');
     } catch (err) {
       add('no', 'Rear camera can be chosen', err?.name === 'OverconstrainedError' ? 'no rear camera' : errName(err));
     }
-  });
+  }, 60000 + SECTION_MS);
 
   // After the camera, so that addresses aren't hidden: this is how a phone that scans has it.
-  await section('Pairing with one scan', async () => {
+  await section('Pairing with one scan', async add => {
     const [mark, detail] = await knockCheck();
     add(mark, 'A reply sent by knocking', detail);
   });
 
-  await section('Remembered pairings', async () => {
+  await section('Remembered pairings', async add => {
     const [mark, detail] = await certificateCheck();
     facts.certificate = mark === 'ok';
     add(mark, 'Certificate in IndexedDB', detail);
@@ -289,7 +306,7 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
     add('info', 'Persistent storage', `${persisted === undefined ? 'not supported' : persisted ? 'granted' : 'not granted yet'}${estimate?.quota ? `; quota ${Math.round(estimate.quota / 1048576)} MB` : ''}`);
   });
 
-  await section('Feedback and sharing', async () => {
+  await section('Feedback and sharing', async add => {
     let qr = 'no';
     if ('BarcodeDetector' in globalThis) {
       try { qr = (await globalThis.BarcodeDetector.getSupportedFormats()).includes('qr_code') ? 'yes' : 'no QR format'; } catch (err) { qr = errName(err); }
@@ -298,7 +315,7 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
     add('info', 'Vibration', yes('vibrate' in navigator));
     let wake = 'no';
     if (navigator.wakeLock) {
-      try { await (await navigator.wakeLock.request('screen')).release(); wake = 'yes'; } catch (err) { wake = `no (${errName(err)})`; }
+      try { await (await withTimeout(navigator.wakeLock.request('screen'), ASK_MS, 'no answer')).release(); wake = 'yes'; } catch (err) { wake = `no (${errName(err)})`; }
     }
     add('info', 'Keep screen on (Wake Lock)', wake);
     let files = false;
