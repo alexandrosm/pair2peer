@@ -29,6 +29,7 @@ export function esbuildOptions({ dev }) {
     bundle: true,
     format: 'esm',
     target: ['es2020', 'chrome90', 'firefox90', 'safari15'],
+    loader: { '.wasm': 'binary' },
     define: {
       __P2P_VERSION__: JSON.stringify(info.version),
       __P2P_COMMIT__: JSON.stringify(info.commit),

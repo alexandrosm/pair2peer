@@ -14,6 +14,9 @@ internet beyond loading the app once.
 
 If nothing happens within a few seconds after scanning just one, let the first phone scan the second one's screen too.
 
+From then on, opening the app on both where they met is enough: they connect by themselves (one of them
+needs Chrome, or another browser built on it; not yet with Safari up to 26).
+
 No camera on one side? **Can't scan?** sends a link to open there, or lets you copy your code and paste theirs. After the first
 visit the app works with no internet at all.
 
@@ -35,7 +38,7 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
   By default no ICE servers are configured, so the browsers contact nothing but each other.
 - A code is also a link: the second phone needs no app open and no camera permission.
 - *Settings → Both phones must scan* keeps out anyone who merely saw your code.
-- Devices remember each other (Settings).
+- Devices that have paired connect again without a scan, about a second after the app is open on both.
 - Experiment (`?flags=group` on every device): groups of up to eight. One scan links a newcomer to
   everyone, any phone can keep adding devices, and a [super-hub](lab/super-hub/README.md) on a
   computer has one code that always works.
@@ -52,8 +55,9 @@ Limits, for now:
   connects devices on different networks (it learns their public IP addresses).
 - **Browsers.** Automated tests run in Chrome, and pairing is also tested in Firefox and WebKit,
   Safari's engine (`npm run test:browsers`), also in older versions (`npm run test:versions`). Real iPhones have not been verified for this version.
-- **At least one scan.** Browsers can't listen for each other, so reconnecting still takes a scan,
-  though usually just one.
+- **Meeting again without a scan** takes Chrome on one side, anything but Safari up to 26 on the other, the
+  same network, and the same addresses as last time. Otherwise it takes one scan. It relies on something Chrome plans to take away
+  ([protocol 1.4](docs/protocol.md#14-meeting-again-no-scan)).
 - **Secure page.** Browsers allow the camera only on HTTPS or localhost pages.
 
 ## How it works
@@ -68,8 +72,8 @@ rules and its history (72 → 58 bytes in the latest revision).
 src/
   main.js              wires the page to everything below
   codec/               QR payload format v3, text form for copy/paste
-  pairing/             the code-and-reply session, remembered devices, check code
-  qr/                  QR rendering (lean-qr) and camera scanning (jsQR)
+  pairing/             the code-and-reply session, meeting again, remembered devices, check code
+  qr/                  QR rendering (lean-qr) and camera scanning (ZXing-C++, as WebAssembly)
   net/                 data channel messages, connection diagnostics
   apps/                chat and the shared canvas
   debug/               log capture and the in-app self-test

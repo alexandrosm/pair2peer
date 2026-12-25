@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomInt } from 'node:crypto';
-import { encodeKnock, decodeKnock, agreedCreds, chooseSubset, vector, KnockReader, portToward, goesQuiet, inParts, knockTargets, needsDoor, opensLate, proof, proves, splitDoors, SHORT, LONG } from '../../src/pairing/knock.js';
+import { chooseCalls } from '../../src/pairing/calls.js';
+import { encodeKnock, decodeKnock, agreedCreds, vector, KnockReader, portToward, goesQuiet, inParts, knockTargets, needsDoor, opensLate, proof, proves, splitDoors, SHORT, LONG } from '../../src/pairing/knock.js';
 
 const rnd = n => new Uint8Array(randomBytes(n));
 const b64 = b => Buffer.from(b).toString('base64');
@@ -34,15 +35,38 @@ async function knocksFor(message, { spare = 20, from = 32768 } = {}) {
   const ports = new Set();
   while (ports.size < message.length * 8 + spare) ports.add(randomInt(from, from + 14000));
   const list = [...ports];
-  const chosen = chooseSubset(await Promise.all(list.map(vector)), message);
-  return chosen && chosen.map(i => list[i]);
+  const says = chooseCalls(await Promise.all(list.map(vector)), [message]);
+  return says && list.filter((_, i) => says[i]);
 }
+
+const spelled = (vectors, says, part, length) => vectors.reduce((sum, v, j) => (says[j] >> part & 1 ? sum.map((x, i) => x ^ v[i]) : sum), new Uint8Array(length));
+
+test('few sockets call, whatever the message', () => {
+  let most = 0;
+  for (let i = 0; i < 20; i++) {
+    const vectors = Array.from({ length: 100 }, () => rnd(LONG)), parts = [rnd(11), rnd(11)];
+    const says = chooseCalls(vectors, parts);
+    parts.forEach((part, p) => assert.deepEqual(spelled(vectors, says, p, 11), part));
+    most = Math.max(most, says.filter(Boolean).length);
+  }
+  assert.ok(most < 60, `${most} calls`);   // three in four, 75, if any choice would do
+});
+
+test('it finds a choice wherever there is one', () => {
+  // No more sockets than bits, and one of them useless: then it depends on the message.
+  const bit = i => Uint8Array.of(...Array.from({ length: 2 }, (_, k) => (k === i >> 3 ? 1 << (i & 7) : 0)));
+  const vectors = Array.from({ length: 16 }, (_, i) => (i === 3 ? bit(4) : bit(i)));
+  assert.equal(chooseCalls(vectors, [Uint8Array.of(8, 0)]), null);
+  assert.deepEqual(spelled(vectors, chooseCalls(vectors, [Uint8Array.of(0b10010, 128)]), 0, 2), Uint8Array.of(0b10010, 128));
+  assert.deepEqual(chooseCalls(vectors, [new Uint8Array(2)]).filter(Boolean), []);
+  assert.equal(chooseCalls([], [rnd(2)]), null);
+});
 
 test('the reply is heard once every knock has arrived, in any order', async () => {
   for (const r of [long(), short()]) {
     const ports = await knocksFor(await encodeKnock(r, agreed));
     const reader = new KnockReader(secret);
-    assert.equal(await reader.hear([ports.slice(0, 50)]), null);
+    assert.equal(await reader.hear([ports.slice(0, 40)]), null);
     assert.equal(await reader.hear([ports.slice(20, -1).reverse()]), null);
     assert.deepEqual((await reader.hear([ports])).fp, r.sha1);
     assert.equal(await reader.hear([ports]), null, 'nothing new');
@@ -67,8 +91,7 @@ test('three doors take half as many sockets, and each caller chooses one', async
     while (ports.size < parts[0].length * 8 + 20) ports.add(randomInt(32768, 60000));
     const list = [...ports];
     const vectors = await Promise.all(list.map(vector));
-    const says = list.map(() => 0);
-    parts.forEach((part, i) => { for (const j of chooseSubset(vectors, part)) says[j] |= 1 << i; });
+    const says = chooseCalls(vectors, parts);
     const doors = [1, 2, 3].map(door => list.filter((_, i) => says[i] === door));
     const reader = new KnockReader(secret, 3);
     assert.equal(await reader.hear([doors[0], doors[1], doors[2].slice(1)]), null);

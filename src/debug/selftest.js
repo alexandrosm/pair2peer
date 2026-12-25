@@ -4,11 +4,11 @@
 //
 // Then it checks the three things that recognising a remembered device relies on and the WebRTC
 // spec doesn't promise, by recognising itself. These are reported as optional: if one is missing,
-// pairing works the same, and meeting again takes two scans instead of one.
+// pairing works the same, only a device we know may need the second scan too.
 
-import jsQR from 'jsqr';
 import { decode, encodeSDP, parseSDP, toSDP } from '../codec/sdp-codec-v3.js';
 import { qrPixels } from '../qr/render.js';
+import { qrReader } from '../qr/wasm.js';
 import { sameBytes } from '../pairing/bytes.js';
 import { waitForGathering, setLocalDerived, expectedReply } from '../pairing/session.js';
 import { collectDiagnostics } from '../net/diagnostics.js';
@@ -36,8 +36,7 @@ export async function runSelfTest({ iceServers = [], timeoutMs = 10000 } = {}) {
 
     step = 'QR code';
     const img = qrPixels(offer);
-    const read = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
-    if (!read || !sameBytes(Uint8Array.from(read.binaryData), offer)) throw new Error('the QR code did not read back intact');
+    if (!sameBytes((await qrReader()).read(img), offer)) throw new Error('the QR code did not read back intact');
     pass(`version ${img.version}, reads back intact`);
 
     step = 'Connection to itself';
@@ -107,7 +106,7 @@ async function recognitionChecks({ timeoutMs }) {
     const dtls = (await collectDiagnostics(offerer).catch(() => null))?.dtls?.version;
     add(true, `data flowed after ${ms} ms${dtls ? `; ${dtls}` : ''}`);
   } catch (err) {
-    add(false, `${err.message || err}, so meeting again takes two scans`);
+    add(false, `${err.message || err}, so a device we know may need the second scan too`);
   } finally {
     offerer.close();
     answerer.close();

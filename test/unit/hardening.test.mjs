@@ -138,7 +138,7 @@ test('Scanner stops leaked tracks when stop() is called during getUserMedia, and
   });
   try {
     const video = { srcObject: null, classList: { toggle() {} }, play: async () => {} };
-    const scanner = new Scanner(video, { onCode: () => {}, facing: 'user' });
+    const scanner = new Scanner(video, { onCode: () => {}, reader: async () => null, facing: 'user' });
     const starting = scanner.start();
     scanner.stop();
     resolveStream({ getTracks: () => [{ stop() { stopped = true; } }] });

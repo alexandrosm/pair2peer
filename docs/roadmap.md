@@ -55,9 +55,10 @@ router's internet connection unplugged.
 4. **Local network permission.** Detect a pending or denied "local network" permission
    (`navigator.permissions.query({ name: 'local-network' })`) and explain it, before Chrome turns
    that prompt on for WebRTC; until then pairing would stall without an error.
-5. **Persistent identity.** Done for two phones: the certificate and paired fingerprints are kept, and
-   a known device is recognised after one scan. Still to do: no scan at all, which needs a side that
-   can listen (the hub). Mind certificate expiry and storage
+5. **Persistent identity.** Done: the certificate and paired fingerprints are kept, and known devices
+   [connect without a scan](protocol.md#14-meeting-again-no-scan) if one of them is Chrome, a hub too.
+   That ends when Chrome stops pages choosing ICE credentials, except with a hub, so keep an eye on
+   raw transports (RtcTransport). Mind certificate expiry and storage
    eviction. Borrow ZRTP's key continuity: record whether each peer's check code was compared, and
    if a remembered device comes back with a different fingerprint, warn and ask to compare the check
    code again, saying what probably happened (it was reset). "Forget this device" on phones; revoke

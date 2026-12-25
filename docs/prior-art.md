@@ -118,7 +118,7 @@ problem.
 
 | | finding the other device | first trust | transport | runs as | infrastructure |
 |---|---|---|---|---|---|
-| pair2peer | the code carries addresses; an ICE search finds the hub | fingerprints in QR codes, check code | WebRTC data channel | web app | an HTTPS host, once per phone |
+| pair2peer | the code carries addresses; later, random ports at the last address (birthday paradox) | fingerprints in QR codes, check code | WebRTC data channel | web app | an HTTPS host, once per phone |
 | KDE Connect | UDP broadcast, mDNS | verification key, compared | TLS over TCP | native apps | none |
 | LocalSend | multicast UDP, HTTP subnet scan | certificate fingerprint | HTTPS | native apps | none |
 | Briar (BQP) | the code carries Bluetooth and LAN details | key hashes in mutual QR scans | Bluetooth, Wi-Fi, Tor | native apps | none; the app can be shared offline |
@@ -140,6 +140,38 @@ code or sticker, and a random approval code, shown by the phone and typed
 on the hub, lets the hub authenticate the phone. A headless hub has no screen for that, so its printed code carries a
 secret as well, and proving knowledge of it is what lets the hub accept the phone: the model of
 Matter's printed setup code (the printed model in [design](design.md#the-printed-model)).
+
+## Research put to use in December 2026
+
+What a search for recent and older work gave, what became of it, and what didn't. (The papers were
+read in summary, not in full.)
+
+- **Birthday paradox against unknown ports.** To get through routers that give every connection
+  another port, Tailscale opens 256 ports on one side and probes random ones from the other: 1,024
+  probes find one 98% of the time ([how NAT traversal
+  works](https://blog.apnic.net/2022/04/26/how-nat-traversal-works-nat-notes-for-nerds/)). The same
+  sums let radio nodes find each other without a clock (McGlynn and Borbash,
+  [2001](https://doi.org/10.1145/501416.501435)). Used on a local network, between pages that cannot
+  listen, for [meeting again](protocol.md#14-meeting-again-no-scan): the hundred ports are open anyway.
+- **Wet paper codes** (Fridrich, Goljan and Soukal, [2006](https://doi.org/10.1109/TIFS.2005.863487)).
+  Steganography hides a message in a picture of which only the sender knows the parts that may
+  change. Knocking has the same problem: only the caller knows which ports it has. The paper also asks
+  for the fewest changes, and that question was new to us. With 100 sockets it's settled by a short
+  simulated annealing: 50 calls instead of 66. Syndrome-trellis codes (Filler, Judas and Fridrich,
+  [2011](https://doi.org/10.1109/TIFS.2011.2134094)) come close to the limit for long messages; ours
+  has 88 bits a half.
+- **Set reconciliation** (PinSketch; Dodis et al., [2008](https://doi.org/10.1137/060651380)) could
+  recover a reply although some knocks are lost, for 16 more bits each. Not used: measured with 20% of
+  packets lost, browsers' repeats deliver them all within 0.3 s.
+- **QR readers.** Two public benchmarks put ZXing-C++ first among open source readers
+  ([go-qr](https://github.com/piglig/go-qr/pull/131), and
+  [Dynamsoft](https://www.dynamsoft.com/codepool/qr-code-reading-benchmark-and-comparison.html), who
+  sell one). Confirmed with [our own code and distances](../lab/scan/README.md), and adopted.
+- **What browsers plan.** Chrome will [refuse changed ICE
+  credentials](https://groups.google.com/g/discuss-webrtc/c/PIJZN5MTZF4), no date given: then knocking
+  takes the longer message, and meeting again a scan. A draft for [raw
+  transports](https://w3c.github.io/webrtc-rtptransport/) might bring it back without tricks. Chrome's
+  permission for the local network doesn't cover WebRTC yet.
 
 ## Trust bootstrapping with codes
 

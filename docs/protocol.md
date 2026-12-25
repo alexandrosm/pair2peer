@@ -9,8 +9,8 @@ the app sends once connected. The reference implementation is
 ## 1. Pairing flow
 
 One phone shows a code; whoever scans it shows a reply; the first phone gets that over the network
-(1.3), or else scans it. At most two scans, in
-either order, with no "host" or "guest" button.
+(1.3), or else scans it. At most two scans, in either order, with no "host" or "guest" button. Phones
+that have met before often need none (1.4).
 
 1. Every unpaired device keeps one **offer** connection open: an `RTCPeerConnection` with no ICE
    servers (unless the user enabled public STUN) and a data channel. It waits up to 2.5 s for ICE
@@ -83,7 +83,7 @@ no camera permission and no secure context.
 ### 1.2 Remembered devices: one scan in total
 
 Since 3.8 this matters only where 1.3 isn't used: with *Both phones must scan* on, a device you
-already know still gets in with one scan.
+already know still gets in with one scan. Without that setting it often needs none (1.4).
 
 Devices keep their certificate in IndexedDB. `hello` says so (`keeps: true`), and each then stores
 the other's fingerprint, up to 12 of them.
@@ -116,12 +116,16 @@ connectivity checks to a door, through `getStats()`; the address is hidden. So:
    the ICE password from the code, which both sides can work out.
 2. A socket calls one of the doors or none, so it can say two bits. A device whose camera is on
    therefore opens one for every two bits in advance (idle, they cost next to nothing), and 12 to
-   spare: 100 for a short message, 188 for a long one. In Chrome they are inactive audio sections of
-   unbundled connections, the lightest kind.
+   spare: 100 for a short message, 188 for a long one. Each is a connection with a data channel, so
+   that it can do a second job meanwhile (1.4). In a Chrome that doesn't let pages choose
+   credentials they are inactive audio sections instead, 24 to an unbundled connection.
 3. The message is cut into two halves, the first longer by a byte if need be. Each port stands for
    the first 43 bytes of SHA-256(port, 0) ‖ SHA-256(port, 1), cut to the length of a half. For each
    half it picks the sockets whose values XOR to it. A socket picked for the first half only calls
    door 1, for the second only door 2, for both door 3. Lost checks are repeated by the browser.
+   With sockets to spare many choices say the same, and `src/pairing/calls.js` looks for one with few
+   calls: about 50 for a short message, where the first one found takes 66. The other side needs to
+   know nothing about it.
 4. The device showing the offer XORs the values of the ports seen at doors 1 and 3, and at 2 and 3.
    Once the check of either kind of message fits, it has the reply, and applies it as a provisional
    answer.
@@ -204,14 +208,19 @@ see who connected. So the knocker's proof carries its certificate too. It counts
 that the browser checked during the handshake; the SHA-256 is then worked out from it.
 
 Measured on one computer (`npm run test:browsers`): one scan for every pair of current Chrome, Firefox
-and WebKit, 0.2 to 1.2 s. Not yet measured on phones. With a hub it takes one scan by other means:
+and WebKit, 0.1 to 1.2 s. Not yet measured on phones. The knocks go out before the reply is drawn: on
+a slow phone, drawing takes longer than sending.
+
+Lost knocks need no error correction. On a Wi-Fi that loses 20% of all packets, all of them had
+arrived within 0.3 s, because browsers repeat their checks; what takes time there is the encryption
+handshake (`lab/network`).
 
 **Face to face doesn't need any of this.** With both front cameras on, two phones held screen to
 screen scan each other: the second scan happens by itself, in every browser, and whichever way gets
 through first wins. The rear camera is the default, since that is easier to aim. Safari's engine up
 to 26 skips knocking when its front camera is on, because opening the sockets stalled it for some 10 s.
 
-**Whispering to a hub.** A hub's code is an ordinary offer with a fixed port, password and certificate,
+**Whispering to a hub.** With a hub it takes one scan by other means. Its code is an ordinary offer with a fixed port, password and certificate,
 and the ICE ufrag `hub1`. Browsers' are random, so that tells it apart. The phone names the hub's port
 as a TURN server, and the browser sends it the username the page chose: `p2p1.` and, in base64url, the
 reply's ufrag and password (each with its length), the SHA-256 of its certificate, the ports it will
@@ -219,7 +228,78 @@ connect from, and an HMAC-SHA-256 over `pair2peer whisper`, the hub's fingerprin
 with the password from the code. The hub answers 403, which ends the TURN side. One request, any
 browser, no changed credentials; and DTLS checks the certificate as usual, so no proof is needed later.
 
-### 1.4 Earlier: one scan each
+### 1.4 Meeting again: no scan
+
+Since 3.14, two devices that have paired connect by themselves when both have the app open where they
+met. (Not with *Both phones must scan* or STUN on, or without *Remember devices I pair with*.) A
+fingerprint is all it takes to recognise the other one, and both have that. What they lack is where the
+other one is now. At home its address rarely changes, but its port is new every time.
+
+So one waits and the other calls ([`src/pairing/meet.js`](../src/pairing/meet.js)):
+
+- **Waiting.** Every socket a device has ready for knocking is an offer that nobody has answered, a
+  hundred of them. When a check with the right password arrives at one, Chrome answers it and tells
+  the page (`iceConnectionState` turns to `checking`). Firefox answers but doesn't tell; Safari's
+  engine does neither. So one of the two has to be Chrome, or another browser built on it. The other
+  can be anything but Safari up to 26. There, calling makes the page deaf to anyone who scans its
+  code (measured in its engine on Linux), so it doesn't call.
+- **Calling.** 32 connections, each answering an offer the page wrote itself, with 64 random ports of
+  the other device's last address as candidates. Half a second later 32 more. Chrome and Safari's
+  engine try about 1,000 ports a second that way. Any one of the hundred will do, so of 28,232
+  possible ports 282 calls find one on average, and 2,048 calls miss them all with a probability of
+  e^(−2048 · 100 / 28232), once in 1,400 times. It is the birthday paradox, and how hole punchers get through
+  routers that give every connection another port. Firefox sends at most 170 checks a second, and
+  repeats most of them. There a new wave replaces the last one every 3 s, and it takes 2 to 4 s on
+  average.
+
+The caller answers rather than offers because an offer would make both sides think they lead. That
+conflict is settled by a random draw, and when Firefox loses it, the connection goes quiet.
+
+**Names and passwords.** They follow from the fingerprint of the device they belong to, so only those
+who know it can call it or be called:
+
+| | ICE ufrag | ICE password |
+|---|---|---|
+| one that waits | `knck` | bytes 3 to 20 of HMAC-SHA-256(`pair2peer waits`), base64 |
+| one that calls | bytes 0 to 2 of HMAC-SHA-256(`pair2peer calls`), base64 | bytes 3 to 20 of the same |
+
+The key is the device's own SHA-256 fingerprint. The page that is called isn't told by whom. It tries
+the devices it knows in turn as provisional answers, 0.4 s each, until ICE connects; a wrong guess does
+no harm, since Chrome uses a password only for the ufrag that came with it. Then DTLS checks both
+certificates, as always.
+
+**Where.** `hello` carries `place: { at, ports }`: the device's own IPv4 addresses and the range its
+ports come from; without `ports` if it can only call. The other one stores it with its own address at
+that moment, and calls only
+
+- from that same address, because many homes and cafés use the same few networks, and
+- at an address in the same /24 as its own, whatever the other one says.
+
+It calls when the app opens or comes back to the front, for 4 s, and once more 8 s later. If the other
+one comes after that, it is the one to call. A browser that can't be called itself calls for 10 s, ten
+times over. Whoever scans a code meanwhile comes first: the calls stop.
+
+**Which connection.** Each may call the other at the same time, and a call may hit twice. The device with
+the larger fingerprint takes the first channel that opens and sends `{"type":"meet"}` on it, twice, 0.4 s
+apart. The other one takes the channel on which it gets that.
+
+**Leaving.** `bye` says whether it was on purpose. After *Disconnect* the device where it was pressed
+neither calls nor answers the other one until someone taps *Reconnect* or the app is opened anew.
+After anything else they find each other again. While a link is interrupted, the device that is left
+lets that one, and only that one, back in; in a group, everyone it knows, as long as there is room.
+
+**A hub** needs none of this. Its code always works, so the phone remembers it, and next time replies to
+it by itself, under the same rule: only from the address it had there.
+
+**Limits.** Chrome lets a page have 500 connections, and closed ones count until its memory is tidied up.
+So the page counts them, and drops a big buffer when it gets tight, which makes V8 tidy up. All of this
+ends when Chrome stops pages choosing credentials; then it takes one scan again.
+
+Measured between two Chromes on one computer, from the code on screen to connected: 0.3 to 1.3 s when
+the other one was waiting, 3 to 4 s with processors six times slower. See [lab/meet](../lab/meet/README.md)
+and [lab/network](../lab/network/README.md). Not yet measured on phones.
+
+### 1.5 Earlier: one scan each
 
 3.4 had a separate mode in which each phone wrote the other's answer from its offer. It took the
 same two scans, and needed its own credentials, DTLS role, timeouts and fallback. The rule above
@@ -356,10 +436,13 @@ candidates only), but the fuller template has been the one exercised against rea
 
 - Byte mode, error correction level L, the smallest version that fits, a 4-module quiet zone, dark
   modules on a light background. A 58-byte offer is version 4 (33×33 modules).
-- Scanners must use the code's raw bytes (jsQR's `binaryData`). Do not round-trip through text:
-  values 0x80-0xFF are not valid UTF-8.
-- pair2peer 3.0 drew light modules on dark. The app's scanner inverts every other camera frame, so
-  it reads both.
+- Scanners must use the code's raw bytes. Do not round-trip through text: values 0x80-0xFF are not
+  valid UTF-8.
+- pair2peer 3.0 drew light modules on dark. The app's scanner looks for that in every fourth camera
+  frame, so it reads both.
+- The app reads codes with ZXing-C++, compiled to WebAssembly without anything else
+  ([`src/qr/zxing`](../src/qr/zxing/build.sh)). Up to 3.13 it was jsQR. Measurements are in
+  [lab/scan](../lab/scan/README.md).
 - Text form, for copy and paste: `pair2peer:` followed by the code bytes in base64url without
   padding. Same bytes, same validation.
 
@@ -372,11 +455,17 @@ JSON object with a string `type`:
 
 | type | fields | |
 |---|---|---|
-| `hello` | `app: "pair2peer"`, `version` | both sides, on open |
+| `hello` | `app: "pair2peer"`, `version`, `device` | both sides, on open |
+| | `keeps` | it will have the same certificate next time, so it can be remembered |
+| | `place: { at, ports }` | where it can be called next time (1.4) |
+| | `kind: "browser"` or `"hub"`, `can`, `code` | what it can do; a hub's code |
+| `bye` | `closing` | goodbye; `closing: true` if only the page is closing |
+| `meet`, `knock-proof` | | about how they connected (1.4, 1.3) |
+| `members`, `signal` | | how a group forms (`src/group/group.js`) |
 | `chat` | `text` | rendered as text, never HTML |
 | `add-stroke` | `stroke: { color: "#rrggbb", points: [{x, y}] }` | canvas coordinates are 400×300 whatever the screen size |
 | `clear-canvas` | | |
-| `request-state` | | sent by the answerer on open |
+| `request-state` | | sent on open by the answerer; when two meet again, by whoever has no drawing |
 | `state-sync` | `state: { canvas: { strokes } }` | reply to `request-state` |
 
 A message that is not a JSON object with a `type` is treated as `chat` text, which is how pair2peer
@@ -433,6 +522,10 @@ admit members.
   recognise it. The browser never reveals the private key. The cost is that anyone who scans two of
   its codes can tell they come from the same device. *Settings → Remember devices* turns this off
   and *Forget all* replaces the identity.
+- **Meeting again** (1.4) relies on DTLS alone. Whoever knows a device's fingerprint, because they have
+  seen one of its codes, can find out whether it has the app open on the same network, and make it try
+  the devices it knows. To get in they would need the private key of one of those. Nobody can send a
+  device calling beyond its own network, and it calls only where it has met the other one.
 - **Links.** The code in a link comes after `#`, which browsers don't send to the server, and the
   page removes it from the address at once. Whoever controls the page a link opens controls the
   app on that phone: that is GitHub Pages normally, or a computer running `npm run serve`, over

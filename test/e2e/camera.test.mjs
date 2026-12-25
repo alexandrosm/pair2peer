@@ -1,5 +1,5 @@
 // The real camera path: Chrome's fake camera plays a video of a pair2peer QR code, and the app has
-// to read it through getUserMedia, frame downscaling and jsQR, exactly as on a phone. Covers the
+// to read it through getUserMedia, frame downscaling and ZXing, exactly as on a phone. Covers the
 // current dark-on-light codes and the light-on-dark ones pair2peer 3.0 showed.
 
 import { test, before, after } from 'node:test';

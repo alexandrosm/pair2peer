@@ -43,11 +43,14 @@ const icons = (await fs.readdir(path.join(out, 'icons'))).filter(f => /\.(png|sv
 
 // licenses of the bundled libraries
 const licenses = [];
-for (const name of ['jsqr', 'lean-qr']) {
+for (const name of ['lean-qr']) {
   const dir = path.join(root, 'node_modules', name);
   const { version, license } = JSON.parse(await fs.readFile(path.join(dir, 'package.json'), 'utf8'));
   licenses.push(`${name} ${version} (${license})\n\n${(await fs.readFile(path.join(dir, 'LICENSE'), 'utf8')).trim()}\n`);
 }
+const zxing = path.join(root, 'src/qr/zxing');
+const zxingVersion = /ZXING_VERSION_STR "([^"]+)"/.exec(await fs.readFile(path.join(zxing, 'Version.h'), 'utf8'))[1];
+licenses.push(`zxing-cpp ${zxingVersion} (Apache-2.0)\n\n${(await fs.readFile(path.join(zxing, 'LICENSE'), 'utf8')).trim()}\n`);
 await fs.writeFile(path.join(out, 'third-party-licenses.txt'), `pair2peer bundles these libraries:\n\n${licenses.join('\n\n---\n\n')}`);
 
 // service worker: precache list + a build id that changes whenever any precached byte changes

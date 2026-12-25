@@ -316,7 +316,7 @@ export function toSDP({ type, ufrag, pwd, fpAlg, fp, cands, setup }) {
   ];
   cands.forEach((c, i) => {
     const extra = c.kind === 'host' ? '' : ' raddr 0.0.0.0 rport 0';
-    lines.push(`a=candidate:${i + 1} 1 udp ${prio[c.kind] - i} ${c.addr} ${c.port} typ ${c.kind}${extra} generation 0`);
+    lines.push(`a=candidate:${i + 1} 1 udp ${c.prio ?? prio[c.kind] - i} ${c.addr} ${c.port} typ ${c.kind}${extra} generation 0`);
   });
   return lines.join('\r\n') + '\r\n';
 }

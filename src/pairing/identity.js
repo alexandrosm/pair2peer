@@ -15,6 +15,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const LIFETIME = 365 * DAY;        // the most browsers allow
 const RENEW_BEFORE = 14 * DAY;     // a new certificate is a new identity: others have to pair again
 export const MAX_PEERS = 12;       // each one is a guess to try when someone unknown connects
+const MAX_PLACES = 4;              // for each of them: home, work, …
 
 function open() {
   return new Promise((resolve, reject) => {
@@ -56,7 +57,9 @@ export class Identity {
   #db = null;
   certificate = null;
   fp = null;           // its SHA-256 fingerprint
-  peers = [];          // [{ fp: Uint8Array, name, lastSeen }], most recent first
+  // [{ fp: Uint8Array, name, lastSeen, places, code }], most recent first. places: see meet.js; code: a
+  // hub's, which always works
+  peers = [];
 
   /** True if this certificate will still be here next time, so others may remember it. */
   get kept() { return this.#db !== null; }
@@ -97,13 +100,14 @@ export class Identity {
 
   find(fp) { return this.peers.find(p => sameBytes(p.fp, fp)) ?? null; }
 
-  /** Remember a device we are connected to. Resolves to true if it is new. */
-  async remember(fp, name) {
+  /** Remember a device we are connected to, and how to reach it again. Resolves to true if it is new. */
+  async remember(fp, name, place = null, code = null) {
     if (!this.kept || fp?.length !== 32) return false;
-    const isNew = !this.find(fp);
-    this.peers = [{ fp, name, lastSeen: Date.now() }, ...this.peers.filter(p => !sameBytes(p.fp, fp))].slice(0, MAX_PEERS);
+    const before = this.find(fp);
+    const places = [...(place ? [place] : []), ...(before?.places ?? []).filter(p => p.from !== place?.from)].slice(0, MAX_PLACES);
+    this.peers = [{ fp, name, lastSeen: Date.now(), places, code }, ...this.peers.filter(p => !sameBytes(p.fp, fp))].slice(0, MAX_PEERS);
     await this.#save();
-    return isNew;
+    return !before;
   }
 
   async forget(fp) {

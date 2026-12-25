@@ -177,6 +177,10 @@ search, done entirely with WebRTC:
 5. **Nothing found** means the hub is off or this isn't the same network: fall back to the hub's
    code. The search assumes a /24, which almost every home router uses.
 
+Since 3.14 the app takes the first step: it remembers the hub's code, and replies to it whenever it is
+opened with the address it had there. The search isn't in the app yet. (Two phones find each other
+[another way](protocol.md#14-meeting-again-no-scan): they have no fixed port, but a hundred open ones.)
+
 It needs no mDNS (often filtered), no DHCP reservation and no camera permission. LocalSend, a
 native app, falls back to the same kind of subnet scan over HTTP when its multicast discovery fails. With camera
 permission (the app has it, for scanning) Chrome sends from every interface, cellular included,

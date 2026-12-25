@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import jsQR from 'jsqr';
+import { QRReader } from '../../src/qr/reader.js';
 import { codeToLink, linkToCode, scanToCode, bytesToDigits, digitsToBytes, lanBase, viaFromScan } from '../../src/codec/link.js';
 import { textToCode, codeToText } from '../../src/codec/text.js';
 import { qrPixels, makeQR, qrVersion } from '../../src/qr/render.js';
@@ -9,6 +9,7 @@ import { deviceName, canDerive } from '../../src/pairing/identity.js';
 
 const golden = JSON.parse(readFileSync(new URL('../fixtures/v3-golden.json', import.meta.url), 'utf8')).vectors;
 const BASE = 'https://alexandrosm.github.io/pair2peer/';
+const reader = await QRReader.create(readFileSync(new URL('../../src/qr/zxing/qr.wasm', import.meta.url)));
 const ascii = s => new TextEncoder().encode(s);
 
 test('digits carry any bytes, leading zeros included, and reject anything else', () => {
@@ -28,9 +29,7 @@ test('every golden code survives as a link in a QR code, read back by the scanne
     const link = codeToLink(bytes, BASE);
     assert.ok(link.startsWith('HTTPS://ALEXANDROSM.GITHUB.IO/pair2peer/#'));
     assert.equal(new URL(link).href.split('#')[0], BASE, 'same address to a browser');
-    const img = qrPixels(link);
-    const read = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
-    assert.deepEqual(scanToCode(Uint8Array.from(read.binaryData)), bytes, v.name);
+    assert.deepEqual(scanToCode(reader.read(qrPixels(link))), bytes, v.name);
     assert.deepEqual(textToCode(link), bytes, 'pasted link');
     assert.deepEqual(textToCode(codeToText(bytes)), bytes, 'pasted text');
   }

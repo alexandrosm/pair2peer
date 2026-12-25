@@ -15,9 +15,10 @@
 // The class doesn't know about browsers. A link is { fp, channel, close() } plus what we learn about
 // it; `connect` makes sessions for new links, and a hub that only introduces others leaves it out.
 //
-// Messages: members { members: [{ fp, name, hub, code }] }, signal { to, from, id, code | gone }, bye {}
+// Messages: members { members: [{ fp, name, hub, code }] }, signal { to, from, id, code | gone },
+// bye { closing }: goodbye, on purpose or only because the page is closing
 //
-// Events: join { link }, leave { link, reason }, state { link }, message { link, msg }
+// Events: join { link }, leave { link, reason, bye }, state { link }, message { link, msg }
 
 import { decode } from '../codec/sdp-codec-v3.js';
 import { codeToText, textToCode } from '../codec/text.js';
@@ -98,7 +99,7 @@ export class Group extends EventTarget {
 
   /** Add what a PairingSession has connected, and follow it from there. */
   addSession(session, { channel, pc, early }, { via = null } = {}) {
-    const byCode = !via && session.role === 'answerer';
+    const byCode = !via && !session.met && session.role === 'answerer';
     const link = this.add({ fp: session.peerFingerprint, channel, pc, session, early, via, byCode, close: () => session.close() });
     session.addEventListener('closed', e => this.remove(link, e.detail.reason));
     session.addEventListener('phase', () => { if (this.#links.get(link.id) === link) this.#emit('state', { link }); });
@@ -113,11 +114,12 @@ export class Group extends EventTarget {
     this.#tell();
   }
 
-  remove(link, reason = 'gone') {
+  /** `bye`: did they leave on purpose? */
+  remove(link, reason = 'gone', bye = false) {
     if (this.#links.get(link.id) !== link) return;
     this.#links.delete(link.id);
     link.close();
-    this.#emit('leave', { link, reason });
+    this.#emit('leave', { link, reason, bye });
     this.#tell();
     this.#reconcile();
   }
@@ -136,13 +138,12 @@ export class Group extends EventTarget {
   leave() {
     this.#closed = true;
     clearTimeout(this.#timer);
-    if (this.#enabled) this.send({ type: 'bye' });
+    this.send({ type: 'bye' });
     for (const id of [...this.#calls.keys()]) this.#cancel(id);
     const links = this.links;
     this.#links.clear();
     // Give the goodbye a moment to get out.
-    if (this.#enabled) setTimeout(() => links.forEach(l => l.close()), 150);
-    else links.forEach(l => l.close());
+    if (links.length) setTimeout(() => links.forEach(l => l.close()), 150);
   }
 
   // ---------- internals ----------
@@ -162,9 +163,9 @@ export class Group extends EventTarget {
     if (!msg) return;
     if (this.#enabled && msg.type === 'members') this.#onMembers(link, msg);
     else if (this.#enabled && msg.type === 'signal') this.#onSignal(link, msg).catch(err => console.warn('Introduction failed:', err));
-    else if (this.#enabled && msg.type === 'bye') {
+    else if (msg.type === 'bye') {
       this.#left.set(link.id, Date.now() + LEFT_MS);
-      this.remove(link, 'the other device disconnected');
+      this.remove(link, 'the other device disconnected', msg.closing !== true);
     } else this.#emit('message', { link, msg });
   }
 

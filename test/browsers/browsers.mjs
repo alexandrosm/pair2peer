@@ -1,5 +1,6 @@
 // Every pair of browser engines, both ways round, with one scan. If that isn't enough it counts as a
 // failure, and a second scan follows after 8 seconds, as people do it. And each engine with the hub.
+// Then without a scan: whoever has met the hub, or has met Chrome, only opens the app again.
 //
 //   (cd test/browsers && npm install && npm run install-browsers) && (cd lab/super-hub && npm install)
 //   npm run build && npm run test:browsers
@@ -47,7 +48,7 @@ const accept = (p, c) => p.evaluate(x => pair2peer.accept(x), c);
 const within = async (ms, ...pages) => {
   const t = Date.now();
   while (Date.now() - t < ms) {
-    if ((await Promise.all(pages.map(p => p.evaluate(() => pair2peer.connected)))).every(Boolean)) return Date.now() - t;
+    if ((await Promise.all(pages.map(p => p.evaluate(() => window.pair2peer?.connected).catch(() => false)))).every(Boolean)) return Date.now() - t;
     await sleep(15);
   }
   return null;
@@ -62,6 +63,13 @@ try {
       await sleep(1000);
       await accept(p, Array.from(hub.code));
       times.push(await within(8000, p));
+      if (!i) {
+        await sleep(1000);
+        await p.reload();
+        const ms = await within(8000, p);
+        if (ms === null) failed++;
+        console.log(`hub    <- ${name.padEnd(8)} opened again: ${ms === null ? 'NO CONNECTION' : `${ms} ms, no scan`}`);
+      }
       await p.close();
     }
     const good = times.filter(Boolean).sort((a, b) => a - b);
@@ -82,6 +90,31 @@ try {
     console.log(`${shows.padEnd(8)} <- ${scans.padEnd(8)} ${one !== null ? `one scan, ${one} ms` : two !== null ? `two scans, ${two} ms after the second` : 'NO CONNECTION'}`);
     await a.close();
     await b.close();
+  }
+  for (const name of names) {
+    const [a, b] = [await open('chrome'), await open(name)];
+    await sleep(1000);
+    await accept(b, await code(a));
+    await within(8000, a, b);
+    await sleep(1000);
+    for (const [who, page] of [['it', b], ['Chrome', a]]) {
+      await page.reload();
+      const ms = await within(25000, a, b);
+      if (ms === null) failed++;
+      console.log(`chrome -- ${name.padEnd(8)} ${who} is opened again: ${ms === null ? 'NO CONNECTION' : `${ms} ms, no scan`}`);
+      await sleep(1000);
+    }
+    // Now it keeps calling Chrome, which isn't there any more. A stranger must get in all the same.
+    await a.close();
+    await b.reload();
+    await sleep(2500);
+    const c = await open('chrome');
+    await accept(c, await code(b));
+    const ms = await within(5000, b, c);
+    if (ms === null) failed++;
+    console.log(`${name.padEnd(8)} <- chrome   while calling someone else: ${ms === null ? 'NO CONNECTION' : `one scan, ${ms} ms`}`);
+    await b.close();
+    await c.close();
   }
   // Face to face each camera sees the other's screen, whatever is on it. Then no pair may notice.
   const all = ['strict', 'firefox', 'webkit'];

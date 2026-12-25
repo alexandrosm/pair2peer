@@ -90,6 +90,7 @@ h3 { font-size: 1rem; margin: 10px 0 0; }
 .todo .status { margin: 0; font-size: 1.3rem; line-height: 1.25; font-weight: 700; text-wrap: balance; }
 .todo[data-tone="warn"] .status, .todo[data-tone="error"] .status { font-size: 1.05rem; }
 .hint { margin: 4px 0 0; font-size: .95rem; text-wrap: balance; }
+.hint + button { margin-top: 8px; }
 
 .their-half { flex: 1 1 11rem; min-height: 11rem; position: relative; background: #000; }
 .camera { position: absolute; inset: 0; overflow: hidden; color: #fff; }

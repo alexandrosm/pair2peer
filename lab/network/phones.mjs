@@ -3,6 +3,10 @@
 //
 //   npm run build && node lab/network/phones.mjs [scenario…]      SWAP=6000 between scans, SCANS=6, V=1 for logs
 //
+// AGAIN=10: once connected, one of them closes the app and opens it again, ten times. Then they should
+// find each other without a scan (src/pairing/meet.js). KILL=5: the same, but its browser is killed
+// without a goodbye, and started again 2 seconds later.
+//
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -56,22 +60,23 @@ i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netn
     sh(SETUP); try { if (s.net) sh(s.net); } catch (e) { console.log(`skip ${name}: this machine can't simulate it (${String(e.stderr).trim().split('\n')[0]})`); continue; }
     const servers = ['pa', 'pb'].map(n => spawn('ip', ['netns', 'exec', n, process.execPath, here, 'serve', path.resolve(process.env.DIST || 'dist')], { stdio: 'ignore' }));
     await sleep(500);
-    const browsers = [];
+    const browsers = [], profiles = fs.mkdtempSync('/tmp/phones-');
     try {
       const phones = [];
-      for (const n of ['pa', 'pb']) {
+      const start = async n => {
         const run = `/tmp/chrome-${n}.sh`;
         fs.writeFileSync(run, `#!/bin/sh\nexec ip netns exec ${n} ${chrome} "$@"\n`, { mode: 0o755 });
-        const b = await puppeteer.launch({ executablePath: run, pipe: true, args: ['--headless=new', '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', ...(s.args ?? []), ...(s.public ? [`--ip-address-space-overrides=127.0.0.1:${PORT}=public`] : [])] });
+        const b = await puppeteer.launch({ executablePath: run, pipe: true, userDataDir: `${profiles}/${n}`, args: ['--headless=new', '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', ...(s.args ?? []), ...(s.public ? [`--ip-address-space-overrides=127.0.0.1:${PORT}=public`] : [])] });
         browsers.push(b);
         if (s.grant) { const cdp = await b.target().createCDPSession(); for (const n of ['local-network-access', 'local-network', 'loopback-network']) await cdp.send('Browser.setPermission', { permission: { name: n }, setting: s.grant, origin: `http://localhost:${PORT}` }).catch(() => {}); }
         const p = await b.newPage(); p.log = [];
         p.on('console', m => p.log.push(`${((Date.now() - T0) / 1000).toFixed(1)} ${n} ${m.text().slice(0, 150)}`));
         await p.goto(`http://localhost:${PORT}/pair2peer/`); await p.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
-        phones.push(p);
-      }
+        return p;
+      };
+      for (const n of ['pa', 'pb']) phones.push(await start(n));
       await sleep(1500);
-      const [a, b] = phones; T0 = Date.now();
+      let [a, b] = phones; T0 = Date.now();
       const up = async () => (await Promise.all(phones.map(p => p.evaluate(() => pair2peer.connected)))).every(Boolean);
       const story = []; let done = false;
       for (let i = 0; i < SCANS && !done; i++) {
@@ -84,10 +89,45 @@ i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netn
       const why = (await Promise.all(phones.map(p => p.evaluate(() => (document.querySelector('#trouble')?.open ? document.querySelector('#trouble-title').textContent : ''))))).filter(Boolean).join(', ');
       const size = await a.evaluate(() => document.querySelector('#code-info').textContent).catch(() => '');
       console.log(`${done ? 'ok  ' : 'LOOP'} ${name}: ${done ? `connected ${((Date.now() - T0) / 1000).toFixed(1)} s after the first scan, ${story.length} scan${story.length > 1 ? 's' : ''}` : `${story.length} scans and no connection`}${why ? `. The app says: ${why}` : ''}\n       ${story.join(' | ')}\n       A says “${await a.evaluate(() => document.querySelector('#status').textContent)}”, B says “${await b.evaluate(() => document.querySelector('#status').textContent)}” ${size}`);
+      // They introduce themselves first. Where packets get lost that takes a moment.
+      const known = done && await Promise.all(phones.map(p => p.waitForFunction(() => pair2peer.peers.length > 0, { timeout: 15000 }))).then(() => true, () => console.log('       they did not get to know each other'));
+      if (known && process.env.AGAIN) {
+        const url = `http://localhost:${PORT}/pair2peer/`, took = [];
+        await sleep(500);
+        for (let i = 0; i < Number(process.env.AGAIN); i++) {
+          const [away, stays] = i % 2 ? [a, b] : [b, a];
+          await away.goto('about:blank');
+          await stays.waitForFunction(() => pair2peer.phase === 'offering', { timeout: 60000 });
+          await sleep(6000);
+          await away.goto(url); await away.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000, polling: 20 });
+          const t = Date.now(); let ok = false;
+          while (Date.now() - t < 20000 && !ok) { await sleep(20); ok = await up(); }
+          took.push(ok ? Date.now() - t : Infinity);
+          await sleep(1000);
+        }
+        const sorted = took.toSorted((x, y) => x - y);
+        console.log(`       opened again: ${took.filter(Number.isFinite).length} of ${took.length} connected without a scan, median ${sorted[sorted.length >> 1]} ms, slowest ${sorted.at(-1)} ms`);
+      }
+      if (known && process.env.KILL) {
+        const took = [];
+        for (let i = 0; i < Number(process.env.KILL); i++) {
+          await sleep(3000);
+          const before = await a.evaluate(() => document.querySelector('#connect-flash').dataset.count);
+          b.browser().process().kill('SIGKILL');
+          await sleep(2000);
+          const t = Date.now(); let ok = false;
+          b = phones[1] = await start('pb');
+          while (Date.now() - t < 60000 && !ok) { await sleep(50); ok = await b.evaluate(() => pair2peer.connected); }
+          took.push(ok ? Date.now() - t : Infinity);
+          if (ok) { await sleep(500); await b.evaluate(() => pair2peer.send('back')); await a.waitForFunction(() => document.querySelector('#messages').textContent.endsWith('back'), { timeout: 5000 }); }
+        }
+        console.log(`       killed and started again: connected after ${took.join(', ')} ms without a scan`);
+      }
       if (process.env.V) console.log(phones.flatMap(p => p.log).filter(l => !/version|Service/.test(l)).sort((x, y) => parseFloat(x) - parseFloat(y)).join('\n'));
     } catch (e) { console.log('FAIL', name, e.message.slice(0, 200)); }
     for (const b of browsers) await Promise.race([b.close().catch(() => {}), sleep(3000)]);
     for (const p of servers) p.kill();
+    fs.rmSync(profiles, { recursive: true, force: true });
   }
   sh('for n in pa pb ap; do ip netns del $n 2>/dev/null; done; true');
   process.exit();
