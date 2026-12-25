@@ -525,7 +525,7 @@ export async function grindRate({ ms = 3000 } = {}) {
 }
 
 // ---------- the exact path the app uses (src/pairing/session.js) ----------
-// encodeSDP -> QR bytes (jsQR hands back a plain Array) -> decode -> toSDP -> connect
+// encodeSDP -> QR bytes (jsQR handed back a plain Array) -> decode -> toSDP -> connect
 export async function appPath() {
   const v3 = await import('/repo/src/codec/sdp-codec-v3.js');
   const sizes = {};

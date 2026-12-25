@@ -10,6 +10,7 @@ import { VERSION, COMMIT } from '../build-info.js';
 import { runSelfTest } from './selftest.js';
 import { PairingSession, makeCertificate } from '../pairing/session.js';
 import { canDerive } from '../pairing/identity.js';
+import { goesQuiet } from '../pairing/knock.js';
 import { deriveCreds, bytesToFp } from '../codec/sdp-codec-v3.js';
 import { describeFlags } from '../flags.js';
 import { findHub, searchOrder, LAB_HUB_FINGERPRINT, LAB_HUB_PORT } from '../net/find-hub.js';
@@ -125,19 +126,42 @@ function connectionLimit(max) {
 }
 
 // Two sessions on this page, one scan: the reply has to arrive in the ports of the checks (knock.js).
-async function knockCheck() {
+async function knockCheck(certificates) {
   const sessions = [];
   try {
-    for (let i = 0; i < 2; i++) sessions.push(new PairingSession({ certificate: await makeCertificate(), useDerivedCreds: false, knock: true,
+    for (const [i, certificate] of certificates.entries()) sessions.push(new PairingSession({ certificate, useDerivedCreds: false, knock: true,
       scanning: i === 1 }));   // sockets for one of them: Safari's engine stalls with twice as many on a page
     const [a, b] = sessions;
-    const open = Promise.all(sessions.map(s => new Promise(resolve => s.addEventListener('open', resolve, { once: true }))));
+    const open = Promise.all(sessions.map(opens));
     await Promise.all([a.start(), b.start()]);
     const t0 = performance.now();
     const { result } = await b.accept(a.code);
     if (result !== 'answered') return ['no', `the code was not accepted (${result})`];
     await withTimeout(open, 20000, 'no connection');
-    return ['ok', `connected in ${((performance.now() - t0) / 1000).toFixed(1)} s, including opening the sockets`];
+    return ['ok', `connected in ${((performance.now() - t0) / 1000).toFixed(1)} s, including opening the sockets`, { place: a.place, fps: sessions.map(s => s.fingerprint) }];
+  } catch (err) {
+    return ['no', errName(err)];
+  } finally {
+    for (const s of sessions) s.close();
+  }
+}
+const opens = session => new Promise(resolve => session.addEventListener('open', resolve, { once: true }));
+
+// The same two as above, now that they know each other: one waits, the other one calls.
+async function meetCheck(certificates, { place, fps }) {
+  if (!place) return ['info', goesQuiet() ? 'not in this version of Safari\'s engine: calling would make it deaf' : 'not here: this browser hides its address or makes up its own connection names'];
+  if (!place.ports) return ['info', 'this browser finds the other device if that one uses Chrome; it can\'t be found itself'];
+  const [from] = place.at;
+  const friends = [{ fp: fps[1], places: [] }, { fp: fps[0], places: [{ from, at: from, ports: place.ports }] }];
+  const sessions = certificates.map((certificate, i) => new PairingSession({ certificate, friends: () => [friends[i]], scanning: i === 0 }));
+  try {
+    const open = Promise.all(sessions.map(opens));
+    await sessions[0].start();
+    await new Promise(r => setTimeout(r, 1500));   // for its sockets to open
+    const t0 = performance.now();
+    await sessions[1].start();
+    await withTimeout(open, 8000, 'not found');
+    return ['ok', `found among ${place.ports[1] - place.ports[0] + 1} ports, and connected, in ${((performance.now() - t0) / 1000).toFixed(1)} s`];
   } catch (err) {
     return ['no', errName(err)];
   } finally {
@@ -299,8 +323,10 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
 
   // After the camera, so that addresses aren't hidden: this is how a phone that scans has it.
   await section('Pairing with one scan', async add => {
-    const [mark, detail] = await knockCheck();
+    const two = await Promise.all([makeCertificate(), makeCertificate()]);
+    const [mark, detail, known] = await knockCheck(two);
     add(mark, 'A reply sent by knocking', detail);
+    if (known) add(...await meetCheck(two, known).then(([m, d]) => [m, 'Meeting again without a scan', d]));
   });
 
   await section('Remembered pairings', async add => {
@@ -332,7 +358,7 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
   lines.push('', 'Summary');
   lines.push(`  Pairing: ${facts.pairing ? 'works' : 'FAILED, see above'}`);
   const firstNo = (facts.recogniseRows || []).find(r => !r.ok);
-  lines.push(`  Recognising a remembered device: ${facts.recognise ? 'works here' : `not here (${firstNo ? rowName(firstNo.name).toLowerCase() : 'not checked'}), so meeting again takes two scans`}`);
+  lines.push(`  Recognising a remembered device: ${facts.recognise ? 'works here' : `not here (${firstNo ? rowName(firstNo.name).toLowerCase() : 'not checked'})`}`);
   const p = facts.pacing;
   if (p?.measured) {
     const whole = (253 * p.perCheck * Math.max(1, p.interfaces)) / 32 / 1000;

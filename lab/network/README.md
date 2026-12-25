@@ -19,5 +19,19 @@ What it found in 3.12.0, after a report of two phones that kept asking to be sca
 | different networks | loops for ever | says so |
 | Chrome's local network rule applied to WebRTC, not granted | loops for ever | says so |
 
-That last rule is in Chrome 159 and 162 but off (December 2026). When it blocks a connection, the
+And how phones that have met before find each other again, without a scan
+([protocol 1.4](../../docs/protocol.md#14-meeting-again-no-scan)). `AGAIN=20` closes the app on one of
+them, waits, and opens it again, twenty times. `KILL=12` kills its browser instead, without a goodbye.
+Counted from the code on its screen, Chrome 159, December 2026:
+
+| | connected | median | slowest |
+|---|---|---|---|
+| plain Wi-Fi | 20 of 20 | 1.1 s | 1.9 s |
+| mobile data on as well | 20 of 20 | 1.1 s | 2.6 s |
+| Wi-Fi that loses 20% | 20 of 20 | 1.8 s | 6.1 s |
+| killed and started again | 12 of 12 | 4.9 s | 5.7 s |
+
+After a kill it takes the other phone about 5 s to notice that its link is dead. Then it calls.
+
+Chrome's local network rule is in Chrome 159 and 162 but off (December 2026). When it blocks a connection, the
 connection doesn't fail: it sends nothing and stays as it is.

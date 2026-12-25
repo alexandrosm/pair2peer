@@ -1,6 +1,6 @@
-// Reads QR codes in pictures. The work is done by ZXing, compiled to WebAssembly (zxing/). Against jsQR,
-// which 3.13 and earlier used: it reads our code from half again as far, at steeper angles and with a
-// less steady hand, in a fifth of the time (lab/scan).
+// Reads QR codes in pictures. The work is done by ZXing, compiled to WebAssembly (zxing/). With a steady
+// hand it reads our code from 45 cm away, where jsQR, which 3.13 and earlier used, managed 25, and it
+// takes a quarter of the time (lab/scan).
 
 const nothing = () => 0;   // it never prints, but the C library brings the functions along
 const IMPORTS = { wasi_snapshot_preview1: { fd_close: nothing, fd_seek: nothing, fd_write: nothing } };

@@ -4,7 +4,7 @@
 //
 // Then it checks the three things that recognising a remembered device relies on and the WebRTC
 // spec doesn't promise, by recognising itself. These are reported as optional: if one is missing,
-// pairing works the same, and meeting again takes two scans instead of one.
+// pairing works the same, only a device we know may need the second scan too.
 
 import { decode, encodeSDP, parseSDP, toSDP } from '../codec/sdp-codec-v3.js';
 import { qrPixels } from '../qr/render.js';
@@ -106,7 +106,7 @@ async function recognitionChecks({ timeoutMs }) {
     const dtls = (await collectDiagnostics(offerer).catch(() => null))?.dtls?.version;
     add(true, `data flowed after ${ms} ms${dtls ? `; ${dtls}` : ''}`);
   } catch (err) {
-    add(false, `${err.message || err}, so meeting again takes two scans`);
+    add(false, `${err.message || err}, so a device we know may need the second scan too`);
   } finally {
     offerer.close();
     answerer.close();

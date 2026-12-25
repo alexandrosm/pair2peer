@@ -3,7 +3,7 @@
 // A phone that shows a code also opens three doors: connections whose ports are in the code and that
 // do nothing but note who calls. A page sees the port of each caller, though not what it says. So
 // the phone that scanned opens many sockets, gives each port a fixed pseudo-random bit vector, and
-// calls from exactly those sockets whose vectors XOR to its reply. One scan is then enough.
+// calls from sockets whose vectors XOR to its reply, as few as it can (calls.js). One scan is then enough.
 //
 // Each socket calls one of the doors, or none: four choices, so two bits. Half the message is in who
 // calls the first door or the third, the other half in who calls the second or the third. (Calling
@@ -26,6 +26,8 @@
 
 import { bytesToFp, parseSDP, withIceCreds } from '../codec/sdp-codec-v3.js';
 import { sameBytes } from './bytes.js';
+import { chooseCalls } from './calls.js';
+import { SOCKET_UFRAG, breathe, openSocket, portsOf, roomFor } from './meet.js';
 
 const FP = 20;
 const CREDS = 21;
@@ -35,10 +37,13 @@ export const LONG = CREDS + FP + CHECK;
 export const DOORS = 3;
 const PARTS = 2;                // bits a socket can say with that many
 const SPARE = 12;               // more sockets than bits of a part: no solution once in 4000 times
-const PER_CONNECTION = 24;      // sockets per RTCPeerConnection, one for each media section
-// Other browsers: one. At an offer without a door both sides think they lead, and when Firefox loses
-// that argument the whole connection goes quiet after its first knock.
-const perConnection = () => (needsDoor() ? 1 : PER_CONNECTION);
+// Sockets have a connection of their own, so that a device we know can call one and go on from there. Not
+// in Chrome once pages can't choose credentials: nobody can call them then, and it takes more of them, so
+// many share a connection, one for each media section. (Firefox can't have that: at an offer without a
+// door both sides think they lead, and when it loses that argument, the whole connection goes quiet
+// after its first knock.)
+const PER_CONNECTION = 24;
+const BATCH = 5;                // connections to open before letting the page do something else
 
 /**
  * Must sockets wait until there is something to say? In Safari's engine up to 26, connections stop
@@ -66,7 +71,7 @@ export const needsDoor = (nav = navigator) => !/Chrom(e|ium)\/\d/.test(nav.userA
 
 // The credentials of every socket that knocks at a door. No secret: Firefox only hears callers whose
 // name it expects, and the sockets are opened before there is a code to agree on anything with.
-const KNOCKER = { ufrag: 'knck', pwd: 'pair2peerKnocksAtThisDoor' };
+const KNOCKER = { ufrag: SOCKET_UFRAG, pwd: 'pair2peerKnocksAtThisDoor' };
 
 /** What a port stands for. A short message uses only the first SHORT bytes. */
 export async function vector(port) {
@@ -114,36 +119,6 @@ export async function decodeKnock(sums, agreed) {
     return { type: 'answer', ufrag: creds.ufrag, pwd: creds.pwd, fpAlg: 'sha-1', fp: body.slice(-FP), cands: [] };
   }
   return null;
-}
-
-/** Which of `vectors` XOR to `target`, as indexes; null if no choice does. All are byte arrays. */
-export function chooseSubset(vectors, target) {
-  // Gaussian elimination. Each row is a vector followed by a bit for every input that went into it.
-  const n = target.length;
-  const row = (bytes, i) => {
-    const r = new Uint8Array(n + Math.ceil(vectors.length / 8));
-    r.set(bytes.subarray(0, n));
-    if (i >= 0) r[n + (i >> 3)] = 1 << (i & 7);
-    return r;
-  };
-  const pivots = new Array(n * 8);
-  // Clear `r` from the left as far as the pivots allow. Returns the first bit without one, or -1.
-  const reduce = r => {
-    for (let bit = 0; bit < n * 8; bit++) {
-      if (!(r[bit >> 3] & (128 >> (bit & 7)))) continue;
-      if (!pivots[bit]) return bit;
-      xorInto(r, pivots[bit]);
-    }
-    return -1;
-  };
-  vectors.forEach((v, i) => {
-    const r = row(v, i);
-    const bit = reduce(r);
-    if (bit >= 0) pivots[bit] = r;
-  });
-  const rest = row(target, -1);
-  if (reduce(rest) >= 0) return null;
-  return vectors.map((_, i) => i).filter(i => rest[n + (i >> 3)] & (1 << (i & 7)));
 }
 
 // ---------- hearing knocks ----------
@@ -240,52 +215,78 @@ function theirAnswer(own, { ufrag, pwd, fp }, calls) {
   return head + sections.map((sdp, i) => sdp + (calls.get(i) ?? '')).join('');
 }
 
-/** A set of open sockets, good for knocking once. Opening them takes a while, so do it early. */
+/**
+ * A set of open sockets, good for knocking once. Opening them takes a while, so do it early. While they
+ * wait, a device that knows us may call one of them (meet.js): `onCall` then gets that socket for its own.
+ */
 export class Knocker {
-  #pcs = [];
-  #ready = [];
-  #sockets = 0;
+  #sockets = [];    // one connection each: { pc, channel, early, listen }
+  #shared = [];     // connections of many sockets
+  #opening = [];
+  #count = 0;
   #closed = false;
+  #knocked = false;
   #config;
   #gathered;
+  #onCall;
   #named = true;  // do our sockets go by the name that doors expect?
-  usedFor;        // set by the owner: the connection whose reply it sends
+  #calling = [];
+  names = null;   // set by the owner, if pages can choose them: ICE credentials devices that know us can call
+  usedFor;        // likewise: the connection whose reply it sends
   opened;         // likewise: a promise
 
-  constructor({ certificate = null, gathered }) {
-    this.#config = { bundlePolicy: 'max-compat', ...(certificate && { certificates: [certificate] }) };
+  constructor({ certificate = null, gathered, onCall = null }) {
+    this.#config = certificate ? { certificates: [certificate] } : {};
     this.#gathered = gathered;
+    this.#onCall = onCall;
   }
 
   /** Have enough sockets for a message of `length` bytes, to be said in `parts`. */
   async open(length, parts = PARTS) {
-    // Audio sections that neither send nor receive, with a single codec: the cheapest way to a socket.
-    const codecs = globalThis.RTCRtpReceiver?.getCapabilities?.('audio')?.codecs.filter(c => /pcmu/i.test(c.mimeType)).slice(0, 1);
-    for (const wanted = half(length, parts) * 8 + SPARE; !this.#closed && this.#sockets < wanted;) {
-      const pc = new RTCPeerConnection(this.#config);
-      this.#pcs.push(pc);
-      const each = perConnection();
-      if (each === 1) {
-        pc.createDataChannel('knock');   // quicker than audio
-        this.#sockets++;
-      } else for (let i = 0; i < each && this.#sockets < wanted; i++, this.#sockets++) {
-        const transceiver = pc.addTransceiver('audio', { direction: 'inactive' });
-        if (codecs?.length) transceiver.setCodecPreferences?.(codecs);
-      }
-      this.#ready.push(this.#start(pc));
+    const wanted = half(length, parts) * 8 + SPARE;
+    const many = !needsDoor() && (!this.names || !await roomFor(wanted - this.#count));
+    for (let i = 1; !this.#closed && this.#count < wanted; i++) {
+      this.#opening.push(many ? this.#openMany(Math.min(PER_CONNECTION, wanted - this.#count)) : this.#openOne());
+      if (many || i % BATCH === 0) await breathe();
     }
-    await Promise.all(this.#ready);
+    await Promise.all(this.#opening);
   }
 
-  async #start(pc) {
-    const offer = await pc.createOffer();
-    try {
-      await pc.setLocalDescription({ type: 'offer', sdp: withIceCreds(offer.sdp, KNOCKER) });
-    } catch {
-      await pc.setLocalDescription(offer);
+  async #openOne() {
+    this.#count++;
+    const names = this.names ?? KNOCKER;
+    const socket = await openSocket(this.#config, names, this.#gathered);
+    if (this.#closed) return socket.pc.close();
+    if (parseSDP(socket.pc.localDescription.sdp).ufrag !== names.ufrag) this.#named = false;
+    this.#sockets.push(socket);
+    socket.pc.addEventListener('iceconnectionstatechange', () => {
+      if (socket.pc.iceConnectionState !== 'checking' || this.#knocked || !this.#onCall || !this.#sockets.includes(socket)) return;
+      this.#sockets = this.#sockets.filter(s => s !== socket);
+      this.#count--;
+      this.#onCall(socket);
+    });
+  }
+
+  // Audio sections that neither send nor receive, with a single codec: the cheapest way to many sockets.
+  async #openMany(count) {
+    this.#count += count;
+    const codecs = globalThis.RTCRtpReceiver?.getCapabilities?.('audio')?.codecs.filter(c => /pcmu/i.test(c.mimeType)).slice(0, 1);
+    const pc = new RTCPeerConnection({ bundlePolicy: 'max-compat', ...this.#config });
+    this.#shared.push(pc);
+    for (let i = 0; i < count; i++) {
+      const transceiver = pc.addTransceiver('audio', { direction: 'inactive' });
+      if (codecs?.length) transceiver.setCodecPreferences?.(codecs);
     }
-    if (parseSDP(pc.localDescription.sdp).ufrag !== KNOCKER.ufrag) this.#named = false;
+    this.#named = false;
+    await pc.setLocalDescription(await pc.createOffer());
     await this.#gathered(pc);
+  }
+
+  /** How many there are. */
+  get size() { return this.#count; }
+  /** The ports of those that are open, whatever their address. */
+  get ports() {
+    return this.#sockets.flatMap(({ pc }) => portsOf(pc));
   }
 
   /**
@@ -302,29 +303,35 @@ export class Knocker {
     const parts = targets.length === DOORS ? PARTS : 1;
     await this.open(message.length, parts);
     if (this.#closed || (atDoor && !fits(info) && !this.#named)) return 0;
-    const sockets = this.#pcs.flatMap(pc => pc.localDescription.sdp.split(/^m=/m).slice(1)
+    this.#knocked = true;   // from here on, whatever happens on them is our own doing
+    const sockets = [...this.#sockets.map(s => s.pc), ...this.#shared].flatMap(pc => pc.localDescription.sdp.split(/^m=/m).slice(1)
       .map((sdp, section) => ({ pc, section, port: portToward(sdp, near), says: 0 }))).filter(d => d.port);
     const vectors = await Promise.all(sockets.map(d => vector(d.port)));
     if (main) xorInto(message, await vector(main));
-    for (const [i, part] of inParts(message, parts).entries()) {
-      const chosen = chooseSubset(vectors, part);
-      if (!chosen) return 0;
-      for (const j of chosen) sockets[j].says |= 1 << i;
-    }
-    if (this.#closed) return 0;
+    const says = chooseCalls(vectors, inParts(message, parts));
+    if (!says || this.#closed) return 0;
     const addresses = targets.map(door => door.map(c => `a=candidate:1 1 udp 2130706431 ${c.addr} ${c.port} typ host\r\n`).join(''));
-    const calling = sockets.filter(d => d.says);   // 1, 2 or 3: which door
+    const calling = sockets.filter((d, i) => { d.says = says[i]; return d.says; });   // 1, 2 or 3: which door
     const byConnection = calling.reduce((m, d) => m.set(d.pc, (m.get(d.pc) ?? new Map()).set(d.section, addresses[d.says - 1])), new Map());
     await Promise.all([...byConnection].map(([pc, calls]) => pc.setRemoteDescription({
       type: 'answer', sdp: theirAnswer(pc.localDescription.sdp, { ufrag: info.ufrag, pwd: info.pwd, fp: fpText }, calls),
     })));
+    this.#calling = calling;
     return calling.length + (main ? 1 : 0);
+  }
+
+  /** How many of the knocks have been answered. */
+  get answered() {
+    const up = ({ pc, section }) => /connected|completed/.test((pc.getTransceivers()[section]?.sender.transport?.iceTransport?.state) ?? pc.iceConnectionState);
+    return this.#calling.filter(up).length;
   }
 
   close() {
     this.#closed = true;
-    for (const pc of this.#pcs) pc.close();
-    this.#pcs = [];
+    for (const { pc } of this.#sockets) pc.close();
+    for (const pc of this.#shared) pc.close();
+    this.#sockets = [];
+    this.#shared = [];
   }
 }
 

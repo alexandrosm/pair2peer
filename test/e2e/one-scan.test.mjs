@@ -72,11 +72,13 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
         await accept(b, await code(a));
         await Promise.all([connected(a), connected(b), peer(a), peer(b)]);
         const again = async d => { await d.page.goto('about:blank'); await d.page.goto(server.url); await d.page.waitForFunction(() => window.pair2peer?.phase === 'offering'); };
+        await b.page.goto('about:blank');
         await again(a);
         await accept(c, await code(a));
         await Promise.all([connected(a), connected(c)]);
+        await c.page.goto('about:blank');
         await Promise.all([again(a), again(b)]);
-        await accept(b, await code(a));
+        await accept(b, await code(a));   // they may be connecting by themselves already: that's fine too
         await Promise.all([connected(a), connected(b)]);
         await close(a, b, c);
       });

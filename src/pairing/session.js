@@ -15,6 +15,9 @@
 // the ports it connects from (knock.js), and whoever is shown a code listens for that. It is the same
 // reply, so if it doesn't get through, scanning it still works.
 //
+// And where both have met before (`friends`), often none: each calls the other where it was last time,
+// on connections of their own (meet.js). Whatever a person scans meanwhile comes first.
+//
 // Events (CustomEvent, details in brackets):
 //   code   { bytes, kind }   a new code to display ('offer' or 'answer'); an offer is shown again
 //                            with the new address if the device changes networks meanwhile
@@ -29,6 +32,7 @@ import { encodeSDP, encodeInfo, decode, parseSDP, toSDP, deriveCreds, withIceCre
 import { compareBytes, sameBytes } from './bytes.js';
 import { HUB_UFRAG, whisper } from './whisper.js';
 import { diagnose, localNetworkPermission, traffic } from '../net/trouble.js';
+import { Meeting, placeFrom, portRange, portsOf, waitingCreds } from './meet.js';
 import { Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, fits, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
 
 const GATHER_TIMEOUT_MS = 2500;
@@ -44,6 +48,8 @@ const KNOCKS_SETTLE_MS = 400;    // how long to tell the two apart
 const KNOCKS_LOST_MS = 2000;     // nothing new for this long: the reply isn't coming that way
 const PROOF_AGAIN_MS = 400;      // Chrome sometimes loses the first message on a new channel
 const KNOCK_FOR_MS = 15000;      // when to stop knocking if nobody listens
+const DRAW_AFTER_MS = 150;       // when to show our reply, even if we haven't knocked yet
+const NOTE_AFTER_MS = 2000;      // still not connected by then: note how the knocks went, for the log
 const GUESS_MS = 150;            // how long to try each remembered device, and how many times over
 const GUESS_ROUNDS = 3;
 const SETTLED_MS = 4000;         // after this long without a channel, believe a new reply instead
@@ -51,6 +57,12 @@ const GIVE_UP_MS = 20000;        // both codes scanned, but no path: a browser t
 const REPLY_FOR_MS = 180000;     // how long to keep a reply on screen for the other phone to scan
 const LOOK_MS = 1000;            // how often to note what goes over a connection, for when it fails
 const RIVAL_MS = 350;            // two connections formed: how long to wait for the preferred one
+// How to call devices we know. If the other one comes later, it calls us. So once is enough, and twice
+// is for a bad network. But a browser that can't be called itself has to try until the other one is there.
+const CALLS = { times: 2, ms: 4000, pause: 8000 };
+const CALLS_ONLY = { times: 10, ms: 10000, pause: 2000 };
+const CALL_AGAIN_MS = 10000;     // at most this often, for someone who keeps switching between apps
+const BUSY_MS = 15000;           // someone has scanned our code: how long until we call again
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const iceUp = pc => pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
@@ -90,6 +102,9 @@ export function waitForGathering(pc, ms = GATHER_TIMEOUT_MS, quietMs = GATHERED_
     pc.addEventListener('signalingstatechange', check);
   });
 }
+
+// For one of many connections, on this network only.
+const gatherQuickly = pc => waitForGathering(pc, GATHER_TIMEOUT_MS, 100);
 
 /**
  * Applies `desc` as the local description with ICE credentials derived from the fingerprint, which
@@ -132,19 +147,45 @@ export class PairingSession extends EventTarget {
   #scanning;           // is a scan likely? Then have the sockets to knock with ready
   #knocker = null;
   #canAgree = null;    // resolves to whether we can use the credentials agreed for knocking
+  #nameable = false;   // the same, once we know
+  #friends;
+  #meeting = null;
+  #calledAt = -Infinity;
+  #place = null;
 
-  constructor({ iceServers = [], certificate = null, useDerivedCreds = true, knownPeers = () => [], knock = true, scanning = true, faceToFace = () => false } = {}) {
+  /**
+   * `knownPeers`: fingerprints of the devices we remember, whose replies needn't be scanned. `friends`:
+   * those of them to connect to without any scan, as { fp, places, name }.
+   */
+  constructor({ iceServers = [], certificate = null, useDerivedCreds = true, knownPeers = () => [], friends = () => [], knock = true, scanning = true, faceToFace = () => false } = {}) {
     super();
     this.#iceServers = iceServers;
     this.#certificate = certificate;
     this.#canDerive = useDerivedCreds;
     this.#knownPeers = knownPeers;
+    this.#friends = friends;
     this.#scanning = scanning;
     this.#faceToFace = faceToFace;
     this.#knocking = knock && canKnock() && !iceServers.length;
   }
 
   get phase() { return this.#phase; }
+  /** Our addresses on this network, as far as the browser tells. */
+  get addresses() {
+    const { sdp } = (this.#link ?? this.#offer)?.pc.localDescription ?? {};
+    return sdp ? [...new Set(parseSDP(sdp).cands.filter(c => c.kind === 'host' && /^[\d.]+$/.test(c.addr)).map(c => c.addr))] : [];
+  }
+  /** Did we connect without a scan? */
+  get met() { return !!this.#link?.met; }
+  /** Once connected, what to tell the other one: where it can call us, as { at, ports }; without ports if we can only call; null if neither. */
+  get place() { return this.#place; }
+  /** Can we and a device we know find each other here without a scan? One of us has to be one that can be called. */
+  canFind({ places, code }) {
+    const place = placeFrom(places, this.addresses);
+    return !!place && (!!code || (this.#canCall && (!!place.at || !needsDoor())));
+  }
+  // Safari's engine up to 26 goes deaf when it calls: then nobody could scan our code any more.
+  get #canCall() { return this.#knocking && !!this.#certificate && this.#nameable && !goesQuiet(); }
   get role() { return this.#link?.role ?? (this.#offer?.reply ? 'offerer' : this.#reply ? 'answerer' : null); }
   get code() { return this.#shown; }
   /** Is our reply on its way over the network, so that the second scan may not be needed? */
@@ -165,7 +206,7 @@ export class PairingSession extends EventTarget {
     return this.#enqueue(async () => {
       const outcome = link ? await this.#accept(link) : null;
       await this.#makeOffer();
-      if (this.#scanning && !opensLate()) this.#prepareKnocker();
+      this.#getReady();
       return outcome;
     });
   }
@@ -178,11 +219,20 @@ export class PairingSession extends EventTarget {
     return this.#enqueue(() => this.#accept(bytes));
   }
 
+  /** Call the devices we know, again and now. */
+  meet() {
+    this.#stopMeeting();
+    this.#calledAt = -Infinity;
+    this.#getReady();
+  }
+
   /** The camera went on or off. Scanning works either way, but is quicker when we expect it. */
   set scanning(on) {
     this.#scanning = on;
-    if (on && this.#offer?.code && !opensLate()) this.#prepareKnocker();
-    if (!on && this.#knocker && !this.#knocker.usedFor) {
+    if (on && this.#offer?.code) this.#getReady();
+    if (on) return;
+    this.#stopMeeting();
+    if (this.#knocker && !this.#knocker.usedFor) {
       this.#knocker.close();
       this.#knocker = null;
     }
@@ -194,6 +244,7 @@ export class PairingSession extends EventTarget {
     for (const c of [this.#offer, this.#reply, this.#link]) this.#drop(c);
     this.#offer = this.#reply = this.#link = null;
     this.#knocker?.close();
+    this.#stopMeeting();
     this.#setPhase('closed');
   }
 
@@ -239,23 +290,28 @@ export class PairingSession extends EventTarget {
     const config = { iceServers: this.#iceServers };
     if (this.#certificate) config.certificates = [this.#certificate];
     const pc = new RTCPeerConnection(config);
+    this.#follow(pc);
+    return pc;
+  }
+
+  #follow(pc) {
     const onState = () => this.#onState(pc);
     pc.addEventListener('connectionstatechange', onState);
     pc.addEventListener('iceconnectionstatechange', onState);   // some browsers report trouble here first
-    return pc;
   }
 
   #drop(connection) {
     if (!connection) return;
-    clearTimeout(connection.timer);
-    clearTimeout(connection.stallTimer);
-    clearTimeout(connection.giveUpTimer);
-    clearInterval(connection.lookTimer);
+    this.#stopTimers(connection);
     for (const door of connection.doors ?? []) door.close();
     connection.pc.close();
     connection.drop?.();
     // close() fires no events (by spec), so wake waitForGathering() on this connection ourselves.
     connection.pc.dispatchEvent(new Event('signalingstatechange'));
+  }
+
+  #stopTimers(connection) {
+    for (const timer of ['timer', 'stallTimer', 'giveUpTimer', 'busyTimer', 'lookTimer']) clearTimeout(connection[timer]);
   }
 
   #noteFingerprint(pc) {
@@ -369,13 +425,19 @@ export class PairingSession extends EventTarget {
           if (offer.knocks.has(id)) continue;
           offer.knocks.add(id);
           someoneNew = true;
+          this.#stopMeeting();   // whoever is standing here comes first
+          clearTimeout(offer.busyTimer);
+          offer.busyTimer = setTimeout(() => this.#getReady(), BUSY_MS);
         }
         const reply = await offer.reader?.hear((atDoors.length ? atDoors : [atOffer]).map(list => list.map(s => s.port)));
         if (reply && waiting()) await this.#onKnocks(offer, reply, waiting).catch(err => console.warn('Reply by knocking not used:', err));
         if (someoneNew && waiting() && !this.#stillKnocking(offer)) {
           someoneNew = false;
           const known = !(needsDoor() && offer.doors.length) && await this.#recognise(offer, waiting).catch(err => { console.warn('Recognising failed:', err); return false; });
-          if (!known && waiting()) this.#emit('knock');
+          if (!known && waiting()) {
+            if (offer.reader?.count > FEW_KNOCKS) console.log(`Heard ${offer.reader.count} knocks, but no reply in them`);
+            this.#emit('knock');
+          }
         }
       } catch (err) {
         console.warn('Watching for connections stopped:', err);
@@ -438,6 +500,7 @@ export class PairingSession extends EventTarget {
       await Promise.race([this.#prepareKnocker(), new Promise(r => setTimeout(r, SOCKETS_MS))]);
       if (this.#link || this.#closed) return { result: 'ignored' };
     }
+    this.#stopMeeting();
     this.#drop(this.#reply);
     const reply = this.#reply = this.#open({ code: null, to: bytes, info, since, fp: info.fp, knocks, hub: info.ufrag === HUB_UFRAG });
     const { pc, until } = reply;
@@ -471,9 +534,13 @@ export class PairingSession extends EventTarget {
       if (reply === this.#reply) this.#withdrawReply();
       return { result: 'error', error };
     }
-    this.#show();
     this.#setPhase('answered');
-    if (reply.knocks) this.#knock(reply, info).catch(err => console.warn('Knocking failed:', err));
+    if (reply.knocks) {
+      // Knock first: on a slow phone drawing the reply takes longer than sending it.
+      const knocking = this.#knock(reply, info).catch(err => console.warn('Knocking failed:', err));
+      await Promise.race([knocking, sleep(DRAW_AFTER_MS)]);
+    }
+    if (reply === this.#reply) this.#show();
     return { result: 'answered' };
   }
 
@@ -481,15 +548,74 @@ export class PairingSession extends EventTarget {
   #prepareKnocker() {
     if (!this.#knocking || this.#closed || this.#link || (this.#knocker && [undefined, this.#reply].includes(this.#knocker.usedFor))) return this.#knocker?.opened;
     this.#knocker?.close();
-    const knocker = this.#knocker = new Knocker({ certificate: this.#certificate, gathered: pc => waitForGathering(pc, GATHER_TIMEOUT_MS, 100) });
     ownSha1(this.#certificate);   // so that we know it by then
-    return knocker.opened = this.#agreeable().then(can => (can ? knocker.open(SHORT) : knocker.open(LONG, 1)))   // the other phone likely has no doors either
-      .catch(err => console.warn('Opening sockets failed:', err));
+    const since = performance.now();
+    const knocker = this.#knocker = new Knocker({ certificate: this.#certificate, gathered: gatherQuickly, onCall: socket => this.#onCall(knocker, socket) });
+    return knocker.opened = this.#agreeable().then(async can => {
+      if (!can) return knocker.open(LONG, 1);   // the other phone likely has no doors either
+      if (this.#fp) knocker.names = await waitingCreds(this.#fp);
+      return knocker.open(SHORT);
+    }).then(() => console.log(`${knocker.size} sockets ready after ${Math.round(performance.now() - since)} ms`)).catch(err => console.warn('Opening sockets failed:', err));
+  }
+
+  // Devices we know may be here already, so call them first. Then open the sockets to knock with.
+  #getReady() {
+    this.#meet().catch(err => console.warn('Looking for devices we know failed:', err))
+      .then(() => { if (this.#scanning && !opensLate()) this.#prepareKnocker(); });
+  }
+
+  // ---------- devices we know ----------
+
+  // Resolves when the calls are out.
+  async #meet() {
+    if (this.#knocking) await this.#agreeable();
+    if (!this.#canCall || !this.#offer?.code || !this.#free()) return;
+    const meeting = this.#meeting ??= new Meeting({
+      certificate: this.#certificate, fp: this.#fp, friends: this.#friends,
+      take: (socket, fp, role) => this.#onMet(socket, fp, role),
+    });
+    if (performance.now() - this.#calledAt < CALL_AGAIN_MS) return;   // it answers all the same
+    this.#calledAt = performance.now();
+    return new Promise(onOut => { this.#callAgain(meeting, onOut).finally(onOut); });
+  }
+
+  async #callAgain(meeting, onOut) {
+    const { times, ms, pause } = needsDoor() ? CALLS_ONLY : CALLS;
+    for (let i = 0; i < times && meeting === this.#meeting; i++) {
+      if (i) await sleep(pause);
+      if (meeting === this.#meeting) await meeting.look(this.addresses, ms, onOut);
+    }
+  }
+
+  // Nobody has scanned anything yet.
+  #free() {
+    return !this.#closed && !this.#link && !this.#held && !this.#reply && !this.#offer?.reply;
+  }
+
+  // Someone called a socket of ours that was waiting to knock.
+  async #onCall(knocker, socket) {
+    if (!this.#meeting) return socket.pc.close();
+    await this.#meeting.answer(socket);
+    if (knocker === this.#knocker && !knocker.usedFor) await knocker.open(SHORT);   // one less if it wasn't for us
+  }
+
+  #onMet({ pc, channel, early, listen }, fp, role) {
+    if (!this.#free()) return false;
+    this.#follow(pc);
+    channel.addEventListener('close', () => { if (channel === this.#link?.channel) this.#ended('the other device disconnected'); });
+    listen();
+    this.#connected({ pc, role, met: true }, channel, fp, early);
+    return true;
+  }
+
+  #stopMeeting() {
+    this.#meeting?.close();
+    this.#meeting = null;
   }
 
   // Does this browser let us choose our ICE credentials? Ask it, on a connection we don't use.
   #agreeable() {
-    return this.#canAgree ??= this.#tryChoosing().catch(() => false);
+    return this.#canAgree ??= this.#tryChoosing().catch(() => false).then(can => this.#nameable = can);
   }
 
   async #tryChoosing() {
@@ -519,6 +645,7 @@ export class PairingSession extends EventTarget {
     const count = await knocker.knock(info, { ufrag, pwd, sha1, sdp }, bytesToFp(info.fp));
     if (count) {
       console.log(`Knocking from ${count} ports`);
+      setTimeout(() => { if (reply === this.#reply) console.log(`${knocker.answered} of the knocks were answered`); }, NOTE_AFTER_MS);
       if (reply.call) setTimeout(() => { if (reply === this.#reply) reply.call(); }, CALL_AFTER_MS);   // they know who we are by now
     } else reply.knocks = false;
     reply.timer = setTimeout(() => knocker.close(), KNOCK_FOR_MS);
@@ -647,20 +774,25 @@ export class PairingSession extends EventTarget {
   }
 
   #connected(connection, channel, fp, early) {
-    const role = connection === this.#offer ? 'offerer' : 'answerer';
-    const other = role === 'offerer' ? this.#reply : this.#offer;
-    clearTimeout(connection.timer);
-    clearTimeout(connection.stallTimer);
-    clearTimeout(connection.giveUpTimer);
-    clearInterval(connection.lookTimer);
-    this.#link = { pc: connection.pc, channel, role, fp };
+    const role = connection.role ?? (connection === this.#offer ? 'offerer' : 'answerer');
+    const others = [this.#offer, this.#reply].filter(c => c !== connection);
+    this.#stopTimers(connection);
+    this.#link = { pc: connection.pc, channel, role, fp, met: !!connection.met };
     this.#offer = this.#reply = this.#held = null;
-    this.#drop(other);
+    for (const other of others) this.#drop(other);
+    this.#notePlace(connection.pc);
     this.#knocker?.close();
     this.#knocker = null;
+    this.#stopMeeting();
     this.#failures = 0;
     this.#setPhase('connected');
     this.#emit('open', { channel, pc: connection.pc, early });
+  }
+
+  // Only Chrome tells a page that someone calls a connection nobody has answered.
+  #notePlace(pc) {
+    const at = this.addresses, ports = [...portsOf(pc), ...this.#knocker?.ports ?? []];
+    if (this.#canCall && at.length) this.#place = { at, ...(!needsDoor() && ports.length && { ports: portRange(ports) }) };
   }
 
   #ended(reason) {
@@ -673,9 +805,9 @@ export class PairingSession extends EventTarget {
   #withdrawReply() {
     this.#drop(this.#reply);
     this.#reply = null;
-    if (this.#scanning && !opensLate()) this.#prepareKnocker();
     this.#show();
     if (this.#offer?.code) this.#setPhase(this.#offer.reply?.scanned ? 'connecting' : 'offering');
+    this.#getReady();
   }
 
   // Remember what gets through, because a failed connection no longer tells.
@@ -707,7 +839,7 @@ export class PairingSession extends EventTarget {
     this.#emit('retry', { reason, failures: this.#failures, both });
     if (both) this.#explain(connection).catch(err => console.warn('Looking for the cause failed:', err));
     if (isReply) this.#withdrawReply();
-    else this.#enqueue(() => (connection === this.#offer ? this.#makeOffer() : null));
+    else this.#enqueue(async () => { if (connection === this.#offer) await this.#makeOffer(); }).then(() => this.#getReady());
   }
 
   async #explain({ pc, reply, seen = null }) {

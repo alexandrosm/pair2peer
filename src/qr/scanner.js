@@ -4,7 +4,11 @@
 import { sameBytes } from '../pairing/bytes.js';
 
 const MAX_SCAN_EDGE = 1280;   // what we ask cameras for. Some give more, which takes longer to read
-const PAUSE_MS = [40, 200];    // between frames: as long as reading one took, twice over, within these
+// Between frames: a few times as long as reading one took, within these limits. Often, so that one sharp
+// picture in a shaky row is enough. But a page that is busy for more than 30% of the time keeps Chrome
+// from getting to other work after it starts, such as looking for a new version of this app.
+const PAUSE = 4;
+const PAUSE_MS = [60, 400];
 const REPEAT_MS = 1500;       // the same code is reported at most this often
 
 // Lying on a table, there is nothing new to find: once the picture has stood still for a while, only
@@ -133,9 +137,8 @@ export class Scanner {
       if (code) this.#report(code);
     }
     this.#frame++;
-    // Often, so that one sharp picture in a shaky row is enough; but leave a slow phone time for the rest.
     const [least, most] = PAUSE_MS;
-    this.#schedule(Math.min(most, Math.max(least, 2 * (performance.now() - from))));
+    this.#schedule(Math.min(most, Math.max(least, PAUSE * (performance.now() - from))));
   }
 
   #worthALook(video) {

@@ -7,11 +7,13 @@ import { VERSION, COMMIT, BUILD_DATE, DEV } from './build-info.js';
 import { loadSettings, saveSettings, iceServersFor } from './settings.js';
 import { EXPERIMENTS, loadFlags, saveFlags, describeFlags } from './flags.js';
 import { PairingSession } from './pairing/session.js';
+import { placeOf } from './pairing/meet.js';
 import { Identity, deviceName, canDerive } from './pairing/identity.js';
-import { Group, MAX_MEMBERS, cleanName, codeOf } from './group/group.js';
+import { Group, MAX_MEMBERS, cleanName, codeOf, toHex } from './group/group.js';
 import { EVERYONE, believe } from './group/capabilities.js';
 import { checkCode } from './pairing/check-code.js';
 import { Scanner } from './qr/scanner.js';
+import { qrReader } from './qr/wasm.js';
 import { renderQR } from './qr/render.js';
 import { codeToText, textToCode } from './codec/text.js';
 import { codeToLink, linkToCode, scanToCode, lanBase, viaFromScan } from './codec/link.js';
@@ -40,6 +42,14 @@ let scanner = null;
 let group = null;        // our links to other devices (group/group.js); usually just one
 let adding = false;      // showing a code for more devices while others are connected
 const connected = () => !!group?.size;
+// Devices we know connect by themselves (pairing/meet.js), but not those someone has just pressed
+// Disconnect for: we leave them alone until asked, or until the app is opened again. An update that
+// reloads the page is no reason either.
+const LEFT_KEY = 'pair2peer.left';   // sessionStorage: forgotten when the app is closed
+const weLeft = new Map();       // id -> name
+const leftUs = new Set();       // ids of those who did the same to us
+try { for (const [id, name] of JSON.parse(sessionStorage.getItem(LEFT_KEY) ?? '[]')) weLeft.set(id, cleanName(name)); } catch { /* not available */ }
+const keepLeft = () => { try { sessionStorage.setItem(LEFT_KEY, JSON.stringify([...weLeft])); } catch { /* this page only */ } };
 
 // A code in the address: a phone's ordinary camera opened this page from the other screen. Take it
 // out of the address bar right away, so it doesn't linger in history or get shared by accident.
@@ -112,6 +122,7 @@ const faceToFace = () => useCamera && !!scanner?.running && scanner.front;
 // Someone has scanned our code (we can tell, even before we have scanned theirs).
 const KNOCK_TEXT = 'Your turn: point this phone at their screen';
 const HINT = 'Its normal camera app will do. Both phones need the same Wi-Fi.';
+const KNOWN_HINT = name => `${name} connects by itself when this app is open there too.`;
 let knocked = false;
 
 // How long a scan may take to connect by itself before we ask for the second one.
@@ -124,8 +135,11 @@ function setStatus(text, tone = 'info', holdMs = 0) {
   $('status').textContent = text;
   $('status').dataset.tone = $('todo').dataset.tone = tone;
   const start = !holdMs && session?.phase === 'offering' && !knocked && !adding;
-  $('hint').textContent = start ? HINT : '';
+  const here = start ? friendsHere().filter(p => !p.code) : [];
+  $('hint').textContent = !start ? '' : here.length ? KNOWN_HINT(here.length > 1 ? 'A device you know' : `Your other device (${here[0].name})`) : HINT;
   $('hint').hidden = !start;
+  $('again').hidden = !start || !weLeft.size || settings.bothScan;
+  $('again').textContent = `Reconnect to ${[...weLeft.values()].at(-1)}`;
   if ($('no-camera').open) {
     $('paste-status').textContent = start ? '' : text;
     $('paste-status').hidden = start;
@@ -174,7 +188,7 @@ function showCamera(problem = null) {
 const ASKING_MS = 700;   // a camera that takes longer than this is waiting for permission
 
 async function startCamera() {
-  scanner ??= new Scanner($('camera'), { onCode: bytes => acceptCode(bytes), facing: settings.camera });
+  scanner ??= new Scanner($('camera'), { onCode: bytes => acceptCode(bytes), reader: qrReader, facing: settings.camera });
   if (scanner.running) return;
   showCamera();
   const asking = setTimeout(() => setStatus('Allow the camera, so this phone can read the other one\'s code'), ASKING_MS);
@@ -233,7 +247,8 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
   known = await identity;
   if (gen !== generation) return;
   knocked = false;
-  const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), knock: !settings.bothScan, scanning: useCamera, faceToFace });
+  const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), friends, knock: !settings.bothScan, scanning: useCamera, faceToFace });
+  answerDoor();   // this one does, so nobody else has to
   s.addEventListener('code', e => { if (s === session) showCode(e.detail.bytes, e.detail.kind); });
   s.addEventListener('phase', e => {
     if (s !== session) return;
@@ -281,6 +296,54 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
   } finally {
     if (offer === linkCode) linkCode = null;
   }
+  if (gen === generation && !connected()) callHub();
+}
+
+// Whom to connect to without a scan, and where to look for them.
+const friends = () => known.peers.map(p => ({ ...p, id: toHex(p.fp) })).filter(p => !weLeft.has(p.id));
+const friendsHere = () => (session && known && !settings.bothScan ? friends().filter(p => !leftUs.has(p.id) && session.canFind(p)) : []);
+$('again').addEventListener('click', () => {
+  weLeft.clear();
+  keepLeft();
+  session?.meet();
+  callHub();
+  setStatus('Looking for it…', 'info', 4000);
+});
+
+// A hub is always there, and its code always works. So one we know here needs no scan either.
+function callHub() {
+  const hub = friendsHere().find(p => p.code);
+  if (!hub) return;
+  const s = newSession({ scanning: false });
+  const timer = setTimeout(() => s.close(), HUB_MS);
+  s.addEventListener('open', e => {
+    clearTimeout(timer);
+    if (session?.phase !== 'offering') return s.close();   // something else came first
+    session.close();
+    onOpen(s, e.detail);
+  });
+  s.start(hub.code).catch(err => console.warn('The hub could not be called:', err));
+}
+
+// While connected, someone we know may call as well. In a group that's anyone, as long as there's room;
+// otherwise only a device whose link is interrupted, because it may have started over.
+let doorbell = null;
+const interrupted = link => link.session?.phase === 'interrupted';
+function answerDoor() {
+  const wanted = connected() && !session && !adding && !settings.bothScan && known.kept && (group.enabled ? !group.full : group.links.some(interrupted));
+  if (wanted === !!doorbell) return;
+  doorbell?.close();
+  doorbell = null;
+  if (!wanted) return;
+  const here = group;
+  const expected = p => (here.enabled ? !here.links.some(l => l.id === p.id && !interrupted(l)) : here.links.some(l => l.id === p.id));
+  const s = doorbell = newSession({ friends: () => friends().filter(expected) });
+  s.addEventListener('open', e => {
+    if (s !== doorbell) return;
+    doorbell = null;
+    here.addSession(s, e.detail);
+  });
+  s.start().catch(err => console.warn('Nobody can call now:', err));
 }
 
 const newSession = options => new PairingSession({
@@ -438,7 +501,7 @@ function newGroup() {
   g.certificate = known.certificate;
   const mine = fn => e => { if (g === group) fn(e.detail); };
   g.addEventListener('join', mine(({ link, again }) => onJoin(link, again)));
-  g.addEventListener('leave', mine(({ link, reason }) => onLeave(link, reason)));
+  g.addEventListener('leave', mine(({ link, reason, bye }) => onLeave(link, reason, bye)));
   g.addEventListener('message', mine(({ link, msg }) => onMessage(link, msg)));
   g.addEventListener('state', mine(showMembers));
   return g;
@@ -449,28 +512,39 @@ function onJoin(link, again) {
   if (!again) celebrateConnection();
   send({
     type: 'hello', app: 'pair2peer', version: VERSION, device: deviceName(), keeps: known.kept,
+    ...(known.kept && s.place && { place: s.place }),
     ...(group.enabled && { kind: 'browser', can: Object.keys(EVERYONE) }),
   }, link);
-  // The newcomer asks whoever let it in for the current drawing.
-  if (s.role === 'answerer' && !link.via && group.size === 1) send({ type: 'request-state' }, link);
+  // The newcomer asks whoever let it in for the current drawing. When two meet again it may be either,
+  // so whoever has nothing asks.
+  if (!link.via && group.size === 1 && (s.met ? !board.strokeCount : s.role === 'answerer')) send({ type: 'request-state' }, link);
   if (!link.via) {
     const before = known.find(link.fp);
     chat.note(`${before ? `Reconnected to a device you know (${before.name})` : 'Connected'} at ${new Date().toLocaleTimeString()}`);
   }
-  console.log(`Connected as ${s.role}${link.via ? `, introduced by ${link.via.name}` : ''}`);
+  for (const left of [leftUs, weLeft]) left.delete(link.id);
+  keepLeft();
+  console.log(`Connected as ${s.role}${s.met ? ', without a scan' : ''}${link.via ? `, introduced by ${link.via.name}` : ''}`);
   if (globalThis.crypto?.subtle && s.fingerprint) checkCode(s.fingerprint, link.fp).then(code => { link.check = code; showMembers(); });
   showMembers();
   setTimeout(refreshDetails, 500);
 }
 
-function onLeave(link, reason) {
+function onLeave(link, reason, bye) {
+  if (bye) leftUs.add(link.id);
   if (connected()) {
     chat.note(`${link.name} left`);
     return showMembers();
   }
-  group.leave();
+  endGroup();
+  const back = !bye && !settings.bothScan && known.find(link.fp)?.places?.length;
+  startPairing(`Disconnected: ${reason}. ${back ? 'It connects by itself when it\'s back.' : 'Scan again to reconnect.'}`);
+}
+
+function endGroup() {
+  group?.leave();
   group = null;
-  startPairing(`Disconnected: ${reason}. Scan again to reconnect.`);
+  answerDoor();
 }
 
 function showMembers() {
@@ -493,6 +567,7 @@ function showMembers() {
   showLinkState();
   showView();
   if (adding && session?.code && $('qr-card').dataset.kind === 'offer') showCode(session.code, 'offer');
+  answerDoor();
 }
 
 $('add-device').addEventListener('click', () => { adding = true; useCamera = true; startPairing(); });
@@ -507,7 +582,7 @@ $('adding-done').addEventListener('click', () => {
 
 function onMessage(link, msg) {
   if (msg.type === 'hello') return onHello(link, msg);
-  if (msg.type === 'knock-proof') return;   // they knocked, but we have scanned them ourselves
+  if (['knock-proof', 'meet'].includes(msg.type)) return;   // about how to connect, and we have
   if (chat.receive(msg, group.size > 1 ? link.name : null) || board.receive(msg, answer => send(answer, link))) return;
   console.log('Ignoring message of type', msg.type);
 }
@@ -525,9 +600,12 @@ function onHello(link, hello) {
 // Both sides are proven by now: DTLS matched the fingerprints from the codes. Remember the other
 // device only if it keeps its identity too; otherwise it would be a stranger next time anyway. And
 // not if a member introduced it: we haven't met it ourselves.
-async function rememberPeer({ fp, name }, hello) {
+async function rememberPeer(link, hello) {
+  const { fp, name, session: s } = link;
   if (hello.keeps !== true || !known.kept) return;
-  if (await known.remember(fp, name)) chat.note(`This device will remember the other one (${name}).`);
+  const ours = s?.addresses ?? [];
+  const place = link.hub ? { from: ours[0] } : placeOf(hello.place, ours);
+  if (await known.remember(fp, name, place, link.hub ? link.code : null)) chat.note(`This device will remember the other one (${name}).`);
   showPeers();
 }
 
@@ -643,8 +721,9 @@ $('details').addEventListener('toggle', () => { if ($('details').open) refreshDe
 
 $('disconnect').addEventListener('click', () => {
   chat.note('You disconnected');
-  group?.leave();
-  group = null;
+  for (const link of group?.links ?? []) if (known.find(link.fp)) weLeft.set(link.id, link.name);
+  keepLeft();
+  endGroup();
   adding = false;
   startPairing();
 });
@@ -934,17 +1013,25 @@ async function keepAwake() {
   }
 }
 
-// Closing the page: say goodbye, or others wait half a minute to be sure we're gone.
-window.addEventListener('pagehide', e => { if (!e.persisted && group?.enabled) group.send({ type: 'bye' }); });
+// Closing the page: say goodbye, or others wait half a minute to be sure we're gone. Browsers may keep
+// it frozen, connections included, in case someone comes back to it. Nobody can use it meanwhile, so
+// that's a goodbye too, and coming back is like opening the app.
+window.addEventListener('pagehide', () => group?.send({ type: 'bye', closing: true }));
+window.addEventListener('pageshow', e => {
+  if (!e.persisted || testing) return;
+  endGroup();
+  adding = false;
+  startPairing();
+});
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     keepAwake();
-    if (session && useCamera) session.scanning = true;
+    for (const s of [doorbell, useCamera && session]) if (s) s.scanning = true;
     if (session && useCamera) startCamera().then(showPhase);
-  } else if (session) {
-    session.scanning = false;
-    scanner?.stop();   // the OS would cut the camera off anyway; restart cleanly on return
+  } else {
+    for (const s of [doorbell, session]) if (s) s.scanning = false;
+    if (session) scanner?.stop();   // the OS would cut the camera off anyway; restart cleanly on return
   }
 });
 
