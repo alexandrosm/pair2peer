@@ -1,11 +1,10 @@
 // Camera + QR decoding loop. Reports each code's raw bytes through `onCode` (for text, its
 // characters; codec/link.js turns links into pairing codes).
 
-import jsQR from 'jsqr';
 import { sameBytes } from '../pairing/bytes.js';
 
-const MAX_SCAN_EDGE = 720;    // frames are scaled down before decoding: faster, still plenty of pixels
-const POLL_MS = 150;
+const MAX_SCAN_EDGE = 1280;   // what we ask cameras for. Some give more, which takes longer to read
+const PAUSE_MS = [40, 200];    // between frames: as long as reading one took, twice over, within these
 const REPEAT_MS = 1500;       // the same code is reported at most this often
 
 // Lying on a table, there is nothing new to find: once the picture has stood still for a while, only
@@ -22,16 +21,10 @@ export function difference(a, b) {
   return sum / 3 / (a.length / 4);
 }
 
-export function invert(rgba) {
-  for (let i = 0; i < rgba.length; i += 4) {
-    rgba[i] = 255 - rgba[i];
-    rgba[i + 1] = 255 - rgba[i + 1];
-    rgba[i + 2] = 255 - rgba[i + 2];
-  }
-}
-
 export class Scanner {
   #video;
+  #loading;
+  #reader = null;
   #onCode;
   #facing;
   #front = false;
@@ -47,8 +40,10 @@ export class Scanner {
   #lastAt = 0;
   #startId = 0;
 
-  constructor(video, { onCode, facing = 'environment' }) {
+  /** `reader`: a function that resolves to a QRReader. */
+  constructor(video, { onCode, reader, facing = 'environment' }) {
     this.#video = video;
+    this.#loading = reader;
     this.#onCode = onCode;
     this.#facing = facing;
   }
@@ -67,6 +62,8 @@ export class Scanner {
       err.name = 'InsecureContextError';
       throw err;
     }
+    const reader = this.#loading();   // while the camera starts
+    reader.catch(() => {});
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
@@ -82,6 +79,12 @@ export class Scanner {
     this.#front = actual ? actual === 'user' : facing === 'user' || matchMedia('(pointer: fine)').matches;
     this.#video.classList.toggle('mirrored', this.#front);
     await this.#video.play().catch(() => {});
+    try {
+      this.#reader = await reader;
+    } catch (err) {
+      if (id === this.#startId) this.stop();
+      throw err;
+    }
     if (id !== this.#startId) return;
     this.#schedule(0);
   }
@@ -114,7 +117,7 @@ export class Scanner {
   #tick() {
     if (!this.#stream) return;
     const v = this.#video;
-    let found = false;
+    const from = performance.now();
     if (v.readyState >= v.HAVE_CURRENT_DATA && v.videoWidth && v.videoHeight && this.#worthALook(v)) {
       const scale = Math.min(1, MAX_SCAN_EDGE / Math.max(v.videoWidth, v.videoHeight));
       const w = Math.round(v.videoWidth * scale);
@@ -125,18 +128,14 @@ export class Scanner {
       }
       if (this.#canvas.width !== w || this.#canvas.height !== h) Object.assign(this.#canvas, { width: w, height: h });
       this.#ctx.drawImage(v, 0, 0, w, h);
-      const { data } = this.#ctx.getImageData(0, 0, w, h);
-      // Now and then, look for light-on-dark codes (3.0 showed them, and some dark modes make them). Inverting the
-      // pixels here is cheaper than jsQR's 'attemptBoth', and its 'onlyInvert' is broken in 1.4.0.
-      if (this.#frame % 4 === 3) invert(data);
-      const code = jsQR(data, w, h, { inversionAttempts: 'dontInvert' });
-      if (code?.binaryData?.length) {
-        found = true;
-        this.#report(Uint8Array.from(code.binaryData));
-      }
+      // Now and then, look for light-on-dark codes (3.0 showed them, and some dark modes make them).
+      const code = this.#reader.read(this.#ctx.getImageData(0, 0, w, h), { inverted: this.#frame % 4 === 3 });
+      if (code) this.#report(code);
     }
     this.#frame++;
-    this.#schedule(found ? 100 : POLL_MS);
+    // Often, so that one sharp picture in a shaky row is enough; but leave a slow phone time for the rest.
+    const [least, most] = PAUSE_MS;
+    this.#schedule(Math.min(most, Math.max(least, 2 * (performance.now() - from))));
   }
 
   #worthALook(video) {

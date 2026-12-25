@@ -1,0 +1,90 @@
+diff --git a/core/src/BitSource.cpp b/core/src/BitSource.cpp
+index ae49656..6482f81 100644
+--- a/core/src/BitSource.cpp
++++ b/core/src/BitSource.cpp
+@@ -13,6 +13,8 @@
+ 
+ namespace ZXing {
+ 
++bool nonsense = false;
++
+ int
+ BitSource::available() const
+ {
+@@ -22,7 +24,10 @@ BitSource::available() const
+ static int ReadBitsImpl(int numBits, const ByteArray& _bytes, int available, int& _byteOffset, int& _bitOffset)
+ {
+ 	if (numBits < 1 || numBits > 32 || numBits > available) {
+-		throw std::out_of_range("BitSource::readBits: out of range");
++		nonsense = true;
++		_byteOffset = Size(_bytes); // nothing left to read, so whoever reads will stop
++		_bitOffset = 0;
++		return 0;
+ 	}
+ 
+ 	int result = 0;
+diff --git a/core/src/ZXAlgorithms.h b/core/src/ZXAlgorithms.h
+index 9eb68a4..ae1e74b 100644
+--- a/core/src/ZXAlgorithms.h
++++ b/core/src/ZXAlgorithms.h
+@@ -168,16 +168,18 @@ T ToDigit(int i)
+ 	return static_cast<T>('0' + i);
+ }
+ 
++extern bool nonsense; // set where ZXing throws: what a code says makes no sense
++
+ template <std::integral T>
+ std::string ToString(T val, int len)
+ {
+ 	std::string result(len--, '0');
+ 	if (val < 0)
+-		throw FormatError("Invalid value");
++		nonsense = true, val = 0;
+ 	for (; len >= 0 && val != 0; --len, val /= 10)
+ 		result[len] = '0' + val % 10;
+ 	if (val)
+-		throw FormatError("Invalid value");
++		nonsense = true;
+ 	return result;
+ }
+ 
+diff --git a/core/src/qrcode/QRDecoder.cpp b/core/src/qrcode/QRDecoder.cpp
+index f4aa3c0..4b7f0b7 100644
+--- a/core/src/qrcode/QRDecoder.cpp
++++ b/core/src/qrcode/QRDecoder.cpp
+@@ -46,7 +46,7 @@ static void DecodeHanziSegment(BitSource& bits, int count, Content& result)
+ 		int low = twoBytes % 0x060;
+ 		// GB 2312 ranges: 0xA1A1..0xAAFE and 0xB0A1..0xFAFE
+ 		if (high > 0x54 || low > 0x5D)
+-			throw FormatError("Invalid HANZI codeword");
++			return void(nonsense = true);
+ 		result.push_back(high + (high < 0x0A ? 0xA1 : 0xA6));
+ 		result.push_back(low + 0xA1);
+ 		count--;
+@@ -68,7 +68,7 @@ static void DecodeKanjiSegment(BitSource& bits, int count, Content& result)
+ 		int lowByte = low + 0x40;
+ 		// Shift_JIS trail bytes are 0x40..0x7E and 0x80..0xFC
+ 		if (lowByte == 0x7F || lowByte > 0xFC)
+-			throw FormatError("Invalid KANJI trail byte");
++			return void(nonsense = true);
+ 		result.push_back(high + (high < 0x1F ? 0x81 : 0xC1));
+ 		result.push_back(lowByte);
+ 		count--;
+@@ -96,7 +96,7 @@ static char ToAlphaNumericChar(int value)
+ 		' ', '$', '%', '*', '+', '-', '.', '/', ':'
+ 	};
+ 
+-	return ALPHANUMERIC_CHARS.at(value);
++	return value < Size(ALPHANUMERIC_CHARS) ? ALPHANUMERIC_CHARS[value] : (nonsense = true, '0');
+ }
+ 
+ static void DecodeAlphanumericSegment(BitSource& bits, int count, Content& result)
+@@ -302,6 +302,8 @@ DecoderResult DecodeBitStream(ByteArray&& bytes, const Version& version, ErrorCo
+ 	} catch (Error e) {
+ 		error = std::move(e);
+ 	}
++	if (std::exchange(nonsense, false))
++		error = FormatError("Nonsense");
+ 
+ 	return DecoderResult(std::move(result))
+ 		.setError(std::move(error))
