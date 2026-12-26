@@ -22,6 +22,7 @@
     "lab:rediscovery": "node lab/rediscovery/sweep-headless.mjs",
     "test:browsers": "node test/browsers/browsers.mjs",
     "test:versions": "node test/browsers/versions.mjs",
+    "test:parts": "node test/browsers/parts.mjs",
     "lab:super-hub": "node lab/super-hub/hub.mjs",
     "lab:hub": "node lab/rediscovery/stand-in-hub.mjs",
     "icons": "node scripts/make-icons.mjs"

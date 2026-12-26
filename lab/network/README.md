@@ -53,5 +53,15 @@ Counted from the code on its screen, Chrome 159, December 2026:
 
 After a kill it takes the other phone about 5 s to notice that its link is dead. Then it calls.
 
+`CAMERA=1` has each phone watch the other one's camera, which goes over a second connection
+([protocol 5.3](../../docs/protocol.md#53-using-each-others-parts)). From *Allow* to the first picture, December 2026:
+
+| | A watches B | B watches A |
+|---|---|---|
+| plain Wi-Fi | 0.3 s | 0.3 s |
+| mobile data on as well, or strays | 0.3 s | 0.4 s |
+| Wi-Fi that loses 20% | 0.7 s | 2.0 s |
+| B came by a link and never allowed the camera, so its addresses are hidden | | 0.4 s |
+
 Chrome's local network rule is in Chrome 159 and 162 but off (December 2026). When it blocks a connection, the
 connection doesn't fail: it sends nothing and stays as it is.

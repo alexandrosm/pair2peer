@@ -16,6 +16,8 @@ import { deriveCreds, bytesToFp, parseSDP } from '../codec/sdp-codec-v3.js';
 import { describeFlags } from '../flags.js';
 import { findHub, searchOrder, LAB_HUB_FINGERPRINT, LAB_HUB_PORT } from '../net/find-hub.js';
 import { aboutDevice, describeDevice, needsNearbyDevices, sendsVia, tryNetwork } from '../net/trouble.js';
+import { PARTS, partsHere } from '../parts/catalogue.js';
+import { findLight } from '../parts/drivers.js';
 
 const MARK = { ok: ' ok ', no: ' no ', fail: 'FAIL', info: '    ' };
 const fmt = (mark, name, detail) => `  ${MARK[mark]}  ${name}${detail ? `: ${detail}` : ''}`;
@@ -330,8 +332,9 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
         asked.then(late => { for (const t of late.getTracks()) t.stop(); }).catch(() => {});
         throw err;
       });
-      for (const t of rear.getTracks()) t.stop();
       add('ok', 'Rear camera can be chosen', 'yes');
+      add('info', 'Its light can be switched on', yes(await findLight(rear.getVideoTracks()[0])));
+      for (const t of rear.getTracks()) t.stop();
     } catch (err) {
       add('no', 'Rear camera can be chosen', err?.name === 'OverconstrainedError' ? 'no rear camera' : errName(err));
     }
@@ -374,7 +377,7 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
       try { qr = (await globalThis.BarcodeDetector.getSupportedFormats()).includes('qr_code') ? 'yes' : 'no QR format'; } catch (err) { qr = errName(err); }
     }
     add('info', 'Built-in QR detection (BarcodeDetector)', qr);
-    add('info', 'Vibration', yes('vibrate' in navigator));
+    add('info', 'What connected devices can ask to use', partsHere().map(part => PARTS[part].label.toLowerCase()).join(', '));
     let wake = 'no';
     if (navigator.wakeLock) {
       try { await (await withTimeout(navigator.wakeLock.request('screen'), ASK_MS, 'no answer')).release(); wake = 'yes'; } catch (err) { wake = `no (${errName(err)})`; }

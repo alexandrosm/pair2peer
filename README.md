@@ -10,7 +10,9 @@ internet beyond loading the app once.
    point either one at the other's code.
 2. A moment later both screens flash green (you'll see it on the other phone), then show
    **Connected** and the same check code (like `7KQ-M2D`).
-3. Chat or draw: everything goes straight from one device to the other.
+3. Each phone now shows what the other one has. Tap its camera, microphone, speaker, screen, flashlight,
+   vibration, motion, location, scanner or NFC reader to use it from yours, once someone allows it there. Or chat and
+   draw together. Everything goes straight from one device to the other.
 
 If nothing happens within a few seconds after scanning just one, let the first phone scan the second one's screen too.
 
@@ -41,6 +43,8 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
   By default no ICE servers are configured, so the browsers contact nothing but each other.
 - A code is also a link: the second phone needs no app open and no camera permission.
 - *Settings → Both phones must scan* keeps out anyone who merely saw your code.
+- Connected devices can use each other's parts, from a small launcher that shows what the other one has. Whoever
+  holds that one is asked first, for each part, sees what is in use and can stop it ([protocol 5.3](docs/protocol.md#53-using-each-others-parts)).
 - Devices that have paired connect again without a scan, about a second after the app is open on both.
 - Experiment (`?flags=group` on every device): groups of up to eight. One scan links a newcomer to
   everyone, any phone can keep adding devices, and a [super-hub](lab/super-hub/README.md) on a
@@ -62,11 +66,15 @@ Limits, for now:
   a whole. The app has Chrome and Android ask for it, which hasn't been verified on a phone yet; it's also
   under Settings → Apps → Chrome → Permissions.
 - **Browsers.** Automated tests run in Chrome, and pairing is also tested in Firefox and WebKit,
-  Safari's engine (`npm run test:browsers`), also in older versions (`npm run test:versions`). Real iPhones have not been verified for this version.
+  Safari's engine (`npm run test:browsers`), also in older versions (`npm run test:versions`), and so are the apps that
+  use the other device (`npm run test:parts`). Real iPhones have not been verified for this version.
 - **Meeting again without a scan** takes Chrome on one side, anything but Safari up to 26 on the other, the
   same network, and the same addresses as last time. Otherwise it takes one scan. It relies on something Chrome plans to take away
   ([protocol 1.4](docs/protocol.md#14-meeting-again-no-scan)).
 - **Secure page.** Browsers allow the camera only on HTTPS or localhost pages.
+- **Lending parts.** What a device can lend depends on its browser: pages can't make an iPhone vibrate or use its NFC
+  reader. It takes the app being open and in front there. Tested with make-believe hardware in headless browsers, not
+  yet on phones.
 
 ## How it works
 
@@ -83,7 +91,8 @@ src/
   pairing/             the code-and-reply session, meeting again, remembered devices, check code
   qr/                  QR rendering (lean-qr) and camera scanning (ZXing-C++, as WebAssembly)
   net/                 data channel messages, connection diagnostics
-  apps/                chat and the shared canvas
+  parts/               lending a phone's camera and the like: what there is, asking, sound and picture
+  apps/                the launcher, the apps that use the other phone's parts, chat and the shared canvas
   debug/               log capture and the in-app self-test
   pwa.js               service worker registration and update policy
 sw.js                  service worker: precaches the build

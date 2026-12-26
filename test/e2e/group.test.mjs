@@ -2,7 +2,7 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, launchBrowser, openApp, sleep, BROWSERS } from './helpers.mjs';
+import { startServer, launchBrowser, openApp, phone, sleep, BROWSERS } from './helpers.mjs';
 
 let server;
 let browser;
@@ -54,7 +54,7 @@ test('one scan each, and four devices are all linked, chat and draw together', a
 test('a newcomer gets the drawing, and everyone sees what it draws', async () => {
   const devs = [await open(), await open(), await open()];
   const draw = async (d, x) => {
-    await d.page.click('#tab-draw');
+    await d.page.click('#open-draw');
     const box = await (await d.page.$('#board')).boundingBox();
     await d.page.mouse.move(box.x + x, box.y + 30);
     await d.page.mouse.down();
@@ -145,4 +145,36 @@ test('closing the page counts as leaving, at once', async () => {
   await devs[1].page.goto('about:blank');
   await Promise.all([devs[0], devs[2]].map(size(1, 2000)));
   await close(devs);
+});
+
+test('in a group you choose whose camera to use, and only one at a time gets it', async () => {
+  const devs = [];
+  for (const model of ['Pixel 9', 'moto g84 5G', 'SM-S921B']) devs.push(await open('?flags=group', { as: phone({ model }) }));
+  const [pixel, moto, samsung] = devs;
+  await join(pixel, moto);
+  await Promise.all([pixel, moto].map(size(1)));
+  await join(pixel, samsung);
+  await Promise.all(devs.map(size(2)));
+  await pixel.page.click('#adding-done');
+
+  const ask = async d => {
+    await d.page.waitForFunction(() => pair2peer.members.every(m => m.has.length) && document.querySelectorAll('#owners button').length === 2, { timeout: 5000 });
+    await d.page.evaluate(() => [...document.querySelectorAll('#owners button')].find(b => b.textContent === 'Pixel 9').click());
+    await d.page.click('[data-app="camera"]');
+  };
+  await ask(moto);
+  await pixel.page.waitForSelector('#lend[open]');
+  assert.match(await pixel.page.$eval('#lend-title', el => el.textContent), /^Let the moto g84 5G use/);
+  await pixel.page.waitForSelector('#lend-yes:not([disabled])');
+  await pixel.page.click('#lend-yes');
+  await moto.page.waitForFunction(() => document.querySelector('.app-camera video')?.videoWidth > 0, { timeout: 10000 });
+  await ask(samsung);
+  await samsung.page.waitForFunction(() => /Someone else is using it/.test(document.querySelector('.asking')?.textContent), { timeout: 5000 });
+  assert.equal(await pixel.page.$('#lend[open]'), null);
+
+  // It ends with the one who used it.
+  await moto.context.close();
+  await pixel.page.waitForFunction(() => !pair2peer.lending.length, { timeout: 40000 });
+  assert.deepEqual(errors([pixel, samsung]), []);
+  await close([pixel, samsung]);
 });

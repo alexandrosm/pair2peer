@@ -243,7 +243,7 @@ pair2peer should stay application-agnostic: mechanism here, policy in the app th
 | `peer` | next | the ICE-lite listener in Go; also a "pocket hub" on Android via Termux |
 | `bootstrap` | later | the loader and the rung logic above |
 | `plan` | later | `env.probe()`, `plan.connect()`, `plan.evaluate(rungs, env)`: report what each rung would need, let the app choose |
-| `media`, `capabilities` | later | cameras and sensors of unattended devices as RPC targets |
+| `parts` | with someone there | [using another device's](protocol.md#53-using-each-others-parts) camera, sound, light and sensors once its holder allows it; unattended devices later |
 | `reach` | later | being reachable from outside the home (below) |
 
 ## Two security models
@@ -373,8 +373,8 @@ do, the way Trystero uses them for WebRTC rendezvous.
 
 - A browser *device agent* page (Screen Wake Lock, and iOS Guided Access to keep it in front), or on
   Android, Termux with Termux:API for more access.
-- Capabilities exposed as RPC calls (`camera.snapshot`, `motion.subscribe`); live video over WebRTC
-  media.
+- Their parts used as phones use each other's today ([protocol 5.3](protocol.md#53-using-each-others-parts)), with
+  permission given once, at home, instead of a tap each time.
 - A local AI harness on the hub (for example Hermes Agent with a local model) orchestrates them.
 - Battery safety: a hub-controlled smart plug keeps each phone between 20% and 80%.
 

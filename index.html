@@ -26,6 +26,7 @@
       </button>
     </header>
     <p id="update-banner" class="banner" hidden>A new version is ready. It loads by itself when you're done here.</p>
+    <div id="lending" class="lending" role="status" aria-label="In use" hidden></div>
 
     <!-- Your half on top, theirs below, and what to do in between. -->
     <section id="view-pair" class="pair" aria-label="Pair with another device">
@@ -99,37 +100,55 @@
     </section>
 
     <section id="view-connected" class="view connected" hidden aria-label="Connected">
-      <div class="connected-head">
-        <h2 id="connected-title">Connected</h2>
-        <button id="disconnect" type="button" class="secondary">Disconnect</button>
-      </div>
-      <p id="check-line" class="fine">Both screens should show <strong id="check-code" class="check-code">…</strong></p>
       <p id="link-status" class="notice" role="status" hidden></p>
-      <ul id="members" class="peers" aria-label="Connected devices" hidden></ul>
-      <button id="add-device" type="button" class="secondary wide" hidden>Add a device</button>
 
-      <div class="tabs" role="tablist">
-        <button type="button" role="tab" id="tab-chat" aria-selected="true" aria-controls="panel-chat">Chat</button>
-        <button type="button" role="tab" id="tab-draw" aria-selected="false" aria-controls="panel-draw">Draw</button>
-      </div>
-
-      <div id="panel-chat" role="tabpanel" aria-labelledby="tab-chat">
-        <ol id="messages" class="messages" aria-live="polite"></ol>
-        <form id="chat-form" class="row">
-          <input id="chat-input" autocomplete="off" placeholder="Message" aria-label="Message" maxlength="4000">
-          <button type="submit">Send</button>
-        </form>
-      </div>
-
-      <div id="panel-draw" role="tabpanel" aria-labelledby="tab-draw" hidden>
-        <div id="palette" class="palette">
-          <button type="button" data-color="#000000" aria-pressed="true" aria-label="Black" style="--c:#000000"></button>
-          <button type="button" data-color="#ef4444" aria-pressed="false" aria-label="Red" style="--c:#ef4444"></button>
-          <button type="button" data-color="#3b82f6" aria-pressed="false" aria-label="Blue" style="--c:#3b82f6"></button>
-          <button type="button" data-color="#10b981" aria-pressed="false" aria-label="Green" style="--c:#10b981"></button>
-          <button id="clear-canvas" type="button" class="secondary">Clear</button>
+      <div id="home" class="home">
+        <div class="connected-head">
+          <h2 id="connected-title">Connected</h2>
+          <button id="disconnect" type="button" class="secondary">Disconnect</button>
         </div>
-        <canvas id="board" class="board" aria-label="Shared drawing: changes appear on both screens"></canvas>
+        <p id="check-line" class="fine">Both screens should show <strong id="check-code" class="check-code">…</strong></p>
+        <ul id="members" class="peers" aria-label="Connected devices" hidden></ul>
+        <button id="add-device" type="button" class="secondary wide" hidden>Add a device</button>
+
+        <!-- The other phone. Its parts are apps on its home screen. -->
+        <div id="their-phone" class="their-phone">
+          <div id="owners" class="owners" role="group" aria-label="Whose parts"></div>
+          <div id="parts" class="tiles"></div>
+          <p id="parts-note" class="hint"></p>
+        </div>
+        <!-- What both do together. -->
+        <div class="dock">
+          <button id="open-chat" type="button" class="secondary">Chat <span id="chat-unread" class="unread" hidden></span></button>
+          <button id="open-draw" type="button" class="secondary">Draw</button>
+        </div>
+      </div>
+
+      <div id="open-app" class="open-app" hidden>
+        <div class="app-head">
+          <button id="app-back" type="button" class="icon-button" aria-label="Back"></button>
+          <h2 id="app-title" tabindex="-1"></h2>
+        </div>
+        <div id="app-body" class="app-body" hidden></div>
+
+        <div id="panel-chat" hidden>
+          <ol id="messages" class="messages" aria-live="polite"></ol>
+          <form id="chat-form" class="row">
+            <input id="chat-input" autocomplete="off" placeholder="Message" aria-label="Message" maxlength="4000">
+            <button type="submit">Send</button>
+          </form>
+        </div>
+
+        <div id="panel-draw" hidden>
+          <div id="palette" class="palette">
+            <button type="button" data-color="#000000" aria-pressed="true" aria-label="Black" style="--c:#000000"></button>
+            <button type="button" data-color="#ef4444" aria-pressed="false" aria-label="Red" style="--c:#ef4444"></button>
+            <button type="button" data-color="#3b82f6" aria-pressed="false" aria-label="Blue" style="--c:#3b82f6"></button>
+            <button type="button" data-color="#10b981" aria-pressed="false" aria-label="Green" style="--c:#10b981"></button>
+            <button id="clear-canvas" type="button" class="secondary">Clear</button>
+          </div>
+          <canvas id="board" class="board" aria-label="Shared drawing: changes appear on both screens"></canvas>
+        </div>
       </div>
     </section>
   </main>
@@ -211,6 +230,16 @@
     <button id="trouble-allow" type="button" class="wide" hidden>Allow the local network</button>
     <button id="trouble-again" type="button" class="wide">Try again</button>
     <button id="trouble-test" type="button" class="secondary wide">Test this phone</button>
+  </dialog>
+
+  <!-- The other phone wants to use a part of this one. -->
+  <dialog id="lend" class="sheet lend" aria-labelledby="lend-title">
+    <div id="lend-icon" class="lend-icon" aria-hidden="true"></div>
+    <h2 id="lend-title" tabindex="-1" autofocus></h2>
+    <p id="lend-means"></p>
+    <p class="fine">Until you disconnect or press Stop.</p>
+    <button id="lend-yes" type="button" class="wide">Allow</button>
+    <button id="lend-no" type="button" class="secondary wide">Not now</button>
   </dialog>
 
   <!-- Shown for a moment on connect: phones held face to face can't see their own screens, but each

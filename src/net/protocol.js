@@ -3,9 +3,11 @@
 //   hello        { app: 'pair2peer', version, device, keeps }   sent by both sides on open; keeps:
 //                the sender's identity will be the same next time, so it can be remembered
 //                kind: 'browser' or 'hub'; can: its abilities (group/capabilities.js); code: a hub's
+//                has: the parts others can ask to use, such as 'camera' (parts/catalogue.js)
 //   chat         { text }
 //   add-stroke   { stroke: { color, points: [{x, y}] } }  canvas coordinates are 400x300
 //   clear-canvas {}
+//   use, use-…             using the other one's camera and the like (parts/uses.js)
 //   members, signal, bye   how a group forms (group/group.js)
 //   request-state / state-sync { state: { canvas: { strokes } } }
 //

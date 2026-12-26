@@ -495,9 +495,11 @@ JSON object with a string `type`:
 | | `keeps` | it will have the same certificate next time, so it can be remembered |
 | | `place: { at, ports }` | where it can be called next time (1.4) |
 | | `kind: "browser"` or `"hub"`, `can`, `code` | what it can do; a hub's code |
+| | `has` | the parts others can ask to use (5.3); missing from versions before 3.17 |
 | `bye` | `closing` | goodbye; `closing: true` if only the page is closing |
 | `meet`, `knock-proof` | | about how they connected (1.4, 1.3) |
 | `members`, `signal` | | how a group forms (`src/group/group.js`) |
+| `use`, `use-…` | `id`, … | using each other's parts (5.3) |
 | `chat` | `text` | rendered as text, never HTML |
 | `add-stroke` | `stroke: { color: "#rrggbb", points: [{x, y}] }` | canvas coordinates are 400×300 whatever the screen size |
 | `clear-canvas` | | |
@@ -522,6 +524,48 @@ code   = first 30 bits of digest as 6 characters of 0123456789ABCDEFGHJKMNPQRSTV
 Each device computes it from its own fingerprint and the one in the code it scanned. Because DTLS
 only completes if the certificates match those fingerprints, equal codes confirm that the two
 devices in your hands are the two ends of the connection.
+
+### 5.3 Using each other's parts
+
+A connected device can use parts of the other one, if whoever holds that one allows it. The parts are `camera`,
+`microphone`, `speaker`, `screen`, `flashlight`, `vibration`, `motion`, `location`, `scanner` and `nfc`. Each says in its
+`hello` which of them it has, as far as its browser tells without asking anyone. The device that asks makes up an
+`id` of up to 40 characters for every use, and all messages about it carry that:
+
+| type | fields | |
+|---|---|---|
+| `use` | `part` | may I? |
+| `use-ok` | `can` | it's running, and what is special about this one |
+| `use-no` | `why` | `refused`, `silent` (nobody answered for a minute), `busy`, `missing`, `blocked` (by the browser) or `failed` |
+| `use-do` | an order | for the part |
+| `use-data` | a reading | from the part. Or `can`, when that changes, or `away: true` while the page there isn't in front |
+| `use-media` | `sdp` or `ice` | sets up sound and picture, both ways |
+| `use-end` | `why` | it's over, both ways |
+
+| part | orders | readings |
+|---|---|---|
+| `camera` | `turn: true` for the other camera, `light` on or off | the picture; `can: { light, lit }` |
+| `microphone` | | the sound |
+| `speaker` | `say` with `lang`, `ring` on or off; sound to play | `said`, `ring`; `howl` when it hears itself |
+| `screen` | `text`, `color`, `picture` (a `data:` address), `clear`; a picture to show | |
+| `flashlight` | `on` or off, `sos: true` | `on` or off, as it changes |
+| `vibration` | `buzz`: milliseconds, or a pattern of them | |
+| `motion` | | `turn: [alpha, beta, gamma]`, 30 times a second |
+| `location` | | `at: [latitude, longitude]`, `within` metres, `when`; or `lost: true` |
+| `scanner` | | `code`: what it says |
+| `nfc` | | `tag`: its number, `says`: its records as text |
+
+- **Being asked.** One question at a time, and a tap in its first 0.6 seconds doesn't count: it may have been meant for
+  something else. After three refusals in a row, or ten questions, nobody there is asked about anything by the same
+  device until it has been quiet for a minute. Allowing a part lasts until the two disconnect or someone presses *Stop*
+  there.
+- **Sound and picture** go over a second WebRTC connection, which the two set up through the first. So the first one
+  is never touched, and since it's authenticated the second one is too. Whoever sends makes the offer. Browsers may
+  hide addresses behind `.local` names once the camera is off, so each side puts in those it knows from pairing.
+- **One at a time.** The camera, the scanner and the flashlight are one piece of hardware. If the same device goes on
+  to another of them, the first use ends. Anyone else hears `busy`.
+- **The end.** It takes nothing more than closing the app that uses it, *Stop* on the device that lends, or losing the
+  connection. Whatever was on is off then.
 
 ## 6. Security properties
 
@@ -554,6 +598,9 @@ admit members.
   devices scanned each other. It must not be the only thing that authenticates a device: with one
   side unscanned, a certificate giving the same code can be found in about 2^30 tries.
 
+- **Lending parts** (5.3) takes a tap on the device that lends, for every part and every connection. In the app nothing
+  else starts a camera or a microphone for someone else. The question names the other device as that one calls itself,
+  so what counts is that you know who is connected. What arrives is checked, shown as text and never run.
 - **Lasting identity.** A device keeps its certificate for up to a year, so that others can
   recognise it. The browser never reveals the private key. The cost is that anyone who scans two of
   its codes can tell they come from the same device. *Settings → Remember devices* turns this off

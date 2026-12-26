@@ -81,9 +81,11 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
   });
 
   await t.test('chat messages arrive, rendered as text rather than HTML', async () => {
+    await a.page.click('#open-chat');
     await a.page.type('#chat-input', 'hello from A');
     await a.page.click('#chat-form button');
     await waitFor(b, () => [...document.querySelectorAll('#messages .theirs')].some(li => li.textContent === 'hello from A'));
+    assert.equal(await b.page.$eval('#chat-unread', el => !el.hidden && el.textContent), '1', 'and the launcher there says so');
 
     const evil = '<img src=x onerror="window.__owned=1">';
     await b.page.evaluate(text => pair2peer.send(text), evil);
@@ -93,7 +95,9 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
   });
 
   await t.test('a stroke drawn on one canvas appears on the other', async () => {
-    await a.page.click('#tab-draw');
+    await a.page.click('#app-back');
+    await waitFor(a, () => !document.querySelector('#home').hidden);
+    await a.page.click('#open-draw');
     const box = await (await a.page.$('#board')).boundingBox();
     await a.page.mouse.move(box.x + 40, box.y + 40);
     await a.page.mouse.down();
@@ -102,6 +106,7 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
     await waitFor(b, () => pair2peer.strokeCount === 1);
     await a.page.click('#clear-canvas');
     await waitFor(b, () => pair2peer.strokeCount === 0);
+    await a.page.click('#app-back');
   });
 
   await t.test('disconnecting returns both devices to pairing, and they pair again', async () => {
