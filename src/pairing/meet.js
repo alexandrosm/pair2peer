@@ -29,6 +29,7 @@ const WAVE_MS = 500;
 // a new wave takes the place of the last one, over and over (measured in lab/meet).
 const RENEW_MS = 3000;
 const OPEN_MS = 10000;        // found: how long the encrypted channel may take
+const DOUBT_MS = 1000;        // and when to stop putting off everything else for it
 const GUESS_MS = 400;         // when someone calls: how long to try each device we know,
 const GUESSING_MS = 3000;     // over and over for this long, or once if they are many
 const WORD_MS = 6000;         // how long to wait for the word that a connection is the one
@@ -201,7 +202,7 @@ class Call {
 
   /**
    * Calls `friend` ({ fp }) at `place` for `ms`. Resolves to an open { pc, channel, early, listen }, or null.
-   * `onOut` runs once the first calls are out, which is most of the work.
+   * `onOut` runs once the first calls are out, which is most of the work, or if there's no need for more.
    */
   async to(friend, place, ourFp, ms, onOut) {
     const [ours, theirs] = await Promise.all([callingCreds(ourFp), waitingCreds(friend.fp)]);
@@ -245,7 +246,10 @@ class Call {
     hangUp(this.#sockets.filter(s => s !== hit));
     this.#sockets = hit ? [hit] : [];
     if (!hit) return null;
+    // Browsers answer by themselves, also for someone who has left us and doesn't want to be called.
+    const doubt = setTimeout(onOut, DOUBT_MS);
     const ok = await Promise.race([opened(hit.channel, OPEN_MS), this.#stopped]);
+    clearTimeout(doubt);
     if (!ok) hit.pc.close();
     this.#sockets = [];   // from here on it's up to whoever wanted it
     return ok ? hit : null;
