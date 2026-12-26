@@ -405,7 +405,7 @@ video.mirrored { transform: scaleX(-1); }
   100% { opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .connect-flash { animation: none; }
+  .connect-flash, .open-app.their-phone, .asking[data-state="asking"] svg { animation: none; }
 }
 
 /* --- small things --- */
