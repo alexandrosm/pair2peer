@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomInt } from 'node:crypto';
 import { chooseCalls } from '../../src/pairing/calls.js';
-import { encodeKnock, decodeKnock, agreedCreds, vector, KnockReader, portToward, goesQuiet, inParts, knockTargets, needsDoor, opensLate, proof, proves, splitDoors, SHORT, LONG } from '../../src/pairing/knock.js';
+import { addressToward, encodeKnock, decodeKnock, agreedCreds, vector, KnockReader, portToward, goesQuiet, inParts, knockTargets, needsDoor, opensLate, proof, proves, splitDoors, SHORT, LONG } from '../../src/pairing/knock.js';
 
 const rnd = n => new Uint8Array(randomBytes(n));
 const b64 = b => Buffer.from(b).toString('base64');
@@ -10,6 +10,7 @@ const secret = b64(rnd(18));
 const agreed = await agreedCreds(secret);
 const long = () => ({ ufrag: b64(rnd(3)), pwd: b64(rnd(18)), sha1: rnd(20) });
 const short = () => ({ ...agreed, sha1: rnd(20) });
+const callers = (ports, priority = 1) => ports.map(port => ({ port, priority }));
 const padded = message => Uint8Array.of(...message, ...rnd(LONG - message.length));
 
 test('a message carries the reply, and leaves out credentials both sides know', async () => {
@@ -66,10 +67,10 @@ test('the reply is heard once every knock has arrived, in any order', async () =
   for (const r of [long(), short()]) {
     const ports = await knocksFor(await encodeKnock(r, agreed));
     const reader = new KnockReader(secret);
-    assert.equal(await reader.hear([ports.slice(0, 40)]), null);
-    assert.equal(await reader.hear([ports.slice(20, -1).reverse()]), null);
-    assert.deepEqual((await reader.hear([ports])).fp, r.sha1);
-    assert.equal(await reader.hear([ports]), null, 'nothing new');
+    assert.equal(await reader.hear([callers(ports.slice(0, 40))]), null);
+    assert.equal(await reader.hear([callers(ports.slice(20, -1).reverse())]), null);
+    assert.deepEqual((await reader.hear([callers(ports)])).fp, r.sha1);
+    assert.equal(await reader.hear([callers(ports)]), null, 'nothing new');
   }
 });
 
@@ -78,8 +79,8 @@ test('knocks left over from an earlier attempt do not spoil the next', async () 
   const reader = new KnockReader(secret);
   const a = await knocksFor(await encodeKnock(first, agreed));
   const b = await knocksFor(await encodeKnock(second, agreed), { from: 47000 });
-  assert.equal(await reader.hear([a.slice(0, 60)], 1000), null);
-  assert.deepEqual((await reader.hear([[...a.slice(0, 60), ...b]], 9000)).fp, second.sha1);
+  assert.equal(await reader.hear([callers(a.slice(0, 60))], 1000), null);
+  assert.deepEqual((await reader.hear([callers([...a.slice(0, 60), ...b])], 9000)).fp, second.sha1);
 });
 
 test('three doors take half as many sockets, and each caller chooses one', async () => {
@@ -92,10 +93,21 @@ test('three doors take half as many sockets, and each caller chooses one', async
     const list = [...ports];
     const vectors = await Promise.all(list.map(vector));
     const says = chooseCalls(vectors, parts);
-    const doors = [1, 2, 3].map(door => list.filter((_, i) => says[i] === door));
+    const doors = [1, 2, 3].map(door => callers(list.filter((_, i) => says[i] === door)));
     const reader = new KnockReader(secret, 3);
     assert.equal(await reader.hear([doors[0], doors[1], doors[2].slice(1)]), null);
     assert.deepEqual((await reader.hear(doors)).fp, r.sha1);
+  }
+});
+
+test('with mobile data on, every socket may call twice, but only one of the calls counts', async () => {
+  for (const r of [long(), short()]) {
+    const wifi = await knocksFor(await encodeKnock(r, agreed));
+    const mobile = Array.from({ length: wifi.length }, () => randomInt(1024, 32768));
+    const reader = new KnockReader(secret);
+    const all = [...callers(wifi, 1853824767), ...callers(mobile, 1853758975)].sort(() => Math.random() - 0.5);
+    assert.equal(await reader.hear([all.slice(0, 50)]), null);
+    assert.deepEqual((await reader.hear([all])).fp, r.sha1);
   }
 });
 
@@ -103,7 +115,7 @@ test('phones with 3.11 are still heard: they call the first door with all of it'
   const r = short();
   const reader = new KnockReader(secret, 3);
   const ports = await knocksFor(await encodeKnock(r, agreed));
-  assert.deepEqual((await reader.hear([ports, ports.slice(0, 7), []])).fp, r.sha1);
+  assert.deepEqual((await reader.hear([callers(ports), callers(ports.slice(0, 7)), []])).fp, r.sha1);
 });
 
 test('too few sockets give no answer rather than a wrong one', async () => {
@@ -118,6 +130,16 @@ test('it knocks from the port the other phone will see', () => {
   assert.equal(portToward(sdp([9, '10.0.0.4', 1000], [8, '172.16.0.7', 2000]), ['192.168.1.9']), null);
   assert.equal(portToward(sdp([9, 'aa.local', 1000], [8, 'bb.local', 2000]), ['192.168.1.9']), 2000);   // IPv6 ranks first
   assert.equal(portToward(sdp([9, 'fd00::1', 1000], [8, '192.168.1.7', 2000]), ['192.168.1.9']), 2000);
+});
+
+test('all sockets agree on the network that the other phone is on', () => {
+  const sdp = (...c) => c.map(([addr, port]) => `a=candidate:1 1 udp 9 ${addr} ${port} typ host generation 0\r\n`).join('');
+  const either = (a, b) => [sdp(a, b), sdp(b, a), sdp(a, b)];
+  assert.equal(addressToward(either(['21.255.18.240', 1], ['192.168.1.68', 2]), ['192.168.1.40', '33.113.186.186']), '192.168.1.68');
+  assert.equal(addressToward(either(['192.0.0.4', 1], ['192.168.1.68', 2]), ['192.0.0.4', '192.168.1.40']), '192.168.1.68', 'both phones have this one, so it isn\'t shared');
+  assert.equal(addressToward(either(['21.255.18.240', 1], ['192.168.1.68', 2]), ['21.255.18.240', '192.168.1.68']), '192.168.1.68', 'calling ourselves');
+  assert.equal(addressToward([sdp(['10.0.0.4', 1])], ['192.168.1.40']), null);
+  assert.equal(addressToward([sdp(['x.local', 1])], ['192.168.1.40']), null);
 });
 
 test('it only knocks at plain addresses on the network', () => {

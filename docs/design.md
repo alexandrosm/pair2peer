@@ -16,7 +16,8 @@ comes next.
 
 \*The honest asterisks:
 
-1. Networks with client isolation (most guest Wi-Fi) or blocked UDP keep devices apart.
+1. Networks with client isolation (most guest Wi-Fi) or blocked UDP keep devices apart. So does Android 17
+   until Chrome may use nearby devices, and Android with mobile data on if the Wi-Fi has no internet.
 2. Two browsers need a reply step: the answer has to travel back, as a
    second QR code the first time two devices meet. A device that has been remembered skips it
    (protocol 1.2).
@@ -51,6 +52,8 @@ comes next.
 | A public certificate for a LAN device needs a public name and renewal; public certificate lifetimes are falling to 47 days by 2029. | HTTPS on the hub is a maintenance job, not a one-off. |
 | Shared-key services (local-ip.sh publishes its private key) give every user the same key. | Not acceptable for anything private. |
 | WebRTC authenticates peers by certificate fingerprint, with no CA involved, and is allowed from any secure page to any address. Chrome has prototyped putting LAN addresses behind the Local Network Access prompt for WebRTC too (off by default in Chrome 153). | An HTTPS-loaded page can talk to a plain LAN device over an encrypted channel that the QR code authenticates. This is pair2peer's foundation; if Chrome turns the prompt on, each phone grants "local network" once. |
+| Since Android 17 (2026) an app that is built for it reaches the local network, in or out, only with the *Nearby devices* permission, which is off until someone allows it. That includes Chrome. | A page can't see it: checks count as sent, nobody answers, and Chrome's own permission for the page may say "granted". The app asks the router for its web page (an answer rules this out) and otherwise names the setting. |
+| Android sends everything over one network. If the Wi-Fi has no internet, that is mobile data, where it is on. | A phone with an address on a hub's own Wi-Fi may not reach the hub. `navigator.connection.type` says which network it is; the app then asks to turn mobile data off. |
 | Chrome's Local Network Access lets HTTPS pages fetch private addresses after a permission prompt (Chrome 141, including Android). Safari has no equivalent. | Plain fetches to the hub are a Chrome-only shortcut. |
 | iOS home-screen web apps don't run Safari extensions, and Safari tabs (not home-screen apps) cap script-writable storage at 7 days without a visit. | iPhone strategies differ from Android ones. |
 

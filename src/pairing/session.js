@@ -31,7 +31,7 @@
 import { encodeSDP, encodeInfo, decode, parseSDP, toSDP, deriveCreds, withIceCreds, hexToBytes, bytesToFp, offerId } from '../codec/sdp-codec-v3.js';
 import { compareBytes, sameBytes } from './bytes.js';
 import { HUB_UFRAG, whisper } from './whisper.js';
-import { diagnose, localNetworkPermission, traffic } from '../net/trouble.js';
+import { aboutDevice, diagnose, localNetworkPermission, routerAnswers, sendsVia, traffic } from '../net/trouble.js';
 import { Meeting, placeFrom, portRange, portsOf, waitingCreds } from './meet.js';
 import { Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, fits, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
 
@@ -53,7 +53,7 @@ const NOTE_AFTER_MS = 2000;      // still not connected by then: note how the kn
 const GUESS_MS = 150;            // how long to try each remembered device, and how many times over
 const GUESS_ROUNDS = 3;
 const SETTLED_MS = 4000;         // after this long without a channel, believe a new reply instead
-const GIVE_UP_MS = 20000;        // both codes scanned, but no path: a browser that blocks us never says so
+const GIVE_UP_MS = 10000;        // both codes scanned, but no path: a browser that blocks us never says so
 const REPLY_FOR_MS = 180000;     // how long to keep a reply on screen for the other phone to scan
 const LOOK_MS = 1000;            // how often to note what goes over a connection, for when it fails
 const RIVAL_MS = 350;            // two connections formed: how long to wait for the preferred one
@@ -429,7 +429,7 @@ export class PairingSession extends EventTarget {
           clearTimeout(offer.busyTimer);
           offer.busyTimer = setTimeout(() => this.#getReady(), BUSY_MS);
         }
-        const reply = await offer.reader?.hear((atDoors.length ? atDoors : [atOffer]).map(list => list.map(s => s.port)));
+        const reply = await offer.reader?.hear(atDoors.length ? atDoors : [atOffer]);
         if (reply && waiting()) await this.#onKnocks(offer, reply, waiting).catch(err => console.warn('Reply by knocking not used:', err));
         if (someoneNew && waiting() && !this.#stillKnocking(offer)) {
           someoneNew = false;
@@ -843,9 +843,10 @@ export class PairingSession extends EventTarget {
   }
 
   async #explain({ pc, reply, seen = null }) {
-    const ours = pc.localDescription ? parseSDP(pc.localDescription.sdp).cands.filter(c => c.kind === 'host').map(c => c.addr) : [];
-    const theirs = reply.info.cands.map(c => c.addr);
-    const trouble = diagnose({ ours: [...new Set(ours)], theirs: [...new Set(theirs)], seen, permission: await localNetworkPermission() });
+    const ours = [...new Set(pc.localDescription ? parseSDP(pc.localDescription.sdp).cands.filter(c => c.kind === 'host').map(c => c.addr) : [])];
+    const theirs = [...new Set(reply.info.cands.map(c => c.addr))];
+    const [permission, router, device] = await Promise.all([localNetworkPermission(), routerAnswers(ours), aboutDevice()]);
+    const trouble = diagnose({ ours, theirs, seen, permission, router, device, via: sendsVia() });
     if (!this.#closed) this.#emit('trouble', trouble);
   }
 }

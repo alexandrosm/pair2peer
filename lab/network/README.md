@@ -19,7 +19,19 @@ What it found in 3.12.0, after a report of two phones that kept asking to be sca
 | different networks | loops for ever | says so |
 | Chrome's local network rule applied to WebRTC, not granted | loops for ever | says so |
 
-And how phones that have met before find each other again, without a scan
+And in 3.14.0, after a report from a phone with mobile data on that reached nobody on two Wi-Fi networks:
+
+| | 3.14.0 | now |
+|---|---|---|
+| mobile data on, and what comes from its address goes out over the Wi-Fi as well | connects at the second scan, 6.5 s | at the first, 0.6 s |
+| the same phone calling itself, in the report | never | 0.6 s |
+| Android keeps Chrome off the network, on one phone or both | blames the Wi-Fi after 20 s | names the setting after 10 s |
+| the Wi-Fi has no internet, so Android sends everything over mobile data | blames the Wi-Fi after 20 s | says to turn mobile data off after 10 s |
+
+Android 17's block is imitated with a firewall, which refuses packets the way it does. The browser counts
+exactly the same as on a Wi-Fi that keeps phones apart: 241 checks sent, none answered, none heard.
+
+How phones that have met before find each other again, without a scan
 ([protocol 1.4](../../docs/protocol.md#14-meeting-again-no-scan)). `AGAIN=20` closes the app on one of
 them, waits, and opens it again, twenty times. `KILL=12` kills its browser instead, without a goodbye.
 Counted from the code on its screen, Chrome 159, December 2026:

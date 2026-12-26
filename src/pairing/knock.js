@@ -25,6 +25,7 @@
 // So the phone that knocked must also prove that it read the code: see proof().
 
 import { bytesToFp, parseSDP, withIceCreds } from '../codec/sdp-codec-v3.js';
+import { AT_HOME } from '../net/trouble.js';
 import { sameBytes } from './bytes.js';
 import { chooseCalls } from './calls.js';
 import { SOCKET_UFRAG, breathe, openSocket, portsOf, roomFor } from './meet.js';
@@ -123,38 +124,61 @@ export async function decodeKnock(sums, agreed) {
 
 // ---------- hearing knocks ----------
 
-/** Collects who called where, and reads the message once all of it has arrived. */
+/**
+ * Collects who called where, and reads the message once all of it has arrived.
+ *
+ * On a phone with mobile data on, every socket has two ports, one on each network, and Android may send
+ * what comes from both over the Wi-Fi. Then twice as many call as should, and only those from the Wi-Fi's say
+ * something. But a call says how much its network is preferred, its priority. So each kind is also
+ * added up by itself.
+ */
 export class KnockReader {
   #seen = new Set();
-  #all;       // the sum of the callers of each door
-  #burst;     // the same since the last pause: an earlier attempt's knocks may still be listed
+  #sums;      // priority -> sums of those callers; null: all of them
+  #doors;
   #last = 0;
   #agreed;
 
   /** `secret`: the ICE password of the offer. `doors`: 3, or 1 for a single door or the offer itself. */
   constructor(secret, doors = 1) {
     this.#agreed = agreedCreds(secret);
-    [this.#all, this.#burst] = [0, 1].map(() => Array.from({ length: doors }, () => new Uint8Array(LONG)));
+    this.#doors = doors;
+    this.#sums = new Map([[null, this.#newSums()]]);
+  }
+
+  // The sum of the callers of each door, in all and since the last pause: an earlier attempt's knocks may still
+  // be listed.
+  #newSums() {
+    return [0, 1].map(() => Array.from({ length: this.#doors }, () => new Uint8Array(LONG)));
   }
 
   get count() { return this.#seen.size; }
   /** Milliseconds since something new was heard. */
   quiet(now = performance.now()) { return this.count ? now - this.#last : Infinity; }
 
-  /** `ports`: a list for each door. Resolves to the reply, or null. */
-  async hear(ports, now = performance.now()) {
-    const fresh = ports.flatMap((list, door) => [...new Set(list)].filter(p => p && !this.#seen.has(`${door} ${p}`)).map(port => ({ door, port })));
+  /** `callers`: a list for each door, of { port, priority }. Resolves to the reply, or null. */
+  async hear(callers, now = performance.now()) {
+    const fresh = [];
+    callers.forEach((list, door) => {
+      for (const { port, priority = null } of list) {
+        if (!port || this.#seen.has(`${door} ${port}`)) continue;
+        this.#seen.add(`${door} ${port}`);
+        fresh.push({ door, port, priority });
+      }
+    });
     if (!fresh.length) return null;
-    if (now - this.#last > QUIET_MS) for (const sum of this.#burst) sum.fill(0);
+    if (now - this.#last > QUIET_MS) for (const [, burst] of this.#sums.values()) for (const sum of burst) sum.fill(0);
     this.#last = now;
-    for (const { door, port } of fresh) {
-      this.#seen.add(`${door} ${port}`);
+    for (const { door, port, priority } of fresh) {
       const v = await vector(port);
-      xorInto(this.#all[door], v);
-      xorInto(this.#burst[door], v);
+      for (const kind of new Set([null, priority])) {
+        if (!this.#sums.has(kind)) this.#sums.set(kind, this.#newSums());
+        for (const sums of this.#sums.get(kind)) xorInto(sums[door], v);
+      }
     }
     const agreed = await this.#agreed;
-    for (const [a, b, c] of [this.#all, this.#burst]) {
+    const kinds = this.#sums.size > 2 ? [...this.#sums.values()] : [this.#sums.get(null)];   // one kind is the same as all
+    for (const [a, b, c] of kinds.flat()) {
       // Phones with 3.11 call all three with the whole message, and the first one gets it.
       const reply = (b && await decodeKnock([xor(a, c), xor(b, c)], agreed)) || await decodeKnock([a], agreed);
       if (reply) return reply;
@@ -168,11 +192,26 @@ export class KnockReader {
 const subnet = address => address.split('.').slice(0, 3).join('.');
 const isV4 = address => /^\d+(\.\d+){3}$/.test(address);
 
+const hostsOf = sdp => [...sdp.matchAll(/^a=candidate:\S+ 1 udp (\d+) (\S+) (\d+) typ host/gim)]
+  .map(([, priority, address, port]) => ({ priority: Number(priority), address, port: Number(port) }))
+  .filter(c => !c.address.includes(':'));
+
+/**
+ * Which of our addresses is on the same network as `targets`? These parts of SDPs, one for each socket, must
+ * agree on it. Null if none is. With mobile data on, that network may look the same as well, and even give
+ * both phones the same address, which a home network doesn't.
+ */
+export function addressToward(sdps, targets) {
+  const votes = new Map();
+  for (const sdp of sdps) for (const address of new Set(hostsOf(sdp).map(c => c.address))) votes.set(address, (votes.get(address) ?? 0) + 1);
+  const rank = a => [targets.includes(a), !AT_HOME.test(a), -votes.get(a)].map(Number);
+  return [...votes.keys()].filter(a => targets.some(t => subnet(t) === subnet(a)))
+    .sort((a, b) => rank(a).map((r, i) => r - rank(b)[i]).find(Boolean) ?? 0)[0] ?? null;
+}
+
 /** The port that checks from this part of an SDP will come from, as `targets` see it; null if unclear. */
 export function portToward(sdp, targets) {
-  const hosts = [...sdp.matchAll(/^a=candidate:\S+ 1 udp (\d+) (\S+) (\d+) typ host/gim)]
-    .map(([, priority, address, port]) => ({ priority: Number(priority), address, port: Number(port) }))
-    .filter(c => !c.address.includes(':'));
+  const hosts = hostsOf(sdp);
   const near = hosts.filter(c => targets.some(t => subnet(t) === subnet(c.address)));
   if (near.length) return near.at(-1).port;   // the last: after a network change the old one is still listed
   if (hosts.length === 1) return hosts[0].port;
@@ -298,14 +337,17 @@ export class Knocker {
     const near = targets.flat().map(c => c.addr);
     const message = await encodeKnock(reply, await agreedCreds(info.pwd));
     const atDoor = splitDoors(info.cands).doors.length > 0;
-    const main = atDoor ? null : portToward(reply.sdp, near);   // that one doesn't call at a door
-    if (!targets.length || !message || !(main || atDoor)) return 0;
+    if (!targets.length || !message) return 0;
     const parts = targets.length === DOORS ? PARTS : 1;
     await this.open(message.length, parts);
     if (this.#closed || (atDoor && !fits(info) && !this.#named)) return 0;
     this.#knocked = true;   // from here on, whatever happens on them is our own doing
-    const sockets = [...this.#sockets.map(s => s.pc), ...this.#shared].flatMap(pc => pc.localDescription.sdp.split(/^m=/m).slice(1)
-      .map((sdp, section) => ({ pc, section, port: portToward(sdp, near), says: 0 }))).filter(d => d.port);
+    const sections = [...this.#sockets.map(s => s.pc), ...this.#shared].flatMap(pc => pc.localDescription.sdp.split(/^m=/m).slice(1).map((sdp, section) => ({ pc, sdp, section })));
+    const from = addressToward(sections.map(s => s.sdp), near);
+    const portOf = sdp => portToward(sdp, from ? [from] : near);
+    const sockets = sections.map(({ pc, sdp, section }) => ({ pc, section, port: portOf(sdp), says: 0 })).filter(d => d.port);
+    const main = atDoor ? null : portOf(reply.sdp);   // that one doesn't call at a door
+    if (!main && !atDoor) return 0;
     const vectors = await Promise.all(sockets.map(d => vector(d.port)));
     if (main) xorInto(message, await vector(main));
     const says = chooseCalls(vectors, inParts(message, parts));

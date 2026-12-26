@@ -305,10 +305,10 @@ test('the report can be copied while a check hangs, and no check hangs for ever;
   // The bar stands at the check that hangs, and says when the test moves on.
   await a.page.waitForFunction(() => /moves on by itself within \d+ s/.test(document.querySelector('#report-wait').textContent), { timeout: 10000 });
   const bar = () => a.page.$eval('#report-progress', el => [el.value, el.max]);
-  assert.deepEqual(await bar(), [4, 8]);
-  assert.match(await a.page.$eval('#report-status', el => el.textContent), /^Step 5 of 8/);
+  assert.deepEqual(await bar(), [4, 9]);
+  assert.match(await a.page.$eval('#report-status', el => el.textContent), /^Step 5 of 9/);
   await a.page.waitForFunction(() => pair2peer.report.done, { timeout: 40000 });
-  assert.deepEqual(await bar(), [8, 8]);
+  assert.deepEqual(await bar(), [9, 9]);
   assert.equal(await a.page.$eval('#report-wait', el => el.hidden), true);
   assert.match(await a.page.evaluate(() => pair2peer.report.text), /Rear camera can be chosen: no answer within 10 s[\s\S]*Summary[\s\S]*a clue from before/);
   await context.close();
@@ -345,6 +345,30 @@ test('both codes scanned and no way through: the app says why, and stops scannin
   assert.match(await a.page.$eval('#status', el => el.textContent), /older one/);
   await a.context.close();
 });
+
+for (const [name, via, title, step] of [
+  ['on Android 17 it names the setting that keeps Chrome off the network', 'wifi', 'Android may be blocking Chrome', /Settings → Apps → Chrome → Permissions → Nearby devices/],
+  ['it says so if Android sends everything over mobile data', 'cellular', 'This phone is using mobile data', /Turn off mobile data on this phone/],
+]) {
+  test(name, async () => {
+    const a = await openApp(browser, server.url, { as: async page => {
+      await page.setUserAgent({
+        userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36',
+        userAgentMetadata: { platform: 'Android', platformVersion: '17.0.0', architecture: '', model: 'Pixel 9', mobile: true, brands: [], fullVersionList: [{ brand: 'Google Chrome', version: '159.0.8154.112' }] },
+      });
+      await page.evaluateOnNewDocument(type => Object.defineProperty(navigator.connection, 'type', { value: type }), via);
+    } });
+    const mine = decode(Uint8Array.from(await a.page.evaluate(() => [...pair2peer.code])));
+    const nobody = { kind: 'host', addr: mine.cands[0].addr.replace(/\d+$/, n => (Number(n) + 100) % 250 + 2), port: 40000 };
+    const reply = encodeInfo({ type: 'answer', ufrag: 'wxyz', pwd: 'zyxwvutsrqponmlkjihgfedc', fpAlg: 'sha-256', fp: stranger, cands: [nobody] }, 'answer', { replyTo: offerId(mine) });
+    assert.equal(await a.page.evaluate(c => pair2peer.accept(c), [...reply]), 'connecting');
+    await a.page.waitForFunction(() => document.querySelector('#trouble').open, { timeout: 40000 });
+    assert.equal(await a.page.$eval('#trouble-title', el => el.textContent), title);
+    assert.match(await a.page.$eval('#trouble-steps', el => el.textContent), step);
+    if (process.env.SHOTS) await a.page.screenshot({ path: `${process.env.SHOTS}/${via}.png` });
+    await a.context.close();
+  });
+}
 
 test('after one visit the app starts with the server gone', async () => {
   const own = await startServer();
