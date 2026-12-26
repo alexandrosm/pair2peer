@@ -52,7 +52,7 @@ comes next.
 | A public certificate for a LAN device needs a public name and renewal; public certificate lifetimes are falling to 47 days by 2029. | HTTPS on the hub is a maintenance job, not a one-off. |
 | Shared-key services (local-ip.sh publishes its private key) give every user the same key. | Not acceptable for anything private. |
 | WebRTC authenticates peers by certificate fingerprint, with no CA involved, and is allowed from any secure page to any address. Chrome has prototyped putting LAN addresses behind the Local Network Access prompt for WebRTC too (off by default in Chrome 153). | An HTTPS-loaded page can talk to a plain LAN device over an encrypted channel that the QR code authenticates. This is pair2peer's foundation; if Chrome turns the prompt on, each phone grants "local network" once. |
-| Since Android 17 (2026) an app that is built for it reaches the local network, in or out, only with the *Nearby devices* permission, which is off until someone allows it. That includes Chrome. | A page can't see it: checks count as sent, nobody answers, and Chrome's own permission for the page may say "granted". The app asks the router for its web page (an answer rules this out) and otherwise names the setting. |
+| Since Android 17 (2026) an app that is built for it reaches the local network, in or out, only with the *Nearby devices* permission, which is off until someone allows it. That includes Chrome. | A page isn't told: checks count as sent, nobody answers, and Chrome's own permission for the page may say "granted". The app finds out by itself, before anyone scans, and has Chrome and Android ask (see "Android 17" below). |
 | Android sends everything over one network. If the Wi-Fi has no internet, that is mobile data, where it is on. | A phone with an address on a hub's own Wi-Fi may not reach the hub. `navigator.connection.type` says which network it is; the app then asks to turn mobile data off. |
 | Chrome's Local Network Access lets HTTPS pages fetch private addresses after a permission prompt (Chrome 141, including Android). Safari has no equivalent. | Plain fetches to the hub are a Chrome-only shortcut. |
 | iOS home-screen web apps don't run Safari extensions, and Safari tabs (not home-screen apps) cap script-writable storage at 7 days without a visit. | iPhone strategies differ from Android ones. |
@@ -197,6 +197,26 @@ That is about 38 bytes, a link of roughly 96 characters, which fits a cheap NTAG
 and Android phones open NFC links natively. Because the address is only where the search starts,
 the sticker keeps working after DHCP moves the hub, and searching the phone's own /24 covers a new
 router. It goes stale only if the hub's key changes.
+
+**Android 17.** What it keeps from an app without the permission is, on each network, the whole private range
+that the phone's own address is in (all of 192.168.0.0/16 for 192.168.1.20), its own IPv6 prefixes, and
+multicast: in both directions, whatever the protocol. Only the phone itself and port 53 of the network's DNS server are free
+([Android's source](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/heads/main/service/src/com/android/server/ConnectivityService.java),
+`updateLocalNetworkAddresses`). So on a home Wi-Fi there is no way around asking.
+
+- *Noticing it.* A page can have the browser contact any address by naming it as a STUN or TURN server, and
+  nobody is asked or shown anything. The app names three where there's likely nobody. Android refuses at once:
+  Chrome then closes the socket it wanted to send from, and says so. And a connection there fails within a few
+  milliseconds, where it normally takes 3 seconds to find out that nobody has the address. Without
+  camera permission Chrome only tells the first (`tryNetwork` in [`src/net/trouble.js`](../src/net/trouble.js)).
+- *Asking.* When a page fetches something from a local address, Chrome asks whether the site may, and then has
+  Android ask whether Chrome may (since about version 156, from Chromium's source). If the site was allowed
+  before, Chrome shows a message at the top of the screen with a *Continue* button instead. The app looks again until
+  it gets through, so it also notices when someone changes the setting by hand. Then it starts over with new
+  connections, because Chrome closes a socket for good once Android has refused to send from it.
+- *On a hub's own Wi-Fi* the hub chooses the addresses, and only private ranges are blocked. One from another
+  reserved range, such as 198.18.0.0/15, would need no permission. But then every app on the phones can
+  reach the hub without asking, and Android may close that gap. Not tried.
 
 **Local Network Access.** Chrome asks before a public site reaches LAN addresses, and has
 prototyped the same prompt for WebRTC. With it on, LAN candidates wait for the "local network"

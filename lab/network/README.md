@@ -25,11 +25,19 @@ And in 3.14.0, after a report from a phone with mobile data on that reached nobo
 |---|---|---|
 | mobile data on, and what comes from its address goes out over the Wi-Fi as well | connects at the second scan, 6.5 s | at the first, 0.6 s |
 | the same phone calling itself, in the report | never | 0.6 s |
-| Android keeps Chrome off the network, on one phone or both | blames the Wi-Fi after 20 s | names the setting after 10 s |
+| Android keeps Chrome off the network, on one phone or both | blames the Wi-Fi after 20 s | asks before anyone scans |
 | the Wi-Fi has no internet, so Android sends everything over mobile data | blames the Wi-Fi after 20 s | says to turn mobile data off after 10 s |
 
 Android 17's block is imitated with a firewall, which refuses packets the way it does. The browser counts
-exactly the same as on a Wi-Fi that keeps phones apart: 241 checks sent, none answered, none heard.
+exactly the same as on a Wi-Fi that keeps phones apart: 241 checks sent, none answered, none heard. But it
+also refuses to connect, at once, and that's how the app tells. In the scenarios called "Android 17 asks", someone taps
+*Continue* and the firewall goes away, as if they had chosen *Allow*. After that:
+
+| | connects |
+|---|---|
+| both phones blocked | with one scan, 0.2 s |
+| the same with mobile data on, and strays | with one scan, 0.6 s |
+| only the one that opened a link | by itself, 0.1 s after that |
 
 How phones that have met before find each other again, without a scan
 ([protocol 1.4](../../docs/protocol.md#14-meeting-again-no-scan)). `AGAIN=20` closes the app on one of

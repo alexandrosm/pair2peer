@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { aboutDevice, describeDevice, diagnose, mobileDataOn, needsNearbyDevices, sendsVia, traffic } from '../../src/net/trouble.js';
+import { aboutDevice, describeDevice, diagnose, homeNetworks, mobileDataOn, needsNearbyDevices, sendsVia, traffic } from '../../src/net/trouble.js';
 
 const seen = (sent, answered = 0, heard = 0, counted = true) => ({ pairs: 1, counted, sent, answered, heard });
 const why = o => diagnose({ ours: ['192.168.1.20'], theirs: ['192.168.1.31'], seen: seen(30), permission: 'prompt', ...o }).kind;
@@ -15,20 +15,21 @@ test('trouble: tells a browser that blocks from a network that does', () => {
 
 test('trouble: Android 17 keeps browsers off the network, and nothing says so', () => {
   const chrome = { android: 17, browser: 'Chrome' };
-  assert.equal(why({ device: chrome }), 'android');
-  assert.equal(why({ device: chrome, permission: 'granted' }), 'android', 'that is only the browser\'s own permission');
-  assert.equal(why({ device: chrome, router: true }), 'apart', 'the router answered, so it must be something else');
+  assert.equal(why({ device: chrome, kept: true }), 'android');
+  assert.equal(why({ device: chrome, kept: true, permission: 'granted' }), 'android', 'that is only the browser\'s own permission');
+  assert.equal(why({ device: chrome, kept: true, theirs: ['10.0.0.5'] }), 'android', 'whatever else there is');
+  assert.equal(why({ device: chrome, kept: true, seen: seen(30, 1) }), 'unknown', 'something did get through');
+  assert.equal(why({ device: chrome, kept: false }), 'apart', 'it lets us through, so it must be something else');
+  assert.equal(why({ device: chrome }), 'android', 'we couldn\'t find out, but it\'s likely');
   assert.equal(why({ device: chrome, theirs: ['10.0.0.5'] }), 'networks');
   assert.equal(why({ device: chrome, seen: seen(30, 1) }), 'unknown');
   assert.equal(why({ device: { android: 16, browser: 'Chrome' } }), 'apart');
-  assert.equal(why({ device: { android: 17, browser: 'Samsung Internet' } }), 'apart');
   assert.equal(needsNearbyDevices(null), false);
 });
 
 test('trouble: a phone on a Wi-Fi without internet sends everything over mobile data', () => {
   assert.equal(why({ via: 'cellular' }), 'mobile');
   assert.equal(why({ via: 'cellular', device: { android: 17, browser: 'Chrome' } }), 'mobile');
-  assert.equal(why({ via: 'cellular', router: true }), 'apart', 'it does reach the Wi-Fi');
   assert.equal(why({ via: 'cellular', ours: ['10.44.1.2'] }), 'networks', 'not on the Wi-Fi at all');
   assert.equal(why({ via: 'cellular', seen: seen(30, 0, 4) }), 'unknown');
   assert.equal(why({ via: 'wifi' }), 'apart');
@@ -36,6 +37,14 @@ test('trouble: a phone on a Wi-Fi without internet sends everything over mobile 
   assert.equal(sendsVia({}), null);
   assert.equal(mobileDataOn(['192.168.1.68', '21.255.18.240']), true);
   assert.equal(mobileDataOn(['192.168.1.68', 'fd00::1', '0a1b.local']), false);
+});
+
+test('trouble: which of our addresses is at home, with mobile data on', () => {
+  assert.deepEqual(homeNetworks(['10.44.1.2', '192.168.1.20']), ['192.168.1']);
+  assert.deepEqual(homeNetworks(['21.255.18.240', '192.168.1.68', '192.168.1.68']), ['192.168.1']);
+  assert.deepEqual(homeNetworks(['10.133.24.7', '10.0.0.23']), ['10.133.24', '10.0.0'], 'could be either');
+  assert.deepEqual(homeNetworks(['172.20.10.3', '10.1.2.3']), ['172.20.10']);
+  assert.deepEqual(homeNetworks(['172.32.0.1', '8.8.8.8', '0a1b.local', 'fd00::1']), []);
 });
 
 test('trouble: finds out what it really runs on', async () => {
