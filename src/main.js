@@ -20,7 +20,7 @@ import { codeToLink, linkToCode, scanToCode, lanBase, viaFromScan } from './code
 import { bytesToFp } from './codec/sdp-codec-v3.js';
 import { MAX_MESSAGE_BYTES, encodeMessage, utf8ByteLength } from './net/protocol.js';
 import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
-import { askForLocalNetwork } from './net/trouble.js';
+import { aboutDevice, askForLocalNetwork, describeDevice, mobileDataOn } from './net/trouble.js';
 import { mountChat } from './apps/chat.js';
 import { mountCanvas } from './apps/canvas.js';
 import { runSelfTest } from './debug/selftest.js';
@@ -411,14 +411,20 @@ async function acceptCode(scanned) {
 const netOf = list => [...new Set(list.filter(a => /^[\d.]+$/.test(a)).map(a => a.replace(/\d+$/, 'x')))].join(' and ');
 const SAME_WIFI = 'Check that both show the same Wi-Fi name, and not a guest network. Guest Wi-Fi often keeps phones apart.';
 const NO_VPN = 'Turn off any VPN on both phones.';
+const WIFI_ONLY = ({ ours, theirs }) => (mobileDataOn([...ours, ...theirs]) ? 'Turn off mobile data and any VPN on both phones.' : NO_VPN);
+const ALLOW_NEARBY = (browser = 'Chrome') => `open Settings → Apps → ${browser} → Permissions → Nearby devices, and choose Allow.`;
 const HOTSPOT = 'Still nothing? Try another Wi-Fi, or turn on one phone\'s hotspot and join it with the other.';
 const TROUBLE = {
   blocked: () => ({ title: 'The browser is blocking this', text: 'This page isn\'t allowed to reach other devices on your Wi-Fi, so the phones can\'t connect.',
     steps: ['Tap the icon to the left of the web address, then Permissions, and allow “Local network”.', 'Do the same on the other phone, then try again.'] }),
   networks: ({ ours, theirs }) => ({ title: 'The phones are on different networks', text: `This phone is on ${netOf(ours)}, the other one on ${netOf(theirs)}.`,
     steps: ['Connect both to the same Wi-Fi.', NO_VPN] }),
-  apart: () => ({ title: 'The phones can\'t reach each other', text: 'Both codes were read, but the network let nothing through. Scanning again won\'t help until that changes.',
-    steps: [SAME_WIFI, NO_VPN, HOTSPOT] }),
+  mobile: () => ({ title: 'This phone is using mobile data', text: 'It\'s on the Wi-Fi too, but Android sends everything over mobile data, so it can\'t reach the other phone. That happens when the Wi-Fi has no internet.',
+    steps: ['Turn off mobile data on this phone. If Android asks whether to stay on a Wi-Fi without internet, say yes.', 'Do the same on the other phone, then try again.'] }),
+  android: ({ device: { browser }, ...found }) => ({ title: `Android may be blocking ${browser}`, text: `Both codes were read, but nothing got through. Since Android 17, ${browser} can only reach devices on your Wi-Fi if you allow it.`,
+    steps: [`On this phone, ${ALLOW_NEARBY(browser)}`, 'Do the same on the other phone, then try again.', `Already allowed? ${WIFI_ONLY(found)}`, 'Still nothing? The Wi-Fi may be keeping the phones apart, as guest networks do. Try another one, or one phone\'s hotspot.'] }),
+  apart: ({ router, ...found }) => ({ title: 'The phones can\'t reach each other', text: `Both codes were read, but nothing got through.${router ? ' This phone does reach your Wi-Fi, so check the other one first.' : ''} Scanning again won't help until that changes.`,
+    steps: [`Does the other phone have Android 17? On it, ${ALLOW_NEARBY()}`, SAME_WIFI, WIFI_ONLY(found), HOTSPOT] }),
   unknown: () => ({ title: 'The connection didn\'t come up', text: 'Both codes were read, but the phones didn\'t manage to connect.',
     steps: [SAME_WIFI, NO_VPN, 'If it happens again, test both phones and share the reports.'] }),
 };
@@ -990,6 +996,7 @@ if (params.has('debug')) { $('debug').hidden = false; $('debug').open = true; $(
 const built = BUILD_DATE ? ` · built ${new Date(BUILD_DATE).toISOString().slice(0, 10)}` : '';
 $('version').textContent = `pair2peer ${VERSION} · ${COMMIT}${built}`;
 console.log(`pair2peer ${VERSION} (${COMMIT})${built}`);
+aboutDevice().then(device => console.log('Running on', describeDevice(device)));
 
 // What an update would interrupt. Reports and open sheets count too: someone is reading or typing there.
 const busy = () => connected() || !!linkCode || knocked || testing || ['answered', 'connecting'].includes(session?.phase)

@@ -4,16 +4,18 @@
 // which permissions apply, and which camera and feedback features it has.
 //
 // Everything runs on the device: connections to itself, and checks sent to ports on its own address
-// that nothing listens on. Only the optional hub search sends packets to the local network.
+// that nothing listens on. Only one question to the router, and the optional hub search, go out to the
+// local network.
 
 import { VERSION, COMMIT } from '../build-info.js';
 import { runSelfTest } from './selftest.js';
-import { PairingSession, makeCertificate } from '../pairing/session.js';
+import { PairingSession, makeCertificate, waitForGathering } from '../pairing/session.js';
 import { canDerive } from '../pairing/identity.js';
 import { goesQuiet } from '../pairing/knock.js';
-import { deriveCreds, bytesToFp } from '../codec/sdp-codec-v3.js';
+import { deriveCreds, bytesToFp, parseSDP } from '../codec/sdp-codec-v3.js';
 import { describeFlags } from '../flags.js';
 import { findHub, searchOrder, LAB_HUB_FINGERPRINT, LAB_HUB_PORT } from '../net/find-hub.js';
+import { aboutDevice, describeDevice, needsNearbyDevices, routerAnswers, sendsVia } from '../net/trouble.js';
 
 const MARK = { ok: ' ok ', no: ' no ', fail: 'FAIL', info: '    ' };
 const fmt = (mark, name, detail) => `  ${MARK[mark]}  ${name}${detail ? `: ${detail}` : ''}`;
@@ -125,6 +127,18 @@ function connectionLimit(max) {
   }
 }
 
+async function ownAddresses() {
+  const pc = new RTCPeerConnection();
+  try {
+    pc.createDataChannel('report');
+    await pc.setLocalDescription(await pc.createOffer());
+    await waitForGathering(pc);
+    return [...new Set(parseSDP(pc.localDescription.sdp).cands.filter(c => c.kind === 'host').map(c => c.addr))];
+  } finally {
+    pc.close();
+  }
+}
+
 // Two sessions on this page, one scan: the reply has to arrive in the ports of the checks (knock.js).
 async function knockCheck(certificates) {
   const sessions = [];
@@ -208,23 +222,25 @@ async function certificateCheck() {
   return ['ok', `stored, read back and connected with it; ${valid}`];
 }
 
-function header(flags) {
+function header(flags, device) {
   const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
   return [
     'pair2peer browser report',
     `${VERSION} (${COMMIT}) · ${now} UTC · experiments: ${describeFlags(flags) || 'none'}`,
+    describeDevice(device) || 'unknown device',
     navigator.userAgent,
     `${screen.width}×${screen.height} @${devicePixelRatio}x · ${navigator.language} · ${location.origin}${location.pathname}`,
   ];
 }
 
-const SECTIONS = 8;            // how many checks there are, for the progress bar
+const SECTIONS = 9;            // how many checks there are, for the progress bar
 const SECTION_MS = 45000;
 const ASK_MS = 5000;           // for a question the browser should answer at once
 
 /** `onProgress(text, step, { done, total, until })`: `until` is when this check is given up, in performance.now() time. */
 export async function runReport({ flags = new Set(), onProgress = () => {} } = {}) {
-  const lines = header(flags);
+  const device = await aboutDevice();
+  const lines = header(flags, device);
   const facts = {};
   let failures = 0;
   let current = '';
@@ -321,7 +337,16 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
     }
   }, 60000 + SECTION_MS);
 
-  // After the camera, so that addresses aren't hidden: this is how a phone that scans has it.
+  // After the camera, so that addresses aren't hidden.
+  await section('This Wi-Fi', async add => {
+    const ours = await ownAddresses();
+    const router = facts.router = await routerAnswers(ours), via = facts.via = sendsVia();
+    if (via) add(via === 'cellular' ? 'no' : 'info', 'Android sends everything over', via === 'cellular' ? 'mobile data. Turn it off to reach phones on the Wi-Fi' : via === 'wifi' ? 'the Wi-Fi' : via);
+    add(router ? 'ok' : 'info', 'The router', router ? 'answers' : router === null ? 'not asked: this page has no permission to' : 'doesn\'t answer. Not every router does, but then this phone may also be kept off the network');
+    if (needsNearbyDevices(device)) add('info', 'Nearby devices', `${device.browser} must be allowed to use them to reach other phones, and a page can't tell whether it is: Settings → Apps → ${device.browser} → Permissions → Nearby devices`);
+  });
+
+  // This is how a phone that scans has it.
   await section('Pairing with one scan', async add => {
     const two = await Promise.all([makeCertificate(), makeCertificate()]);
     const [mark, detail, known] = await knockCheck(two);
@@ -357,6 +382,9 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
 
   lines.push('', 'Summary');
   lines.push(`  Pairing: ${facts.pairing ? 'works' : 'FAILED, see above'}`);
+  const reach = facts.router ? 'this phone reaches its Wi-Fi' : facts.via === 'cellular' ? 'turn off mobile data, see "This Wi-Fi"'
+    : needsNearbyDevices(device) ? `make sure ${device.browser} may use nearby devices, see "This Wi-Fi"` : '';
+  if (reach) lines.push(`  Reaching other phones: ${reach}`);
   const firstNo = (facts.recogniseRows || []).find(r => !r.ok);
   lines.push(`  Recognising a remembered device: ${facts.recognise ? 'works here' : `not here (${firstNo ? rowName(firstNo.name).toLowerCase() : 'not checked'})`}`);
   const p = facts.pacing;

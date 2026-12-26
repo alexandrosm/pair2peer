@@ -27,6 +27,10 @@ if (process.argv[2] === 'serve') {   // inside a phone: the app on its own local
   const LNA = ['--enable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebRTC'];
   // A phone sends what comes from its mobile address out over the mobile network, not the Wi-Fi.
   const mobile = (n, ip, strays = false) => `ip -n ${n} link add rmnet0 type veth peer name rmnet1; ip -n ${n} link set rmnet1 up; ip -n ${n} addr add ${ip}/30 dev rmnet0; ip -n ${n} link set rmnet0 up${strays ? '' : `; ip netns exec ${n} iptables -A OUTPUT -s ${ip} -o wlan0 -j DROP`}`;
+  // Android 17, as long as Chrome may not use nearby devices: packets to and from the home network go nowhere, and sending says so.
+  const offline = n => `ip netns exec ${n} iptables -A OUTPUT -o wlan0 -d 192.168.0.0/16 -j DROP; ip netns exec ${n} iptables -A INPUT -i wlan0 -s 192.168.0.0/16 -j DROP`;
+  // The Wi-Fi has no internet, so Android sends everything over mobile data.
+  const elsewhere = n => `ip -n ${n} route del 192.168.1.0/24 dev wlan0; ip -n ${n} route replace default dev rmnet0; ip -n ${n} route add 192.168.1.0/24 dev rmnet0`;
   const lossy = p => ['pa', 'pb'].map(n => `ip netns exec ${n} iptables -A INPUT -i wlan0 -m statistic --mode random --probability ${p} -j DROP`).join('; ');
   const v6 = 'for n in pa pb; do ip netns exec $n sysctl -qw net.ipv6.conf.all.disable_ipv6=0; done; ip -n pa addr add fd00::20/64 dev wlan0 nodad; ip -n pb addr add fd00::31/64 dev wlan0 nodad; ip -n pa addr add 2001:db8::20/64 dev wlan0 nodad; ip -n pb addr add 2001:db8::31/64 dev wlan0 nodad';
   const SCENARIOS = {
@@ -46,7 +50,13 @@ if (process.argv[2] === 'serve') {   // inside a phone: the app on its own local
     'mobile data on the phone that scans': { net: mobile('pb', '10.91.7.2') },
     'mobile data on the phone that shows': { net: mobile('pa', '10.44.1.2') },
     'two scans needed both ways': { net: ['pa', 'pb'].map(n => `ip netns exec ${n} iptables -A INPUT -i wlan0 -p udp -m conntrack --ctstate NEW -j DROP`).join('; ') },
+    'Android keeps Chrome off the network, on both phones': { net: `${offline('pa')}; ${offline('pb')}` },
+    'Android keeps Chrome off the network, on one phone': { net: offline('pa') },
     'Wi-Fi keeps phones apart': { net: 'ip netns exec ap bridge link set dev vpa isolated on; ip netns exec ap bridge link set dev vpb isolated on' },
+    'mobile data on, and Wi-Fi that keeps phones apart': { net: `${mobile('pa', '21.255.18.240')}; ${mobile('pb', '33.113.186.186')}; ip netns exec ap bridge link set dev vpa isolated on; ip netns exec ap bridge link set dev vpb isolated on` },
+    'mobile data on, and Android keeps Chrome off the network': { net: `${mobile('pa', '21.255.18.240')}; ${mobile('pb', '33.113.186.186')}; ${offline('pa')}; ${offline('pb')}` },
+    'mobile data on, strays, and Android keeps Chrome off the network': { net: `${mobile('pa', '21.255.18.240', true)}; ${mobile('pb', '33.113.186.186', true)}; ${offline('pa')}; ${offline('pb')}` },
+    'Wi-Fi without internet, so both send everything over mobile data': { via: 'cellular', net: `${mobile('pa', '21.255.18.240')}; ${mobile('pb', '33.113.186.186')}; ${elsewhere('pa')}; ${elsewhere('pb')}` },
     'different networks': { net: 'ip -n pb addr flush dev wlan0; ip -n pb addr add 192.168.50.31/24 dev wlan0' },
   };
   const SETUP = `for n in pa pb ap; do ip netns del $n 2>/dev/null; done; set -e; for n in pa pb ap; do ip netns add $n; ip -n $n link set lo up; done
@@ -70,7 +80,12 @@ i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netn
         browsers.push(b);
         if (s.grant) { const cdp = await b.target().createCDPSession(); for (const n of ['local-network-access', 'local-network', 'loopback-network']) await cdp.send('Browser.setPermission', { permission: { name: n }, setting: s.grant, origin: `http://localhost:${PORT}` }).catch(() => {}); }
         const p = await b.newPage(); p.log = [];
-        p.on('console', m => p.log.push(`${((Date.now() - T0) / 1000).toFixed(1)} ${n} ${m.text().slice(0, 150)}`));
+        if (s.via) await p.evaluateOnNewDocument(type => Object.defineProperty(navigator.connection, 'type', { value: type }), s.via);
+        p.on('console', async m => {
+          const at = ((Date.now() - T0) / 1000).toFixed(1);
+          const words = await Promise.all(m.args().map(a => a.jsonValue().then(v => (typeof v === 'string' ? v : JSON.stringify(v)), () => '?')));
+          p.log.push(`${at} ${n} ${words.join(' ').slice(0, 400)}`);
+        });
         await p.goto(`http://localhost:${PORT}/pair2peer/`); await p.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
         return p;
       };

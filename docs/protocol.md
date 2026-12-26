@@ -49,7 +49,7 @@ Other rules:
   once.
 - A second, different reply to the same offer means the other device started over (or a third one
   joined in). A connection takes one answer, so the device puts up a fresh offer.
-- If the offer connection fails after a reply was applied, or has no path 20 s after both scans (a
+- If the offer connection fails after a reply was applied, or has no path 10 s after both scans (a
   browser that blocks the local network never reports a failure), or the path works but the channel
   doesn't open within 10 s, the device puts up a fresh offer. If both codes were scanned, the app
   also says why: see `src/net/trouble.js`.
@@ -128,7 +128,10 @@ connectivity checks to a door, through `getStats()`; the address is hidden. So:
    know nothing about it.
 4. The device showing the offer XORs the values of the ports seen at doors 1 and 3, and at 2 and 3.
    Once the check of either kind of message fits, it has the reply, and applies it as a provisional
-   answer.
+   answer. With mobile data on, a socket has a port on each network, and Android may send what comes from
+   either over the Wi-Fi, so twice as many call as should. A check carries a priority that depends on
+   the network it comes from, and `getStats()` shows it. So callers of each priority are also XORed by
+   themselves. The scanner makes sure that all its sockets count the port on the same network.
 5. The knocker's first message is `{"type":"knock-proof","mac":…,"cert":…}`: HMAC-SHA-256 over
    `pair2peer knock`, the offer's and the reply's SHA-256 fingerprints, keyed with the ICE password
    from the code. The offer's side doesn't treat
