@@ -1,5 +1,6 @@
-// pair2peer app: wires the pairing session, camera scanner and QR display to the page, and runs
-// the two demo apps (chat, shared canvas) over the resulting data channel.
+// pair2peer app: wires the pairing session, camera scanner and QR display to the page, and runs the demo
+// apps over the resulting data channel: chat, a shared canvas, and those that use the other phone's camera
+// and the like.
 
 import './app.css';
 import { installLogCapture, onLogEntry, logEntries, clearLog, logAsText, formatEntry } from './debug/log.js';
@@ -8,7 +9,7 @@ import { loadSettings, saveSettings, iceServersFor } from './settings.js';
 import { EXPERIMENTS, loadFlags, saveFlags, describeFlags } from './flags.js';
 import { PairingSession } from './pairing/session.js';
 import { placeOf } from './pairing/meet.js';
-import { Identity, deviceName, canDerive } from './pairing/identity.js';
+import { Identity, deviceName, nameOfModel, canDerive } from './pairing/identity.js';
 import { Group, MAX_MEMBERS, cleanName, codeOf, toHex } from './group/group.js';
 import { EVERYONE, believe } from './group/capabilities.js';
 import { checkCode } from './pairing/check-code.js';
@@ -23,6 +24,11 @@ import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
 import { aboutDevice, askForLocalNetwork, describeDevice, keptOff, localNetworkPermission, mobileDataOn, needsNearbyDevices } from './net/trouble.js';
 import { mountChat } from './apps/chat.js';
 import { mountCanvas } from './apps/canvas.js';
+import { mountLauncher } from './apps/launcher.js';
+import { mountLending } from './apps/lending.js';
+import { cleanParts, partsHere } from './parts/catalogue.js';
+import { makeDrivers } from './parts/drivers.js';
+import { Uses } from './parts/uses.js';
 import { runSelfTest } from './debug/selftest.js';
 import { registerServiceWorker } from './pwa.js';
 
@@ -42,6 +48,7 @@ let scanner = null;
 let group = null;        // our links to other devices (group/group.js); usually just one
 let adding = false;      // showing a code for more devices while others are connected
 const connected = () => !!group?.size;
+let ourName = deviceName();   // what others call this device
 // Devices we know connect by themselves (pairing/meet.js), but not those someone has just pressed
 // Disconnect for: we leave them alone until asked, or until the app is opened again. An update that
 // reloads the page is no reason either.
@@ -523,6 +530,18 @@ function send(msg, link = null) {
 const chat = mountChat({ list: $('messages'), form: $('chat-form'), input: $('chat-input'), send });
 const board = mountCanvas({ canvas: $('board'), palette: $('palette'), clearButton: $('clear-canvas'), send });
 
+// Using each other's camera and so on. Whoever holds the phone is asked first.
+const ourParts = partsHere();
+const lending = mountLending({ bar: $('lending'), sheet: $('lend'), here: deviceName() });
+const uses = new Uses({
+  send,
+  confirm: lending.confirm,
+  drivers: makeDrivers(ourParts, { reader: qrReader }),
+  media: link => ({ iceServers: iceServersFor(settings), addresses: link.session?.addresses ?? [] }),
+});
+uses.addEventListener('change', () => lending.show(uses.lent));
+const launcher = mountLauncher({ view: $('view-connected'), uses, together: { chat: $('panel-chat'), draw: $('panel-draw') } });
+
 const connectedTo = () => (group?.size > 1 ? `Connected to ${group.size} devices` : 'Connected');
 
 function showLinkState() {
@@ -573,9 +592,10 @@ function newGroup() {
 
 function onJoin(link, again) {
   const { session: s } = link;
-  if (!again) celebrateConnection();
+  if (again) uses.drop(link.id);   // whatever went over the old connection
+  else celebrateConnection();
   send({
-    type: 'hello', app: 'pair2peer', version: VERSION, device: deviceName(), keeps: known.kept,
+    type: 'hello', app: 'pair2peer', version: VERSION, device: ourName, keeps: known.kept, has: ourParts,
     ...(known.kept && s.place && { place: s.place }),
     ...(group.enabled && { kind: 'browser', can: Object.keys(EVERYONE) }),
   }, link);
@@ -596,6 +616,7 @@ function onJoin(link, again) {
 
 function onLeave(link, reason, bye) {
   if (bye) leftUs.add(link.id);
+  uses.drop(link.id);
   if (connected()) {
     chat.note(`${link.name} left`);
     return showMembers();
@@ -606,8 +627,10 @@ function onLeave(link, reason, bye) {
 }
 
 function endGroup() {
+  for (const link of group?.links ?? []) uses.drop(link.id);
   group?.leave();
   group = null;
+  launcher.reset();
   answerDoor();
 }
 
@@ -628,6 +651,7 @@ function showMembers() {
   $('add-device').hidden = !group.enabled;
   $('add-device').disabled = group.full;
   $('add-device').textContent = group.full ? `The group is full (${MAX_MEMBERS} devices)` : 'Add a device';
+  launcher.show(links);
   showLinkState();
   showView();
   if (adding && session?.code && $('qr-card').dataset.kind === 'offer') showCode(session.code, 'offer');
@@ -647,7 +671,9 @@ $('adding-done').addEventListener('click', () => {
 function onMessage(link, msg) {
   if (msg.type === 'hello') return onHello(link, msg);
   if (['knock-proof', 'meet'].includes(msg.type)) return;   // about how to connect, and we have
-  if (chat.receive(msg, group.size > 1 ? link.name : null) || board.receive(msg, answer => send(answer, link))) return;
+  if (uses.receive(link, msg)) return;
+  if (chat.receive(msg, group.size > 1 ? link.name : null)) return launcher.news('chat');
+  if (board.receive(msg, answer => send(answer, link))) return;
   console.log('Ignoring message of type', msg.type);
 }
 
@@ -655,7 +681,10 @@ function onHello(link, hello) {
   const theirs = String(hello.version ?? 'unknown').slice(0, 40);
   // Only a device whose own code we used can be a hub: anyone can say they are one.
   const hub = hello.kind === 'hub' && link.byCode;
-  group.describe(link, { name: cleanName(hello.device), version: theirs, hub, can: believe(hello.can, hub), code: hub ? codeOf(hello.code, link.id) : null });
+  group.describe(link, {
+    name: cleanName(hello.device), version: theirs, hub, can: believe(hello.can, hub), code: hub ? codeOf(hello.code, link.id) : null,
+    has: cleanParts(hello.has),
+  });
   if (link.via) chat.note(`${link.name} joined, added by ${link.via.name}`);
   else rememberPeer(link, hello);
   if (theirs !== VERSION && theirs !== 'dev' && VERSION !== 'dev') chat.note(`${group.size > 1 ? link.name : 'The other device'} runs pair2peer ${theirs}; this one runs ${VERSION}.`);
@@ -758,27 +787,6 @@ $('paste-form').addEventListener('submit', async event => {
   else if (result === 'own-code') setStatus("That's your own code. Paste the code from the other device.", 'warn', 4000);
   else if (result === 'duplicate') setStatus('You already used that code.', 'info', 3000);
 });
-
-const TABS = [['tab-chat', 'panel-chat'], ['tab-draw', 'panel-draw']];
-function selectTab(tabId, { focus = false } = {}) {
-  for (const [t, p] of TABS) {
-    const active = t === tabId;
-    $(t).setAttribute('aria-selected', String(active));
-    $(t).tabIndex = active ? 0 : -1;
-    $(p).hidden = !active;
-  }
-  if (focus) $(tabId).focus();
-}
-for (const [index, [tab]] of TABS.entries()) {
-  $(tab).tabIndex = index === 0 ? 0 : -1;
-  $(tab).addEventListener('click', () => selectTab(tab));
-  $(tab).addEventListener('keydown', e => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    e.preventDefault();
-    const next = (index + (e.key === 'ArrowRight' ? 1 : -1) + TABS.length) % TABS.length;
-    selectTab(TABS[next][0], { focus: true });
-  });
-}
 
 $('refresh-details').addEventListener('click', refreshDetails);
 $('details').addEventListener('toggle', () => { if ($('details').open) refreshDetails(); });
@@ -1054,7 +1062,10 @@ if (params.has('debug')) { $('debug').hidden = false; $('debug').open = true; $(
 const built = BUILD_DATE ? ` · built ${new Date(BUILD_DATE).toISOString().slice(0, 10)}` : '';
 $('version').textContent = `pair2peer ${VERSION} · ${COMMIT}${built}`;
 console.log(`pair2peer ${VERSION} (${COMMIT})${built}`);
-aboutDevice().then(device => console.log('Running on', describeDevice(device)));
+aboutDevice().then(device => {
+  console.log('Running on', describeDevice(device));
+  ourName = nameOfModel(device.model) ?? ourName;
+});
 
 // What an update would interrupt. Reports and open sheets count too: someone is reading or typing there.
 const busy = () => connected() || !!linkCode || knocked || testing || ['answered', 'connecting'].includes(session?.phase)
@@ -1090,6 +1101,7 @@ window.addEventListener('pageshow', e => {
 });
 
 document.addEventListener('visibilitychange', () => {
+  uses.setAway(document.hidden);
   if (document.visibilityState === 'visible') {
     keepAwake();
     lookNow();
@@ -1107,7 +1119,8 @@ window.pair2peer = {
   get phase() { return (session ?? group?.links[0]?.session)?.phase ?? null; },
   get role() { return (session ?? group?.links[0]?.session)?.role ?? null; },
   get connected() { return connected(); },
-  get members() { return group?.links.map(l => ({ name: l.name, fp: bytesToFp(l.fp), hub: l.hub, can: l.can, via: l.via?.name ?? null })) ?? []; },
+  get members() { return group?.links.map(l => ({ name: l.name, fp: bytesToFp(l.fp), hub: l.hub, can: l.can, has: l.has, via: l.via?.name ?? null })) ?? []; },
+  get lending() { return uses.lent.map(u => u.part); },
   get code() { return session?.code ?? null; },
   get codeText() { return session?.code ? codeToText(session.code) : null; },
   get strokeCount() { return board.strokeCount; },

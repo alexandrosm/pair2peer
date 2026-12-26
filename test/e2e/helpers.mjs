@@ -129,3 +129,50 @@ export const android17 = ({ keeps = false, allows = true, via = 'wifi' } = {}) =
     }, 300)) : real(url, options));
   }, keeps, allows, via);
 };
+
+// A phone with everything that others can use. What it was told to do ends up in window.did, since headless Chrome has
+// neither a light nor a voice. window.pcs has its connections, and loud(ms) resolves to how loud its speaker gets.
+export const phone = ({ model = 'Pixel 9', light = true, nfc = true } = {}) => async page => {
+  await page.setUserAgent({
+    userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36',
+    userAgentMetadata: { platform: 'Android', platformVersion: '16.0.0', architecture: '', model, mobile: true, brands: [], fullVersionList: [{ brand: 'Google Chrome', version: '159.0.8154.112' }] },
+  });
+  await page.evaluateOnNewDocument((light, nfc) => {
+    window.did = [];
+    window.pcs = [];
+    window.RTCPeerConnection = class extends RTCPeerConnection { constructor(...args) { super(...args); pcs.push(this); } };
+    const track = MediaStreamTrack.prototype, { getCapabilities, applyConstraints } = track;
+    track.getCapabilities = function () { return { ...getCapabilities.call(this), ...(light && this.kind === 'video' && { torch: true }) }; };
+    track.applyConstraints = function (wanted) {
+      const torch = wanted?.advanced?.[0]?.torch;
+      if (torch === undefined) return applyConstraints.call(this, wanted);
+      if (this.readyState !== 'live') return Promise.reject(new DOMException('it has ended', 'InvalidStateError'));
+      did.push(`light ${torch ? 'on' : 'off'}`);
+      return Promise.resolve();
+    };
+    const { getUserMedia } = MediaDevices.prototype;
+    window.tracks = [];
+    MediaDevices.prototype.getUserMedia = async function (wanted) {
+      const stream = await getUserMedia.call(this, wanted);
+      tracks.push(...stream.getTracks());
+      return stream;
+    };
+    const { connect } = AudioNode.prototype, ears = [];
+    AudioNode.prototype.connect = function (to, ...rest) {
+      if (to === this.context.destination) { const ear = this.context.createAnalyser(); connect.call(this, ear); ears.push(ear); }
+      return connect.call(this, to, ...rest);
+    };
+    window.loud = async ms => {
+      let most = 0;
+      for (const t0 = Date.now(); Date.now() - t0 < ms; await new Promise(r => setTimeout(r, 10))) {
+        for (const ear of ears) { const samples = new Float32Array(ear.fftSize); ear.getFloatTimeDomainData(samples); most = Math.max(most, ...samples.map(Math.abs)); }
+      }
+      return most;
+    };
+    navigator.vibrate = pattern => { did.push(`vibrate ${pattern}`); return true; };
+    speechSynthesis.speak = words => { if (words.text) { did.push(`say ${words.text} (${words.lang})`); setTimeout(() => words.onend?.({}), 200); } };
+    if (nfc) window.NDEFReader = class extends EventTarget {
+      async scan({ signal }) { window.tags = this; did.push('nfc on'); signal.addEventListener('abort', () => did.push('nfc off')); }
+    };
+  }, light, nfc);
+};

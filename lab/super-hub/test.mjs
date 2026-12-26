@@ -64,7 +64,7 @@ try {
         await scan(a);
         await members(1)(a);
         const before = hub.store.strokeCount;
-        await a.page.click('#tab-draw');
+        await a.page.click('#open-draw');
         const box = await (await a.page.$('#board')).boundingBox();
         await a.page.mouse.move(box.x + 20, box.y + 20);
         await a.page.mouse.down();

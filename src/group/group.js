@@ -82,7 +82,7 @@ export class Group extends EventTarget {
    */
   add({ fp, channel, close, pc = null, session = null, early = [], via = null, byCode = false }) {
     const id = toHex(fp);
-    const link = { id, fp, channel, close, pc, session, via, byCode, name: 'Device', hub: false, can: [], code: null, members: [], known: false };
+    const link = { id, fp, channel, close, pc, session, via, byCode, name: 'Device', hub: false, can: [], has: [], code: null, members: [], known: false };
     const old = this.#links.get(id);
     this.#links.set(id, link);        // first, so that closing the old one isn't taken for leaving
     old?.close();

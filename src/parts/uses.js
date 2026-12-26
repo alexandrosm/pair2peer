@@ -1,0 +1,259 @@
+// What connected devices are using of each other. One asks for a part (catalogue.js), someone has to allow it on
+// the other, and then orders, readings, sound and pictures go back and forth until either of them ends it.
+//
+// Messages, all with an `id` that the one who asks makes up:
+//
+//   use         { part }          may I?
+//   use-ok      { can }           yes, it's running. `can`: what is special about this one
+//   use-no      { why }           refused, silent, busy, missing, blocked or failed
+//   use-do      { … }             an order for the part: light on, buzz, say this (drivers.js)
+//   use-data    { … }             a reading from it, or { can }, or { away }: that phone is asleep or elsewhere
+//   use-media   { sdp } | { ice } both ways, to set up sound and picture (media.js)
+//   use-end     { why }           both ways
+//
+// Being allowed lasts until the two disconnect, or until whoever lends it presses Stop.
+
+import { PARTS, isPart } from './catalogue.js';
+import { MediaLink } from './media.js';
+
+const ASK_MS = 60000;            // how long someone has to answer
+const GRACE_MS = 30000;          // and how much longer the other side waits: the browser there may ask, too
+const PATIENCE = { refused: 3, asked: 10 };   // after so many in a row nobody is asked again, even if they took some back
+const PATIENCE_MS = 60000;       // until there has been peace for so long
+const MOST = 20;                 // uses by one device at a time. More than there are parts, so nobody needs them
+const WHY = ['refused', 'silent', 'busy', 'missing', 'blocked', 'failed'];
+
+const isId = id => typeof id === 'string' && id.length > 0 && id.length <= 40;
+const makeId = () => Array.from(crypto.getRandomValues(new Uint8Array(9)), b => b.toString(36).padStart(2, '0')).join('');
+
+/** Why a browser didn't start something, as the other side should hear it. */
+export const reasonFor = err => ({ NotAllowedError: 'blocked', SecurityError: 'blocked', NotFoundError: 'missing', OverconstrainedError: 'missing', NotSupportedError: 'missing' }[err?.name] ?? 'failed');
+
+/** One device using one part of another. Events: change, data { detail }, stream. */
+export class Use extends EventTarget {
+  state = 'asking';              // then 'live', and in the end 'ended'
+  /** Once ended: one of WHY, 'done', 'stopped' by whoever lends it, or 'gone' with the connection. */
+  why = null;
+  can = {};
+  stream = null;                 // what we get to hear or see
+  away = false;
+  /** On the device that lends: what its driver gave. */
+  driver = null;
+  media = null;
+  over = new AbortController();
+  #uses;
+
+  constructor(uses, { id, link, part, lent }) {
+    super();
+    this.#uses = uses;
+    Object.assign(this, { id, link, part, lent });
+  }
+
+  /** Tell the part to do something. */
+  act(order) { return this.state === 'live' && this.#uses.tell(this, 'use-do', order); }
+  /** Have them hear or see this MediaStream. Once: what it holds can change, not which one it is. */
+  play(stream) { if (this.state === 'live') this.#uses.mediaFor(this).send(stream); }
+  end(why) { this.#uses.end(this, why); }
+  emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
+}
+
+/** Events: change { detail: use }. */
+export class Uses extends EventTarget {
+  #o;
+  #all = new Map();              // link id and use id -> Use
+  #allowed = new Set();          // link id and part
+  #tried = new Map();            // link id -> { refused, asked, at } since the last time they were allowed something
+  #question = Promise.resolve(); // one at a time
+  #away = false;
+
+  /**
+   * @param {object} o
+   * @param {(msg, link) => boolean} o.send
+   * @param {(o: { link, part, start, signal }) => Promise<boolean>} o.confirm  asks the person here. It has
+   *   to call start() right in the tap that allows it, since browsers want a tap for some things. When
+   *   `signal` aborts, nobody needs the answer any more.
+   * @param {Record<string, Function>} o.drivers  the parts this device can lend (drivers.js)
+   * @param {(link) => object} [o.media]  options for sound and picture with that device (media.js)
+   */
+  constructor({ send, confirm, drivers, media = () => ({}) }) {
+    super();
+    this.#o = { send, confirm, drivers, media };
+  }
+
+  /** What others are using here. */
+  get lent() { return [...this.#all.values()].filter(u => u.lent && u.state === 'live'); }
+
+  /** Ask `link` for one of its parts. */
+  ask(link, part) {
+    const use = this.#add({ id: makeId(), link, part, lent: false });
+    use.timer = setTimeout(() => this.end(use, 'silent'), ASK_MS + GRACE_MS);
+    if (!this.tell(use, 'use', { part })) queueMicrotask(() => this.#finish(use, 'gone'));
+    return use;
+  }
+
+  /** A message from `link`. Returns whether it was one of ours. */
+  receive(link, msg) {
+    if (!/^use(-(ok|no|do|data|media|end))?$/.test(msg.type)) return false;
+    const { type, id, ...rest } = msg;
+    if (!isId(id)) return true;
+    const use = this.#all.get(`${link.id} ${id}`);
+    if (type === 'use') {
+      if (!use) this.#onAsk(link, id, rest.part).catch(err => console.warn('Lending failed:', err));
+    } else if (!use) { /* it's over */
+    } else if (type === 'use-end') this.#finish(use, use.lent ? 'done' : WHY.includes(rest.why) ? rest.why : 'stopped');
+    else if (type === 'use-media') {
+      if (use.state === 'live') this.mediaFor(use).receive(rest);
+    } else if (type === 'use-do') {
+      if (use.lent && use.state === 'live') this.#act(use, rest);
+    } else if (!use.lent) this.#onAnswer(use, type, rest);
+    return true;
+  }
+
+  tell(use, type, fields = {}) { return this.#o.send({ ...fields, type, id: use.id }, use.link); }
+
+  mediaFor(use) {
+    return use.media ??= new MediaLink({
+      ...this.#o.media(use.link),
+      signal: fields => this.tell(use, 'use-media', fields),
+      onStream: stream => {
+        use.stream = stream;
+        use.driver?.hear?.(stream);
+        use.emit('stream');
+      },
+      onState: state => {
+        if (state !== 'failed') return;
+        console.warn(`${use.part}: sound and picture don't get through`);
+        this.end(use, 'failed');
+      },
+    });
+  }
+
+  /** End it, here and there. 'stopped': whoever lends it wants that, so next time they are asked again. */
+  end(use, why = 'done') {
+    if (use.state === 'ended') return;
+    if (why === 'stopped') this.#allowed.delete(`${use.link.id} ${use.part}`);
+    this.tell(use, 'use-end', WHY.includes(why) ? { why } : {});
+    this.#finish(use, why);
+  }
+
+  /** The device with this id is gone. */
+  drop(id) {
+    for (const use of [...this.#all.values()]) if (use.link.id === id) this.#finish(use, 'gone');
+    for (const key of [...this.#allowed]) if (key.startsWith(`${id} `)) this.#allowed.delete(key);
+    this.#tried.delete(id);
+  }
+
+  /** This page went to the back or came to the front. On phones, cameras and readings stop in between. */
+  setAway(away) {
+    this.#away = away;
+    for (const use of this.#all.values()) {
+      if (!use.lent) continue;
+      this.tell(use, 'use-data', { away });
+      if (!away) Promise.resolve(use.driver?.back?.()).catch(err => this.end(use, reasonFor(err)));
+    }
+  }
+
+  // ---------- internals ----------
+
+  #add(o) {
+    const use = new Use(this, o);
+    this.#all.set(`${use.link.id} ${use.id}`, use);
+    return use;
+  }
+
+  #change(use, state = use.state) {
+    use.state = state;
+    use.emit('change');
+    this.dispatchEvent(new CustomEvent('change', { detail: use }));
+  }
+
+  #finish(use, why) {
+    if (use.state === 'ended') return;
+    clearTimeout(use.timer);
+    use.why = why;
+    use.media?.close();
+    try { use.driver?.stop?.(); } catch (err) { console.warn(`${use.part} did not stop:`, err); }
+    this.#all.delete(`${use.link.id} ${use.id}`);
+    this.#change(use, 'ended');
+    use.over.abort();
+  }
+
+  #onAnswer(use, type, { can, why, away, ...reading }) {
+    if (type === 'use-no') return this.#finish(use, WHY.includes(why) ? why : 'failed');
+    if (can && typeof can === 'object') use.can = can;
+    if (type === 'use-ok' && use.state === 'asking') {
+      clearTimeout(use.timer);
+      this.#change(use, 'live');
+    } else if (type === 'use-data') {
+      if (typeof away === 'boolean') use.away = away;
+      if (can || typeof away === 'boolean') this.#change(use);
+      else if (use.state === 'live') use.emit('data', reading);
+    }
+  }
+
+  async #act(use, order) {
+    try { await use.driver.act?.(order); } catch (err) { console.warn(`${use.part}:`, err?.name, err?.message); }
+  }
+
+  /** What is in use of the hardware that this part needs, if only one can use that. */
+  #rivals(part) {
+    const { takes } = PARTS[part];
+    return takes ? this.lent.filter(u => PARTS[u.part].takes === takes) : [];
+  }
+
+  async #onAsk(link, id, part) {
+    const no = why => this.#o.send({ type: 'use-no', id, why }, link);
+    if (!isPart(part) || !this.#o.drivers[part]) return no('missing');
+    if ([...this.#all.values()].filter(u => u.link.id === link.id).length >= MOST) return no('busy');
+    const use = this.#add({ id, link, part, lent: true });
+    const refuse = why => { if (use.state !== 'ended') { no(why); this.#finish(use, why); } };
+    const start = () => this.#start(use, refuse);
+
+    if (this.#rivals(part).some(u => u.link.id !== link.id)) return refuse('busy');
+    if (this.#allowed.has(`${link.id} ${part}`)) return start();
+    let tried = this.#tried.get(link.id);
+    if (!tried || Date.now() - tried.at > PATIENCE_MS) this.#tried.set(link.id, tried = { refused: 0, asked: 0 });
+    if (tried.refused >= PATIENCE.refused || tried.asked >= PATIENCE.asked) return refuse('refused');
+    tried.asked++;
+    tried.at = Date.now();
+
+    if (this.#away) this.tell(use, 'use-data', { away: true });
+    use.timer = setTimeout(() => refuse('silent'), ASK_MS);
+    const asked = this.#question.then(() => use.state !== 'ended' && this.#o.confirm({ link, part, start, signal: use.over.signal }));
+    this.#question = asked.catch(() => {});
+    if (await asked) this.#tried.delete(link.id);
+    else if (use.state !== 'ended') {
+      tried.refused++;
+      tried.at = Date.now();
+      refuse('refused');
+    }
+  }
+
+  // Runs in the tap that allows it, so the driver has to start before anything is waited for.
+  async #start(use, refuse) {
+    const { link, part } = use;
+    for (const other of this.#rivals(part)) {
+      if (other.link.id !== link.id) return refuse('busy');
+      this.end(other);           // they have gone on to something else
+    }
+    this.#allowed.add(`${link.id} ${part}`);
+    clearTimeout(use.timer);
+    try {
+      const driver = await this.#o.drivers[part]({
+        data: reading => { if (use.state === 'live') this.tell(use, 'use-data', reading); },
+        replace: track => use.media?.replace(track),
+        stop: why => this.end(use, why),
+      });
+      if (use.state === 'ended') return void driver.stop?.();
+      use.driver = driver;
+      this.tell(use, 'use-ok', { can: driver.can ?? {} });
+      this.#change(use, 'live');
+      if (driver.stream) this.mediaFor(use).send(driver.stream);
+    } catch (err) {
+      console.warn(`This device's ${part} did not start:`, err?.name, err?.message);
+      this.#allowed.delete(`${link.id} ${part}`);   // the browser may need another tap to ask again
+      if (use.state === 'live') this.end(use, reasonFor(err));
+      else refuse(reasonFor(err));
+    }
+  }
+}

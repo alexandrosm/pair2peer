@@ -3,6 +3,7 @@
 //
 //   npm run build && node lab/network/phones.mjs [scenario…]      SWAP=6000 between scans, SCANS=6, V=1 for logs
 //
+// CAMERA=1: once connected, each watches the other one's camera (src/parts/).
 // AGAIN=10: once connected, one of them closes the app and opens it again, ten times. Then they should
 // find each other without a scan (src/pairing/meet.js). KILL=5: the same, but its browser is killed
 // without a goodbye, and started again 2 seconds later.
@@ -133,6 +134,28 @@ i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netn
       console.log(`${done ? 'ok  ' : 'LOOP'} ${name}: ${done ? `connected ${((Date.now() - T0) / 1000).toFixed(1)} s after the first scan, ${story.length} scan${story.length > 1 ? 's' : ''}` : `${story.length} scans and no connection`}${why ? `. The app says: ${why}` : ''}\n       ${story.join(' | ')}\n       A says “${await a.evaluate(() => document.querySelector('#status').textContent)}”, B says “${await b.evaluate(() => document.querySelector('#status').textContent)}” ${size}`);
       // They introduce themselves first. Where packets get lost that takes a moment.
       const known = done && await Promise.all(phones.map(p => p.waitForFunction(() => pair2peer.peers.length > 0, { timeout: 15000 }))).then(() => true, () => console.log('       they did not get to know each other'));
+      if (known && process.env.CAMERA) {
+        const took = [];
+        for (const [user, owner] of [[a, b], [b, a]]) {
+          await user.waitForSelector('[data-app="camera"]');
+          await user.click('[data-app="camera"]');
+          await owner.waitForSelector('#lend[open] #lend-yes:not([disabled])', { timeout: 10000 });
+          const t = Date.now();
+          await owner.click('#lend-yes');
+          const seen = await user.waitForFunction(() => document.querySelector('.app-camera video')?.currentTime > 0, { timeout: 30000, polling: 20 }).catch(() => null);
+          took.push(seen ? `${Date.now() - t} ms after they allow it` : `NOT SEEN (${await user.$eval('.asking', el => el.textContent).catch(() => 'no picture')})`);
+          await sleep(3000);
+          const [frames, size] = await user.evaluate(async () => {
+            const v = document.querySelector('.app-camera video'), n = () => v?.getVideoPlaybackQuality().totalVideoFrames ?? 0, before = n();
+            await new Promise(r => setTimeout(r, 3000));
+            return [(n() - before) / 3, `${v?.videoWidth}x${v?.videoHeight}`];
+          });
+          took.push(`${frames.toFixed(0)} pictures a second, ${size}`);
+          await user.click('#app-back');
+          await owner.waitForFunction(() => !pair2peer.lending.length, { timeout: 10000 });
+        }
+        console.log(`       A sees B's camera ${took[0]}, ${took[1]}; B sees A's ${took[2]}, ${took[3]}`);
+      }
       if (known && process.env.AGAIN) {
         const url = `http://localhost:${PORT}/pair2peer/`, took = [];
         await sleep(500);

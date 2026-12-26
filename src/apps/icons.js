@@ -1,0 +1,24 @@
+// The icons of the launcher's apps: lines on a grid of 24, like the others in index.html.
+
+const LINES = {
+  camera: '<path d="M4 8h3.2L9 5h6l1.8 3H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.2" r="3.4"/>',
+  microphone: '<rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v4"/>',
+  speaker: '<path d="M3.5 9.5v5H7l5 4.5V5L7 9.5z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.3 6.5a8 8 0 0 1 0 11"/>',
+  screen: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M9.5 8h5M9.5 12h5M9.5 16h2"/>',
+  flashlight: '<path d="M7 3h10v4l-2.5 3.5V21h-5V10.5L7 7zM7 7h10M12 13.5v2"/>',
+  vibration: '<rect x="8" y="4" width="8" height="16" rx="2"/><path d="M4.5 8.5v7M1.5 10.5v3M19.5 8.5v7M22.5 10.5v3"/>',
+  motion: '<rect x="8.5" y="6.5" width="7" height="11" rx="1.5" transform="rotate(28 12 12)"/><path d="M3 10a9.2 9.2 0 0 1 7.5-7.1L8.2 1M21 14a9.2 9.2 0 0 1-7.5 7.1l2.3 1.9"/>',
+  location: '<path d="M12 21.5s7-6.3 7-11.7a7 7 0 1 0-14 0c0 5.4 7 11.7 7 11.7z"/><circle cx="12" cy="9.8" r="2.5"/>',
+  scanner: '<path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M3 12h18"/>',
+  nfc: '<path d="M6 9a6 6 0 0 1 0 6M10.5 6.5a11 11 0 0 1 0 11M15 4a16 16 0 0 1 0 16"/>',
+  chat: '<path d="M4 4.5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8l-5 4v-4H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/>',
+  draw: '<path d="m4 20 1-4.2L16.2 4.6a2.2 2.2 0 0 1 3.2 3.2L8.2 19zM14 6.8 17.2 10"/>',
+  back: '<path d="m15 5-7 7 7 7"/>',
+  turn: '<path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/><circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3M6 2l3 3-3 3"/>',
+};
+
+export function icon(name, size = 24) {
+  const holder = document.createElement('template');
+  holder.innerHTML = `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${LINES[name]}</svg>`;
+  return holder.content.firstChild;
+}

@@ -15,6 +15,9 @@ Where pair2peer is, and the order of the next steps. The why is in [design.md](d
   permission; one rule covers every case (whoever scans a code replies to it); remembered devices reconnect with
   one scan in total ([protocol 1](protocol.md#1-pairing-flow)); `npm run serve` hands out the app
   without internet.
+- Connected devices use each other's camera, microphone, speaker, screen, light, vibration, sensors, location, scanner
+  and NFC reader from a small launcher, each once its holder has allowed it ([protocol
+  5.3](protocol.md#53-using-each-others-parts)). To be tried on real phones, iPhones above all.
 - Experiments ship on master behind flags (now: `group`, [groups and phones as
   hubs](design.md#phones-as-hubs)), and the browser report (`?test`)
   checks any browser from the live site.
@@ -96,8 +99,8 @@ router's internet connection unplugged.
 
 - The `plan` API: `env.probe()` reports what this device and network allow, `plan.evaluate()` says
   what each rung would need, and the app decides.
-- `media` and `capabilities` for unattended devices (old phones as cameras and sensors), with
-  store-and-forward through the hub.
+- The parts of unattended devices (old phones as cameras and sensors): permission that lasts, and store-and-forward
+  through the hub.
 - `reach`: IPv6 pinholes, UPnP/NAT-PMP/PCP mappings, a self-hosted relay, signed address records
   (public Nostr relays or trackers can hold them, as Trystero shows).
 - Long-lived unattended peers that dial out to the hub and survive restarts.

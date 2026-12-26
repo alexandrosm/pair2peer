@@ -1,0 +1,413 @@
+// Using the other phone's camera and the like, from the launcher on: someone asks, someone allows it, it works, and
+// it's over when either wants that. The phones are two contexts of one headless Chrome, with its make-believe camera
+// (green, with a clock) and microphone (a beep every half second), and stand-ins for what it hasn't got.
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { startServer, launchBrowser, openApp, phone, sleep } from './helpers.mjs';
+import { qrPixels } from '../../src/qr/render.js';
+
+const ALL = ['camera', 'microphone', 'speaker', 'screen', 'flashlight', 'vibration', 'motion', 'location', 'scanner', 'nfc'];
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p2p-parts-'));
+let server, browser;
+before(async () => { server = await startServer(); browser = await launchBrowser(); });
+after(async () => { await browser?.close(); await server?.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+const waitFor = (d, fn, arg, timeout = 10000) => d.page.waitForFunction(fn, { timeout, polling: 50 }, arg);
+const text = (d, selector) => d.page.$eval(selector, el => el.textContent.trim());
+const lending = d => d.page.evaluate(() => pair2peer.lending);
+const loud = (d, ms = 1200) => d.page.evaluate(ms => window.loud(ms), ms);
+const did = d => d.page.evaluate(() => did.filter(what => !/^vibrate (40|60)/.test(what)));   // not what the app does by itself
+
+async function open(as = phone(), where = browser) {
+  const d = await openApp(where, server.url, { as, viewport: { width: 390, height: 780, isMobile: true, hasTouch: true } });
+  await d.context.overridePermissions(server.url, ['geolocation', 'clipboard-read', 'clipboard-write', 'accelerometer', 'gyroscope', 'magnetometer', 'camera', 'microphone']);
+  return d;
+}
+
+async function connect(a, b) {
+  await b.page.evaluate(code => pair2peer.accept(code), await a.page.evaluate(() => Array.from(pair2peer.code)));
+  for (const d of [a, b]) await waitFor(d, () => pair2peer.connected && pair2peer.members[0].has.length > 0, null, 20000);
+  // The app lets a question stand for a moment before a tap counts, so nobody allows something by accident.
+  for (const d of [a, b]) d.allow = async () => {
+    await d.page.waitForSelector('#lend[open] #lend-yes:not([disabled])');
+    await d.page.click('#lend-yes');
+  };
+}
+
+async function pair(first = phone(), second = phone({ model: 'SM-S921B' })) {
+  const [a, b] = [await open(first), await open(second)];
+  await connect(a, b);
+  return [a, b];
+}
+const leave = (...all) => Promise.all(all.map(d => d.context.close()));
+
+const start = (d, part) => d.page.click(`[data-app="${part}"]`);
+async function use(b, a, part) {
+  await start(b, part);
+  await a.allow();
+  await b.page.waitForSelector(`.app-${part}`);
+}
+async function home(d) {
+  await d.page.goBack();       // the phone's Back button
+  await waitFor(d, () => !document.querySelector('#home').hidden);
+}
+
+test('each phone shows what the other one has', async () => {
+  const [a, b] = await pair();
+  const tiles = d => d.page.$$eval('.tile', all => all.map(el => el.dataset.app));
+  assert.deepEqual(await tiles(a), ALL);
+  assert.deepEqual(await tiles(b), ALL);
+  assert.equal(await text(a, '#connected-title'), 'Connected to Samsung phone');
+  assert.equal(await text(b, '#connected-title'), 'Connected to Pixel 9');
+  await leave(a, b);
+
+  const [computer, mine] = await pair(null, phone());
+  assert.deepEqual(await tiles(mine), ['camera', 'microphone', 'speaker', 'screen', 'location', 'scanner'], 'a computer has less');
+  await start(mine, 'camera');
+  await computer.page.waitForSelector('#lend[open]');
+  assert.match(await text(computer, '#lend-title'), /^Let the Pixel 9 use this computer's camera\?$/);
+  await leave(computer, mine);
+});
+
+test('the camera: a live picture, its light, the other camera, a photo', async () => {
+  const [a, b] = await pair();
+  await start(b, 'camera');
+  await a.page.waitForSelector('#lend[open]');
+  assert.equal(await text(a, '#lend-title'), 'Let the Samsung phone use this phone\'s camera?');
+  assert.match(await text(b, '.asking'), /allow it on the Pixel 9/);
+  assert.equal(await a.page.evaluate(() => tracks.filter(t => t.readyState === 'live').length), 0, 'nothing runs before someone allows it');
+  await a.page.click('#lend-yes');
+  assert.ok(await a.page.$('#lend[open]'), 'a tap that comes too soon doesn\'t count');
+  await a.allow();
+
+  const green = () => { const v = document.querySelector('.app-camera video'); if (!v?.videoWidth) return false;
+    const c = document.createElement('canvas').getContext('2d'); c.drawImage(v, 0, 0, 100, 100); const [r, g, b] = c.getImageData(30, 30, 1, 1).data; return g > 90 && r < 60 && b < 60; };
+  await waitFor(b, green);
+  assert.deepEqual(await lending(a), ['camera']);
+  assert.match(await text(a, '#lending'), /The Samsung phone uses this phone's camera/);
+  await waitFor(a, () => document.querySelector('#lending video').videoWidth > 0);
+
+  await waitFor(b, () => !document.querySelector('[aria-label="Light"]').hidden);
+  await b.page.click('[aria-label="Light"]');
+  await waitFor(b, () => document.querySelector('[aria-label="Light"]').getAttribute('aria-pressed') === 'true');
+  await b.page.click('[aria-label="Light"]');
+  await waitFor(b, () => document.querySelector('[aria-label="Light"]').getAttribute('aria-pressed') === 'false');
+  assert.deepEqual(await did(a), ['light on', 'light off']);
+
+  await b.page.click('.app [aria-label="Switch camera"]');
+  await waitFor(a, () => tracks.length >= 2 && tracks.filter(t => t.readyState === 'live').length === 1);
+  await sleep(500);
+  const before = await b.page.evaluate(() => document.querySelector('.app-camera video').getVideoPlaybackQuality().totalVideoFrames);
+  await waitFor(b, n => document.querySelector('.app-camera video').getVideoPlaybackQuality().totalVideoFrames > n + 5, before);
+
+  await b.page.evaluate(() => { HTMLAnchorElement.prototype.click = async function () { window.saved = { name: this.download, size: (await (await fetch(this.href)).blob()).size }; }; });
+  await b.page.click('[aria-label="Take a photo"]');
+  await waitFor(b, () => window.saved?.size > 5000);
+  assert.match(await b.page.evaluate(() => saved.name), /^photo-\d{14}\.jpg$/);
+
+  await home(b);
+  await waitFor(a, () => !pair2peer.lending.length && document.querySelector('#lending').hidden);
+  assert.equal(await a.page.evaluate(() => tracks.filter(t => t.readyState === 'live').length), 0, 'the camera is off again');
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await leave(a, b);
+});
+
+test('the microphone: shown first, heard only when asked for', async () => {
+  const [a, b] = await pair();
+  await use(b, a, 'microphone');
+  const height = () => Math.max(...[...document.querySelectorAll('.wave i')].map(i => Number(/scaleY\((.+)\)/.exec(i.style.transform)?.[1] ?? 0)));
+  await waitFor(b, `(${height})() > 0.4`);
+  assert.equal(await text(b, '.app .wide'), 'Listen');
+  assert.equal(await loud(b), 0);
+  await b.page.click('.app .wide');
+  assert.equal(await text(b, '.app .wide'), 'Stop listening');
+  assert.ok(await loud(b) > 0.1);
+  await b.page.click('.app .wide');
+  await sleep(100);
+  assert.equal(await loud(b), 0);
+  await home(b);
+
+  // Phones too close together: it hears itself, and that gets louder and louder.
+  await a.page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => {
+    const ctx = new AudioContext(), howl = ctx.createOscillator(), out = ctx.createMediaStreamDestination();
+    howl.frequency.value = 2600;
+    howl.connect(out);
+    howl.start();
+    return out.stream;
+  }; });
+  await start(b, 'microphone');
+  await b.page.waitForSelector('.app .wide:not([disabled])');
+  await b.page.click('.app .wide');
+  await waitFor(b, () => /It squealed, so the sound is off/.test(document.querySelector('.app .hint').textContent), null, 4000);
+  assert.equal(await text(b, '.app .wide'), 'Listen');
+  await sleep(100);
+  assert.equal(await loud(b, 300), 0);
+  await leave(a, b);
+});
+
+test('the speaker: words, talking, and a file', async () => {
+  const [a, b] = await pair();
+  await use(b, a, 'speaker');
+  await b.page.type('.app input:not([type=file])', 'Dinner is ready');
+  await b.page.keyboard.press('Enter');
+  await waitFor(a, () => did.includes('say Dinner is ready (en-US)'));
+
+  assert.equal(await loud(a), 0);
+  const box = await (await b.page.$('.app .hold')).boundingBox();
+  await b.page.mouse.move(box.x + 50, box.y + 50);
+  await b.page.mouse.down();
+  await waitFor(b, () => /They hear you|Now hold it down/.test(document.querySelector('.app .hint').textContent));
+  if (/Now/.test(await text(b, '.app .hint'))) {   // it took long, so it might have been a person allowing it
+    await b.page.mouse.up();
+    await b.page.mouse.down();
+  }
+  await waitFor(b, () => /They hear you at the Pixel 9/.test(document.querySelector('.app .hint').textContent));
+  await sleep(1500);
+  assert.ok(await loud(a) > 0.1, 'they hear me while I hold it');
+  await b.page.mouse.up();
+  await sleep(700);
+  assert.ok(await loud(a) < 0.01, 'and not when I let go');
+
+  // A second of a tone.
+  const wav = Buffer.alloc(44 + 16000), rate = 8000;
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + 16000, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(16000, 40);
+  for (let i = 0; i < 8000; i++) wav.writeInt16LE(Math.round(12000 * Math.sin(i * 2 * Math.PI * 440 / rate)), 44 + 2 * i);
+  fs.writeFileSync(path.join(dir, 'tone.wav'), wav);
+  await (await b.page.$('.app input[type=file]')).uploadFile(path.join(dir, 'tone.wav'));
+  await waitFor(b, () => /Playing tone\.wav/.test(document.querySelector('.app .hint').textContent));
+  assert.ok(await loud(a) > 0.1, 'the file plays there');
+  await waitFor(b, () => document.querySelector('.app .hint').textContent === '');
+
+  await sleep(500);
+  const [bell] = await b.page.$$('.app .keys button');
+  await bell.click();
+  assert.ok(await loud(a) > 0.3, 'it rings');
+  assert.equal(await bell.evaluate(el => el.textContent), 'Stop ringing');
+  await bell.click();
+  await waitFor(b, () => document.querySelector('.app .keys button').textContent === 'Ring');
+  assert.ok(await loud(a) < 0.01);
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await leave(a, b);
+});
+
+test('the screen: words, a colour and a picture, until whoever holds it stops that', async () => {
+  const [a, b] = await pair();
+  await use(b, a, 'screen');
+  await b.page.type('.app input:not([type=file])', 'Dinner is ready');
+  await b.page.keyboard.press('Enter');
+  await waitFor(a, () => document.querySelector('.cover p')?.textContent === 'Dinner is ready' && !document.querySelector('.cover').hidden);
+  const fits = await a.page.evaluate(() => { const p = document.querySelector('.cover p'); return [p.scrollWidth <= innerWidth && p.scrollHeight <= innerHeight, parseFloat(p.style.fontSize)]; });
+  assert.ok(fits[0] && fits[1] > 60, `it fills the screen (${fits})`);
+  await b.page.click('.app [data-color="#ffc83d"]');
+  await waitFor(a, () => getComputedStyle(document.querySelector('.cover')).backgroundColor === 'rgb(255, 200, 61)');
+
+  // A photo from a phone is far too big for one message.
+  const photo = await b.page.evaluate(async () => {
+    const c = Object.assign(document.createElement('canvas'), { width: 4000, height: 3000 }), pen = c.getContext('2d');
+    for (let i = 0; i < 20000; i++) { pen.fillStyle = `hsl(${i * 7} 80% 50%)`; pen.fillRect(i * 37 % 4000, i * 53 % 3000, 60, 45); }
+    return c.toDataURL('image/jpeg', 0.95).split(',')[1];
+  });
+  assert.ok(photo.length > 1e6);
+  fs.writeFileSync(path.join(dir, 'photo.jpg'), Buffer.from(photo, 'base64'));
+  await (await b.page.$('.app input[type=file]')).uploadFile(path.join(dir, 'photo.jpg'));
+  await waitFor(a, () => document.querySelector('.cover img').naturalWidth > 500 && !document.querySelector('.cover img').hidden, null, 20000);
+
+  await a.page.click('.cover button');
+  await waitFor(b, () => /They stopped it on the Pixel 9/.test(document.querySelector('.asking')?.textContent));
+  assert.equal(await a.page.$('.cover'), null);
+  await b.page.click('.asking button');
+  await a.page.waitForSelector('#lend[open]');      // after Stop they are asked again
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await leave(a, b);
+});
+
+test('a phone as a screen for a computer', async () => {
+  const [a, b] = await pair(phone(), null);
+  await use(b, a, 'screen');
+  const [mine] = await b.page.$$('.app .keys button:nth-of-type(2)');
+  assert.equal(await mine.evaluate(el => el.textContent), 'My screen');
+  const live = () => { const v = document.querySelector('.cover video'); return !v.hidden && !document.querySelector('.cover').hidden && v.videoWidth > 0; };
+  for (let i = 0; i < 2; i++) {
+    await mine.click();
+    await waitFor(a, live);
+    const at = await a.page.evaluate(() => document.querySelector('.cover video').currentTime);
+    await waitFor(a, t => document.querySelector('.cover video').currentTime > t + 0.2, at);
+    assert.equal(await mine.evaluate(el => el.textContent), 'Stop my screen');
+    await mine.click();
+    await waitFor(a, () => document.querySelector('.cover').hidden);
+    assert.equal(await mine.evaluate(el => el.textContent), 'My screen');
+  }
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await leave(a, b);
+});
+
+test('the flashlight and the vibration end with the app', async () => {
+  const [a, b] = await pair();
+  await use(b, a, 'flashlight');
+  await b.page.click('.lamp');
+  await waitFor(b, () => document.querySelector('.lamp').getAttribute('aria-pressed') === 'true');
+  await b.page.click('.app .keys button');
+  await waitFor(a, () => did.length > 12);
+  await home(b);
+  await waitFor(a, () => !pair2peer.lending.length);
+  await sleep(300);
+  const after = (await did(a)).length;
+  await sleep(900);
+  assert.equal((await did(a)).length, after, 'no more signals');
+  assert.equal(await a.page.evaluate(() => tracks.filter(t => t.readyState === 'live').length), 0);
+
+  await use(b, a, 'vibration');
+  await a.page.evaluate(() => { did.length = 0; });
+  const box = await (await b.page.$('.app .hold')).boundingBox();
+  await b.page.mouse.move(box.x + 50, box.y + 50);
+  await b.page.mouse.down();
+  await waitFor(a, () => did.at(-1) === 'vibrate 3000');
+  await b.page.mouse.up();
+  await waitFor(a, () => did.at(-1) === 'vibrate 0');
+  await b.page.click('.app .keys button');
+  await waitFor(a, () => did.at(-1) === 'vibrate 120');
+  await leave(a, b);
+});
+
+test('motion, location and tags', async () => {
+  const [a, b] = await pair();
+  await use(b, a, 'motion');
+  const cdp = await a.page.createCDPSession();
+  const turn = () => b.page.$eval('.twin', el => el.style.transform);
+  await cdp.send('DeviceOrientation.setDeviceOrientationOverride', { alpha: 10, beta: 0, gamma: 0 });
+  await waitFor(b, () => /rotateZ\(0deg\) rotateX\(0deg\) rotateY\(0deg\)/.test(document.querySelector('.twin').style.transform));
+  await cdp.send('DeviceOrientation.setDeviceOrientationOverride', { alpha: 40, beta: 30, gamma: -20 });
+  await waitFor(b, () => /rotateZ\(-30deg\) rotateX\(-30deg\) rotateY\(-20deg\)/.test(document.querySelector('.twin').style.transform)).catch(async () => assert.fail(await turn()));
+  await home(b);
+
+  await a.page.setGeolocation({ latitude: 37.9715, longitude: 23.7257, accuracy: 12 });
+  await use(b, a, 'location');
+  await waitFor(b, () => document.querySelector('.figures').textContent === '37.97150, 23.72570');
+  assert.match(await text(b, '.app .hint'), /^Within 12 m/);
+  assert.match(await b.page.$eval('.app a.button', el => el.href), /^https:\/\/www\.openstreetmap\.org\/\?mlat=37\.97150&mlon=23\.72570/);
+  await home(b);
+
+  await use(b, a, 'nfc');
+  await a.page.evaluate(() => {
+    const data = t => new DataView(new TextEncoder().encode(t).buffer);
+    tags.dispatchEvent(Object.assign(new Event('reading'), { serialNumber: '04:a2', message: { records: [{ recordType: 'text', encoding: 'utf-8', data: data('Front door') }, { recordType: 'url', data: data('https://example.org/12') }] } }));
+  });
+  await waitFor(b, () => document.querySelector('.finds p')?.textContent === 'Front door\nhttps://example.org/12');
+  await home(b);
+  await waitFor(a, () => did.at(-1) === 'nfc off');
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await leave(a, b);
+});
+
+test('the scanner sends what a code says, not the picture', async () => {
+  const says = 'https://example.org/menu?table=7';
+  const W = 640, H = 480, img = qrPixels(new TextEncoder().encode(says), { scale: 8, pad: 4 }), Y = Buffer.alloc(W * H, 170);
+  const ox = (W - img.width) >> 1, oy = (H - img.height) >> 1;
+  for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) Y[(oy + y) * W + ox + x] = img.data[(y * img.width + x) * 4];
+  const frame = Buffer.concat([Buffer.from('FRAME\n'), Y, Buffer.alloc(W * H / 2, 128)]), file = path.join(dir, 'menu.y4m');
+  fs.writeFileSync(file, Buffer.concat([Buffer.from(`YUV4MPEG2 W${W} H${H} F15:1 Ip A1:1 C420jpeg\n`), frame, frame]));
+  const looking = await launchBrowser([`--use-file-for-fake-video-capture=${file}`]);
+  try {
+    const [a, b] = [await open(phone(), looking), await open()];
+    await connect(a, b);
+    await use(b, a, 'scanner');
+    await waitFor(b, () => document.querySelector('.finds p')?.textContent === 'https://example.org/menu?table=7');
+    assert.equal(await b.page.$eval('.finds a', el => el.href), says);
+    await sleep(3500);
+    assert.equal(await b.page.$$eval('.finds li', all => all.length), 1, 'once, although the camera keeps seeing it');
+    assert.equal(await b.page.evaluate(() => pcs.filter(pc => pc.getReceivers().some(r => r.track.kind === 'video')).length), 0, 'no picture gets sent');
+    await leave(a, b);
+  } finally { await looking.close(); }
+});
+
+test('no is an answer, and after three of them nobody is asked for a while', async () => {
+  const [a, b] = await pair();
+  await start(b, 'location');
+  for (let i = 0; i < 3; i++) {
+    await a.page.waitForSelector('#lend[open]');
+    await a.page.click('#lend-no');
+    await waitFor(b, () => /They said “Not now” on the Pixel 9/.test(document.querySelector('.asking')?.textContent));
+    await b.page.click('.asking button');
+  }
+  await sleep(500);
+  assert.equal(await a.page.$('#lend[open]'), null);
+  assert.match(await text(b, '.asking'), /Not now/);
+
+  // The other way round it still goes. And allowed once is allowed until they disconnect.
+  await start(a, 'vibration');
+  await b.allow();
+  await a.page.waitForSelector('.app-vibration');
+  await home(a);
+  await start(a, 'vibration');
+  await a.page.waitForSelector('.app-vibration');
+  assert.equal(await b.page.$('#lend[open]'), null);
+  await leave(a, b);
+});
+
+test('a question goes away with whoever asked, and everything ends with the connection', async () => {
+  const [a, b] = await pair();
+  await start(b, 'camera');
+  await a.page.waitForSelector('#lend[open]');
+  await home(b);
+  await waitFor(a, () => !document.querySelector('#lend').open);
+
+  // One question right after the other: the end of the first isn't an answer to the second.
+  for (const part of ['vibration', 'location', 'microphone']) {
+    await b.page.evaluate(p => document.querySelector(`[data-app="${p}"]`).click(), part);
+    await a.page.waitForSelector('#lend[open]');
+    if (part !== 'microphone') await b.page.evaluate(() => history.back());
+    await waitFor(b, part !== 'microphone' ? () => !document.querySelector('#home').hidden : () => true);
+  }
+  await waitFor(a, () => /microphone/.test(document.querySelector('#lend-title').textContent));
+  await sleep(300);
+  assert.match(await text(b, '.asking'), /allow it on the Pixel 9/);
+  await a.allow();
+  await b.page.waitForSelector('.app-microphone');
+  await home(b);
+
+  await use(b, a, 'camera');
+  await waitFor(b, () => document.querySelector('.app-camera video')?.videoWidth > 0);
+  await a.page.click('#disconnect');
+  for (const d of [a, b]) await waitFor(d, () => !pair2peer.connected && !document.querySelector('#view-pair').hidden && document.querySelector('#lending').hidden);
+  assert.equal(await b.page.$('.app'), null);
+  await sleep(300);
+  assert.equal(await b.page.evaluate(() => history.state), null, 'and Back has nothing to close any more');
+
+  await connect(a, b);         // a new connection starts from nothing
+  await start(b, 'camera');
+  await a.page.waitForSelector('#lend[open]');
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await leave(a, b);
+});
+
+test('the other side hears why nothing happens', async () => {
+  const [a, b] = await pair(phone({ light: false }));
+  await use(b, a, 'flashlight').catch(() => {});
+  await waitFor(b, () => /That phone has no flashlight/.test(document.querySelector('.asking')?.textContent));
+  await home(b);
+
+  await a.page.evaluate(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('no', 'NotAllowedError')); });
+  await start(b, 'camera');
+  await a.allow();
+  await waitFor(b, () => /The browser on the Pixel 9 doesn't let this page use it/.test(document.querySelector('.asking')?.textContent));
+  await home(b);
+
+  // Their phone goes to sleep.
+  await use(b, a, 'vibration');
+  const hide = hidden => a.page.evaluate(h => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: h });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: h ? 'hidden' : 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  await hide(true);
+  await waitFor(b, () => /The Pixel 9 is asleep/.test([...document.querySelectorAll('#app-body .notice')].find(n => !n.hidden)?.textContent));
+  await hide(false);
+  await waitFor(b, () => [...document.querySelectorAll('#app-body .notice')].every(n => n.hidden));
+  await leave(a, b);
+});

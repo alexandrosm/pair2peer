@@ -144,3 +144,9 @@ export function deviceName(nav = navigator) {
   if (/Windows/.test(ua)) return 'Windows PC';
   return /Linux/.test(ua) ? 'Linux computer' : 'Device';
 }
+
+/** The name of an Android phone by its model, if that is one people know: "Pixel 9", but not "SM-S921B". */
+export function nameOfModel(model) {
+  if (/^SM-/.test(model ?? '')) return /^SM-[TXP]/.test(model) ? 'Samsung tablet' : 'Samsung phone';
+  return /^(Pixel|moto|motorola|OnePlus|Nokia|Xperia|Redmi|POCO|Galaxy|HUAWEI|HONOR|Nothing|Fairphone)\b/i.test(model ?? '') ? model : null;
+}
