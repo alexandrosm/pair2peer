@@ -183,8 +183,7 @@ alone. Seven doors would take 63 sockets, but the code would grow by more than t
   `knck`. Under Chrome's ban on changing credentials Chrome can't, so scanning a Firefox code with
   Chrome will then take the second scan again, which the screen asks for right away. All other pairs
   keep one, including Firefox scanning Chrome. Firefox answers callers it doesn't expect, but no
-  statistic or event tells the page. A way around that works in the lab, not yet in the app:
-  [rolling names](../lab/names/README.md). A hub still makes it one step.
+  statistic or event tells the page. *Rolling names*, below, are a way around that. A hub still makes it one step.
 - Checks that reach a Firefox offer before the reply does slow it down for seconds, so the scanner
   connects 0.3 s after knocking.
 - Firefox doesn't tell a page the SHA-1 of its own certificate. The page connects to itself and reads
@@ -217,6 +216,40 @@ a slow phone, drawing takes longer than sending.
 Lost knocks need no error correction. On a Wi-Fi that loses 20% of all packets, all of them had
 arrived within 0.3 s, because browsers repeat their checks; what takes time there is the encryption
 handshake (`lab/network`).
+
+**Rolling names.** An experiment, off unless `?flags=names` is on at both ends: one scan to Firefox from a
+Chrome that can't choose its credentials ([`src/pairing/names.js`](../src/pairing/names.js)). Chrome's ufrags
+are then 24 random bits. But a page may have as many made as it likes, and Firefox answers anyone who has
+the code's password, expected or not. So:
+
+1. Firefox opens three more connections, the *desk*, with the credentials in the code. Their ports come
+   after those of the doors in the code. They don't expect anyone yet.
+2. It also keeps some 300 more sockets open and expects at each the ufrag that *spells its port*: the port
+   minus 32768 as 24 bits, in base64, so `AAAA` is 32768 and `AH//` is 65535. One ufrag in 512 spells a
+   port. Firefox closes these sockets after 5 seconds, so it keeps opening new ones.
+3. While the person aims, Chrome rolls ufrags and keeps up to 300 that spell a port. `createAnswer()` to
+   an offer with eight audio sections makes eight at once, and as long as the answer isn't applied it takes no
+   sockets. The first good one gets 188 sockets, the *set*.
+4. After the scan the set knocks the long message at the desk, as above. The sockets that have nothing to say
+   call the ports that the other ufrags spell. When one gets an answer, that port is open.
+5. Under the ufrag that is expected there, 40 sockets knock a 4-byte word at it: the port that the ufrag of the
+   set spells, and the first 2 bytes of its SHA-256.
+6. Now Firefox expects the set at the desk. It has kept the calls from before, so the page hears the reply
+   within milliseconds.
+
+Two things that would cost seconds otherwise:
+
+- *Who leads.* In ICE the side with the first offer does. Firefox has to make one, since it must know its
+  ports before it can say whom it expects. If Chrome makes one as well, Firefox turns its calls away every
+  other time and hears them 2 seconds later. So Chrome's connections first answer an offer from nobody.
+- *Who starts the encryption.* The side that scans, normally. But a handshake that arrives before the reply
+  does is repeated after 50, 150, 350, 750 and 1,550 ms. That is why a scanner otherwise doesn't call a Firefox
+  offer for 0.3 s. A reply that names the first port of the desk as its offer (see *offer id* in 2) comes from someone who has been
+  there, and leaves the start to Firefox (`a=setup:passive`).
+
+If it doesn't get through, the second scan works as always. The code grows from 65 to 85 bytes with one address and stays at
+QR version 6. Measured with both browsers on one computer with 2 cores: see [lab/names](../lab/names/README.md). Not yet
+measured on phones. Chrome's new rule leaves *meeting again* (1.4) without a way to work; this doesn't change that.
 
 **Face to face doesn't need any of this.** With both front cameras on, two phones held screen to
 screen scan each other: the second scan happens by itself, in every browser, and whichever way gets

@@ -25,8 +25,6 @@ async function invite(host) {
 async function join(host, guest) {
   if (await host.page.evaluate(() => pair2peer.connected)) await invite(host);
   assert.equal(await guest.page.evaluate(c => pair2peer.accept(c), await code(host)), 'answered');
-  // iPhones can't knock, so there the host scans back.
-  if (await guest.page.evaluate(() => /iPhone/.test(navigator.userAgent))) await host.page.evaluate(c => pair2peer.accept(c), await code(guest));
 }
 
 test('one scan each, and four devices are all linked, chat and draw together', async () => {

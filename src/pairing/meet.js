@@ -110,12 +110,27 @@ const BIG = 64 * 2 ** 20;     // never written to, so it takes no memory
 let remaining = 0;
 const collected = new FinalizationRegistry(() => { remaining--; });
 
+/** Count `pc`, for as long as Chrome does. */
+export function counted(pc) {
+  remaining++;
+  collected.register(pc);
+  return pc;
+}
+
+/** Closing hundreds takes a while, so other things come first. */
+export async function closeAll(pcs) {
+  for (const pc of pcs) {
+    pc?.close();
+    await new Promise(r => setTimeout(r));
+  }
+}
+
 /** Resolves to whether there's room for `count` more, after making some if need be. */
-export async function roomFor(count) {
-  if (remaining + count <= MOST || !/Chrom(e|ium)\//.test(navigator.userAgent)) return true;
+export async function roomFor(count, most = MOST) {
+  if (remaining + count <= most || !/Chrom(e|ium)\//.test(navigator.userAgent)) return true;
   try { if (!new ArrayBuffer(BIG).byteLength) return false; } catch { /* then wait and see */ }
-  for (let i = 0; i < 20 && remaining + count > MOST; i++) await new Promise(r => setTimeout(r, 50));
-  return remaining + count <= MOST;
+  for (let i = 0; i < 20 && remaining + count > most; i++) await new Promise(r => setTimeout(r, 50));
+  return remaining + count <= most;
 }
 
 // ---------- connections that wait or call ----------
@@ -125,9 +140,7 @@ export const portsOf = pc => parseSDP(pc.localDescription.sdp).cands.filter(c =>
 
 // A connection-to-be: { pc, channel, early, listen }, early being what arrives before anyone listens.
 function newSocket(config) {
-  const pc = new RTCPeerConnection(config);
-  remaining++;
-  collected.register(pc);
+  const pc = counted(new RTCPeerConnection(config));
   const channel = pc.createDataChannel('pair2peer', { negotiated: true, id: 0 });   // both ends know of it
   const early = [];
   const keep = e => early.push(e.data);

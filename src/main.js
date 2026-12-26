@@ -247,7 +247,7 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
   known = await identity;
   if (gen !== generation) return;
   knocked = false;
-  const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), friends, knock: !settings.bothScan, scanning: useCamera, faceToFace });
+  const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), friends, knock: !settings.bothScan, scanning: useCamera, faceToFace, names: flags.has('names') });
   answerDoor();   // this one does, so nobody else has to
   s.addEventListener('code', e => {
     if (s !== session) return;

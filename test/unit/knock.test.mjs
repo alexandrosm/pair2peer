@@ -104,6 +104,7 @@ test('with mobile data on, every socket may call twice, but only one of the call
   for (const r of [long(), short()]) {
     const wifi = await knocksFor(await encodeKnock(r, agreed));
     const mobile = Array.from({ length: wifi.length }, () => randomInt(1024, 32768));
+    mobile[0] = wifi[3];   // ports are given out for each network by itself
     const reader = new KnockReader(secret);
     const all = [...callers(wifi, 1853824767), ...callers(mobile, 1853758975)].sort(() => Math.random() - 0.5);
     assert.equal(await reader.hear([all.slice(0, 50)]), null);
