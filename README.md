@@ -14,6 +14,9 @@ internet beyond loading the app once.
 
 If nothing happens within a few seconds after scanning just one, let the first phone scan the second one's screen too.
 
+Android 17 and later keep Chrome off your Wi-Fi until you allow it. The app notices and has them ask: tap
+*Allow* twice, once on each phone.
+
 From then on, opening the app on both where they met is enough: they connect by themselves (one of them
 needs Chrome, or another browser built on it; not yet with Safari up to 26).
 
@@ -53,6 +56,9 @@ Limits, for now:
 - **Same network.** Guest Wi-Fi and other networks with client isolation keep devices apart.
   *Settings → Allow pairing across networks* adds Google's public STUN server, which sometimes
   connects devices on different networks (it learns their public IP addresses).
+- **Android 17 and later.** Chrome may only reach other devices once *Nearby devices* is allowed, for Chrome as
+  a whole. The app has Chrome and Android ask for it, which hasn't been verified on a phone yet; it's also
+  under Settings → Apps → Chrome → Permissions.
 - **Browsers.** Automated tests run in Chrome, and pairing is also tested in Firefox and WebKit,
   Safari's engine (`npm run test:browsers`), also in older versions (`npm run test:versions`). Real iPhones have not been verified for this version.
 - **Meeting again without a scan** takes Chrome on one side, anything but Safari up to 26 on the other, the

@@ -17,10 +17,10 @@ import { qrReader } from './qr/wasm.js';
 import { renderQR } from './qr/render.js';
 import { codeToText, textToCode } from './codec/text.js';
 import { codeToLink, linkToCode, scanToCode, lanBase, viaFromScan } from './codec/link.js';
-import { bytesToFp } from './codec/sdp-codec-v3.js';
+import { bytesToFp, decode } from './codec/sdp-codec-v3.js';
 import { MAX_MESSAGE_BYTES, encodeMessage, utf8ByteLength } from './net/protocol.js';
 import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
-import { aboutDevice, askForLocalNetwork, describeDevice, mobileDataOn } from './net/trouble.js';
+import { aboutDevice, askForLocalNetwork, describeDevice, keptOff, localNetworkPermission, mobileDataOn, needsNearbyDevices } from './net/trouble.js';
 import { mountChat } from './apps/chat.js';
 import { mountCanvas } from './apps/canvas.js';
 import { runSelfTest } from './debug/selftest.js';
@@ -249,7 +249,11 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
   knocked = false;
   const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), friends, knock: !settings.bothScan, scanning: useCamera, faceToFace });
   answerDoor();   // this one does, so nobody else has to
-  s.addEventListener('code', e => { if (s === session) showCode(e.detail.bytes, e.detail.kind); });
+  s.addEventListener('code', e => {
+    if (s !== session) return;
+    showCode(e.detail.bytes, e.detail.kind);
+    askToReach(s, offer).catch(err => console.warn('Could not tell whether we may reach others:', err));
+  });
   s.addEventListener('phase', e => {
     if (s !== session) return;
     console.log('Phase:', e.detail.phase);
@@ -412,7 +416,9 @@ const netOf = list => [...new Set(list.filter(a => /^[\d.]+$/.test(a)).map(a => 
 const SAME_WIFI = 'Check that both show the same Wi-Fi name, and not a guest network. Guest Wi-Fi often keeps phones apart.';
 const NO_VPN = 'Turn off any VPN on both phones.';
 const WIFI_ONLY = ({ ours, theirs }) => (mobileDataOn([...ours, ...theirs]) ? 'Turn off mobile data and any VPN on both phones.' : NO_VPN);
-const ALLOW_NEARBY = (browser = 'Chrome') => `open Settings → Apps → ${browser} → Permissions → Nearby devices, and choose Allow.`;
+const NEARBY = (browser = 'Chrome') => `Settings → Apps → ${browser} → Permissions → Nearby devices, and choose Allow.${browser === 'Chrome' ? '' : ' If there\'s no such setting, open pair2peer in Chrome instead.'}`;
+// Chrome doesn't ask again what someone has answered for this page. It shows a message instead.
+const HOW_TO_ALLOW = ({ browser }, permission) => (['granted', 'denied'].includes(permission) ? `${browser} asks at the top of the screen: tap Continue there, then choose Allow.` : `Two questions follow, one from ${browser} and one from Android. Choose Allow both times.`);
 const HOTSPOT = 'Still nothing? Try another Wi-Fi, or turn on one phone\'s hotspot and join it with the other.';
 const TROUBLE = {
   blocked: () => ({ title: 'The browser is blocking this', text: 'This page isn\'t allowed to reach other devices on your Wi-Fi, so the phones can\'t connect.',
@@ -421,35 +427,87 @@ const TROUBLE = {
     steps: ['Connect both to the same Wi-Fi.', NO_VPN] }),
   mobile: () => ({ title: 'This phone is using mobile data', text: 'It\'s on the Wi-Fi too, but Android sends everything over mobile data, so it can\'t reach the other phone. That happens when the Wi-Fi has no internet.',
     steps: ['Turn off mobile data on this phone. If Android asks whether to stay on a Wi-Fi without internet, say yes.', 'Do the same on the other phone, then try again.'] }),
-  android: ({ device: { browser }, ...found }) => ({ title: `Android may be blocking ${browser}`, text: `Both codes were read, but nothing got through. Since Android 17, ${browser} can only reach devices on your Wi-Fi if you allow it.`,
-    steps: [`On this phone, ${ALLOW_NEARBY(browser)}`, 'Do the same on the other phone, then try again.', `Already allowed? ${WIFI_ONLY(found)}`, 'Still nothing? The Wi-Fi may be keeping the phones apart, as guest networks do. Try another one, or one phone\'s hotspot.'] }),
-  apart: ({ router, ...found }) => ({ title: 'The phones can\'t reach each other', text: `Both codes were read, but nothing got through.${router ? ' This phone does reach your Wi-Fi, so check the other one first.' : ''} Scanning again won't help until that changes.`,
-    steps: [`Does the other phone have Android 17? On it, ${ALLOW_NEARBY()}`, SAME_WIFI, WIFI_ONLY(found), HOTSPOT] }),
+  // `kept`: we know it does. `early`: found out before anyone scanned. `asked`: that didn't help.
+  android: ({ device, kept, early, asked, permission, ...found }) => {
+    const { browser } = device;
+    if (!device.android) return { title: `This device keeps ${browser} off your Wi-Fi`, text: 'Both codes were read, but nothing got through.',
+      steps: [`A firewall or a VPN on it may do that. Let ${browser} reach your local network there, then try again.`] };
+    if (asked) return { title: `${browser} isn't allowed yet`, text: 'You can also allow it in Android\'s settings.', allow: 'Ask again',
+      steps: [`Open ${NEARBY(browser)}`, 'Come back here. This goes away by itself.', 'Already allowed? Then turn off any VPN.'] };
+    if (early) return { title: `Let ${browser} reach the other phone`, text: `Android keeps ${browser} off your Wi-Fi until you allow it. ${HOW_TO_ALLOW(device, permission)}`, allow: 'Continue', steps: [] };
+    if (kept) return { title: `Android is blocking ${browser}`, text: `Nothing got through, because Android keeps ${browser} off your Wi-Fi until you allow it. ${HOW_TO_ALLOW(device, permission)}`, allow: 'Continue',
+      steps: ['The other phone may need the same.'] };
+    return { title: `Android may be blocking ${browser}`, text: `Both codes were read, but nothing got through. Since Android 17, ${browser} can only reach devices on your Wi-Fi if you allow it.`,
+      steps: [`On this phone, open ${NEARBY(browser)}`, 'Do the same on the other phone, then try again.', `Already allowed? ${WIFI_ONLY(found)}`, 'Still nothing? The Wi-Fi may be keeping the phones apart, as guest networks do. Try another one, or one phone\'s hotspot.'] };
+  },
+  apart: ({ kept, device, ...found }) => ({ title: 'The phones can\'t reach each other', text: `Both codes were read, but nothing got through.${kept === false && device?.android >= 17 ? ' Android lets this phone through, so check the other one first.' : ''} Scanning again won't help until that changes.`,
+    steps: [`Does the other phone have Android 17? On it, open ${NEARBY()}`, SAME_WIFI, WIFI_ONLY(found), HOTSPOT] }),
   unknown: () => ({ title: 'The connection didn\'t come up', text: 'Both codes were read, but the phones didn\'t manage to connect.',
     steps: [SAME_WIFI, NO_VPN, 'If it happens again, test both phones and share the reports.'] }),
 };
 let troubleWith = null;
 
 function showTrouble(trouble) {
-  console.warn('Why it failed:', trouble);
+  console.warn(trouble.early ? 'Not allowed yet:' : 'Why it failed:', trouble);
   troubleWith = trouble;
-  const { title, text, steps } = TROUBLE[trouble.kind](trouble);
+  const { title, text, steps, allow } = TROUBLE[trouble.kind](trouble);
   $('trouble-title').textContent = title;
   $('trouble-text').textContent = text;
   $('trouble-steps').replaceChildren(...steps.map(step => Object.assign(document.createElement('li'), { textContent: step })));
   // Once refused, only the browser's own settings can change it. Before that, it can ask.
-  $('trouble-allow').hidden = !(trouble.kind === 'blocked' && trouble.permission === 'prompt');
-  if (!$('trouble').open) $('trouble').showModal();
+  $('trouble-allow').hidden = !allow && !(trouble.kind === 'blocked' && trouble.permission === 'prompt');
+  $('trouble-allow').textContent = allow ?? 'Allow the local network';
+  $('trouble-again').textContent = trouble.early ? 'Not now' : 'Try again';
+  $('trouble-again').classList.toggle('secondary', !$('trouble-allow').hidden);
+  $('trouble-test').hidden = !!trouble.early;
+  if ($('trouble').open) return;
+  $('trouble').showModal();
+  if (trouble.kind === 'android' && trouble.kept) waitUntilAllowed(trouble);
 }
 $('trouble-allow').addEventListener('click', async () => {
-  const state = await askForLocalNetwork(troubleWith.theirs.find(a => /^[\d.]+$/.test(a)));
-  console.log('Local network permission:', state);
-  if (state === 'granted') $('trouble').close();
-  else showTrouble({ ...troubleWith, permission: state });
+  const { kind, ours, theirs } = troubleWith;
+  $('trouble-allow').disabled = true;
+  lookNow();
+  const permission = await askForLocalNetwork(ours, theirs);
+  $('trouble-allow').disabled = false;
+  console.log('Local network permission:', permission);
+  if (!$('trouble').open) return;
+  if (kind === 'android' ? await keptOff(ours, theirs) : permission !== 'granted') showTrouble({ ...troubleWith, permission, asked: true });
+  else $('trouble').close();
 });
 $('trouble-again').addEventListener('click', () => $('trouble').close());
-$('trouble').addEventListener('close', () => { if (!testing) startPairing(); });
+$('trouble').addEventListener('close', () => {
+  linkCode = troubleWith.link ?? linkCode;   // it was in vain so far, but it's still good
+  if (!testing) startPairing();
+});
 $('trouble-test').addEventListener('click', () => openReport());
+
+// Android 17 keeps browsers off the Wi-Fi until someone allows it, and until then all scanning is in vain.
+// So look into that as soon as we have a code to show, once. `link`: the code that a link brought.
+let lookedInto = false;
+async function askToReach(s, link) {
+  const device = await aboutDevice();
+  if (lookedInto || !needsNearbyDevices(device)) return;
+  const [ours, theirs] = [s.code, link].map(code => (code ? decode(code).cands.map(c => c.addr) : []));
+  const kept = await keptOff(ours, theirs);
+  console.log(`Android ${kept ? 'keeps us off' : kept === false ? 'lets us onto' : 'may or may not let us onto'} the Wi-Fi`);
+  if (kept === null || s !== session || $('trouble').open) return;
+  lookedInto = true;
+  if (kept) showTrouble({ kind: 'android', early: true, kept, ours, theirs, link, device, permission: await localNetworkPermission() });
+}
+
+// They may also allow it in Android's settings, and come back. Look less and less often, but at once when they do.
+let lookNow = () => {};
+async function waitUntilAllowed({ ours, theirs }) {
+  for (let wait = 1000; $('trouble').open; wait = Math.min(wait * 1.3, 15000)) {
+    await new Promise(resolve => {
+      setTimeout(resolve, wait);
+      lookNow = () => { wait = 1000; resolve(); };
+    });
+    if (!document.hidden && $('trouble').open && await keptOff(ours, theirs) === false && $('trouble').open) $('trouble').close();
+  }
+}
+window.addEventListener('focus', () => lookNow());
 
 // ---------- connected ----------
 
@@ -1034,6 +1092,7 @@ window.addEventListener('pageshow', e => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     keepAwake();
+    lookNow();
     for (const s of [doorbell, useCamera && session]) if (s) s.scanning = true;
     if (session && useCamera) startCamera().then(showPhase);
   } else {

@@ -83,3 +83,49 @@ export const BROWSERS = {
 };
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// A phone with Android 17, at home. `keeps`: does it keep Chrome off the Wi-Fi? Then it refuses to send
+// anything there, and Chrome closes the socket. `allows`: does the person choose Allow when asked? The page can change
+// both, in window.android. `via`: what the phone sends everything over.
+export const android17 = ({ keeps = false, allows = true, via = 'wifi' } = {}) => async page => {
+  await page.setUserAgent({
+    userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36',
+    userAgentMetadata: { platform: 'Android', platformVersion: '17.0.0', architecture: '', model: 'Pixel 9', mobile: true, brands: [], fullVersionList: [{ brand: 'Google Chrome', version: '159.0.8154.112' }] },
+  });
+  await page.evaluateOnNewDocument((keeps, allows, via) => {
+    window.android = { keeps, allows, asked: 0 };
+    Object.defineProperty(navigator.connection, 'type', { value: via });
+    const Real = window.RTCPeerConnection;
+    const { get } = Object.getOwnPropertyDescriptor(Real.prototype, 'localDescription');
+    Object.defineProperty(Real.prototype, 'localDescription', { get() {
+      const d = get.call(this);
+      return d && new RTCSessionDescription({ type: d.type, sdp: d.sdp.replace(/( udp \d+ )\d+(\.\d+){3}/g, '$1192.168.77.5') });
+    } });
+    window.RTCPeerConnection = class extends Real {
+      #tries; #over = false;
+      constructor(config) {
+        const tries = (config?.iceServers ?? []).filter(({ urls }) => /^(stun|turn):192\.168\.77\./.test(urls));   // the app trying its Wi-Fi
+        super(tries.length ? {} : config);
+        this.#tries = tries;
+      }
+      get iceGatheringState() { return this.#tries.length ? (this.#over ? 'complete' : 'gathering') : super.iceGatheringState; }
+      setLocalDescription(description) {
+        if (this.#tries.length && window.android.keeps) setTimeout(() => {
+          for (const { urls } of this.#tries) {
+            const errorText = /^stun/.test(urls) ? 'UDP socket was closed.' : 'Failed to establish connection';
+            this.dispatchEvent(Object.assign(new Event('icecandidateerror'), { url: urls, errorCode: 701, errorText }));
+          }
+          this.#over = true;
+          this.dispatchEvent(new Event('icegatheringstatechange'));
+        }, 50);
+        return super.setLocalDescription(description);
+      }
+    };
+    const real = window.fetch;
+    window.fetch = (url, options) => (/^http:\/\/192\.168\.77\./.test(url) ? new Promise((_, reject) => setTimeout(() => {
+      window.android.asked++;
+      if (window.android.allows) window.android.keeps = false;
+      reject(new TypeError('Failed to fetch'));
+    }, 300)) : real(url, options));
+  }, keeps, allows, via);
+};

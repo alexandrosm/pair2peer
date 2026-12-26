@@ -27,8 +27,11 @@ if (process.argv[2] === 'serve') {   // inside a phone: the app on its own local
   const LNA = ['--enable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebRTC'];
   // A phone sends what comes from its mobile address out over the mobile network, not the Wi-Fi.
   const mobile = (n, ip, strays = false) => `ip -n ${n} link add rmnet0 type veth peer name rmnet1; ip -n ${n} link set rmnet1 up; ip -n ${n} addr add ${ip}/30 dev rmnet0; ip -n ${n} link set rmnet0 up${strays ? '' : `; ip netns exec ${n} iptables -A OUTPUT -s ${ip} -o wlan0 -j DROP`}`;
-  // Android 17, as long as Chrome may not use nearby devices: packets to and from the home network go nowhere, and sending says so.
-  const offline = n => `ip netns exec ${n} iptables -A OUTPUT -o wlan0 -d 192.168.0.0/16 -j DROP; ip netns exec ${n} iptables -A INPUT -i wlan0 -s 192.168.0.0/16 -j DROP`;
+  // Android 17, as long as Chrome may not use nearby devices: packets to and from the home network go nowhere, and sending or connecting says so at once.
+  const offline = n => `ip netns exec ${n} iptables -A OUTPUT -o wlan0 -d 192.168.0.0/16 -p tcp -j REJECT --reject-with icmp-admin-prohibited; ip netns exec ${n} iptables -A OUTPUT -o wlan0 -d 192.168.0.0/16 -j DROP; ip netns exec ${n} iptables -A INPUT -i wlan0 -s 192.168.0.0/16 -j DROP`;
+  const online = n => `ip netns exec ${n} iptables -F OUTPUT; ip netns exec ${n} iptables -F INPUT`;
+  const android = version => p => p.setUserAgent({ userAgent: `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36`,
+    userAgentMetadata: { platform: 'Android', platformVersion: `${version}.0.0`, architecture: '', model: 'Pixel', mobile: true, brands: [], fullVersionList: [{ brand: 'Google Chrome', version: '159.0.8154.112' }] } });
   // The Wi-Fi has no internet, so Android sends everything over mobile data.
   const elsewhere = n => `ip -n ${n} route del 192.168.1.0/24 dev wlan0; ip -n ${n} route replace default dev rmnet0; ip -n ${n} route add 192.168.1.0/24 dev rmnet0`;
   const lossy = p => ['pa', 'pb'].map(n => `ip netns exec ${n} iptables -A INPUT -i wlan0 -m statistic --mode random --probability ${p} -j DROP`).join('; ');
@@ -52,6 +55,14 @@ if (process.argv[2] === 'serve') {   // inside a phone: the app on its own local
     'two scans needed both ways': { net: ['pa', 'pb'].map(n => `ip netns exec ${n} iptables -A INPUT -i wlan0 -p udp -m conntrack --ctstate NEW -j DROP`).join('; ') },
     'Android keeps Chrome off the network, on both phones': { net: `${offline('pa')}; ${offline('pb')}` },
     'Android keeps Chrome off the network, on one phone': { net: offline('pa') },
+    'opened by link': { link: true },
+    'opened by link, mobile data on as well': { link: true, net: `${mobile('pa', '21.255.18.240')}; ${mobile('pb', '33.113.186.186')}` },
+    'opened by link, mobile data on, strays': { link: true, net: `${mobile('pa', '21.255.18.240', true)}; ${mobile('pb', '33.113.186.186', true)}` },
+    'Android 17 asks, on both phones': { as: android(17), asks: true, net: `${offline('pa')}; ${offline('pb')}` },
+    'Android 17 asks, mobile data on, strays': { as: android(17), asks: true, net: `${mobile('pa', '21.255.18.240', true)}; ${mobile('pb', '33.113.186.186', true)}; ${offline('pa')}; ${offline('pb')}` },
+    // It has allowed the camera before. Without that Chrome can only tell where there is IPv6, which this may not have.
+    'Android 17 asks the one that opened a link': { as: android(17), asks: true, link: true, camera: true, net: offline('pb') },
+    'Android 17 has been allowed before': { as: android(17) },
     'Wi-Fi keeps phones apart': { net: 'ip netns exec ap bridge link set dev vpa isolated on; ip netns exec ap bridge link set dev vpb isolated on' },
     'mobile data on, and Wi-Fi that keeps phones apart': { net: `${mobile('pa', '21.255.18.240')}; ${mobile('pb', '33.113.186.186')}; ip netns exec ap bridge link set dev vpa isolated on; ip netns exec ap bridge link set dev vpb isolated on` },
     'mobile data on, and Android keeps Chrome off the network': { net: `${mobile('pa', '21.255.18.240')}; ${mobile('pb', '33.113.186.186')}; ${offline('pa')}; ${offline('pb')}` },
@@ -73,27 +84,43 @@ i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netn
     const browsers = [], profiles = fs.mkdtempSync('/tmp/phones-');
     try {
       const phones = [];
-      const start = async n => {
+      const start = async (n, address = `http://localhost:${PORT}/pair2peer/`) => {
         const run = `/tmp/chrome-${n}.sh`;
         fs.writeFileSync(run, `#!/bin/sh\nexec ip netns exec ${n} ${chrome} "$@"\n`, { mode: 0o755 });
-        const b = await puppeteer.launch({ executablePath: run, pipe: true, userDataDir: `${profiles}/${n}`, args: ['--headless=new', '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', ...(s.args ?? []), ...(s.public ? [`--ip-address-space-overrides=127.0.0.1:${PORT}=public`] : [])] });
+        const b = await puppeteer.launch({ executablePath: run, pipe: true, userDataDir: `${profiles}/${n}`, args: ['--headless=new', '--no-sandbox', '--use-fake-device-for-media-stream',
+          ...(s.link && n === 'pb' && !s.camera ? [] : ['--use-fake-ui-for-media-stream']),   // nobody has allowed the camera there, so its addresses are hidden
+          ...(s.args ?? []), ...(s.public ? [`--ip-address-space-overrides=127.0.0.1:${PORT}=public`] : [])] });
         browsers.push(b);
         if (s.grant) { const cdp = await b.target().createCDPSession(); for (const n of ['local-network-access', 'local-network', 'loopback-network']) await cdp.send('Browser.setPermission', { permission: { name: n }, setting: s.grant, origin: `http://localhost:${PORT}` }).catch(() => {}); }
         const p = await b.newPage(); p.log = [];
+        if (s.as) await s.as(p);
+        // Fetching something from the Wi-Fi makes Chrome ask, and then Android. They choose Allow.
+        if (s.asks) {
+          await p.exposeFunction('allow', async () => { await sleep(1500); sh(online(n)); });
+          await p.evaluateOnNewDocument(() => { const real = window.fetch; window.fetch = async (url, o) => { if (/^http:\/\/192\.168\./.test(url)) await window.allow(); return real(url, o); }; });
+        }
         if (s.via) await p.evaluateOnNewDocument(type => Object.defineProperty(navigator.connection, 'type', { value: type }), s.via);
         p.on('console', async m => {
           const at = ((Date.now() - T0) / 1000).toFixed(1);
           const words = await Promise.all(m.args().map(a => a.jsonValue().then(v => (typeof v === 'string' ? v : JSON.stringify(v)), () => '?')));
           p.log.push(`${at} ${n} ${words.join(' ').slice(0, 400)}`);
         });
-        await p.goto(`http://localhost:${PORT}/pair2peer/`); await p.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
+        await p.goto(address); await p.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
         return p;
       };
-      for (const n of ['pa', 'pb']) phones.push(await start(n));
-      await sleep(1500);
+      const allowed = async p => {   // someone taps Continue, and what follows
+        if (!await p.waitForFunction(() => document.querySelector('#trouble').open, { timeout: 5000 }).catch(() => null)) return;
+        await p.click('#trouble-allow');
+        await p.waitForFunction(() => !document.querySelector('#trouble').open && pair2peer.code?.length > 0, { timeout: 20000 });
+      };
+      for (const n of s.link ? ['pa'] : ['pa', 'pb']) phones.push(await start(n));
+      if (s.link) phones.push(await start('pb', await phones[0].evaluate(() => pair2peer.link)));
+      if (s.asks) await Promise.all(phones.map(allowed));
+      await sleep(s.link ? 0 : 1500);
       let [a, b] = phones; T0 = Date.now();
       const up = async () => (await Promise.all(phones.map(p => p.evaluate(() => pair2peer.connected)))).every(Boolean);
       const story = []; let done = false;
+      if (s.link) for (const end = Date.now() + SWAP; Date.now() < end && !done; await sleep(50)) done = await up();
       for (let i = 0; i < SCANS && !done; i++) {
         const [eye, screen] = i % 2 ? [a, b] : [b, a];
         const kind = await screen.evaluate(() => document.querySelector('#qr-card').dataset.kind);

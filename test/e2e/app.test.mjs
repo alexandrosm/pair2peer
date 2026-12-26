@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startServer, launchBrowser, openApp, sleep, BROWSERS, DIST } from './helpers.mjs';
+import { android17, startServer, launchBrowser, openApp, sleep, BROWSERS, DIST } from './helpers.mjs';
 import { decode, encodeInfo, offerId } from '../../src/codec/sdp-codec-v3.js';
 
 const PAIRS = [['chrome', 'chrome'], ['iphone', 'chrome'], ['iphone', 'iphone'], ['strict', 'strict'], ['strict', 'chrome']];
@@ -258,7 +258,7 @@ test('the browser report runs here, finds nothing broken, and leaves pairing off
   assert.doesNotMatch(text, /FAIL/, text);
   for (const re of [/^pair2peer browser report/, /ok {3}Connection to itself/, /ok {3}Connection without scanning the reply/,
     /Check pacing.*one check every \d+ ms/, /ok {3}Connections a page can open: at least 100/,
-    /ok {3}Certificate in IndexedDB/, /Summary\n {2}Pairing: works\n {2}Recognising a remembered device: works here/]) assert.match(text, re, text);
+    /ok {3}Certificate in IndexedDB/, /Summary\n {2}Pairing: works\n( {2}Reaching other phones: allowed\n)? {2}Recognising a remembered device: works here/]) assert.match(text, re, text);
   assert.equal(await page.evaluate(() => pair2peer.code), null, 'test mode must not start pairing');
   assert.equal(await page.$eval('#view-pair', el => el.hidden), true);
   assert.equal(await page.$eval('#report-copy', el => el.disabled), false);
@@ -346,26 +346,64 @@ test('both codes scanned and no way through: the app says why, and stops scannin
   await a.context.close();
 });
 
-for (const [name, via, title, step] of [
-  ['on Android 17 it names the setting that keeps Chrome off the network', 'wifi', 'Android may be blocking Chrome', /Settings → Apps → Chrome → Permissions → Nearby devices/],
-  ['it says so if Android sends everything over mobile data', 'cellular', 'This phone is using mobile data', /Turn off mobile data on this phone/],
+// ---------- Android 17 keeps Chrome off the Wi-Fi until someone allows it ----------
+
+const troubleTitle = a => a.page.$eval('#trouble-title', el => el.textContent);
+const troubleSteps = a => a.page.$eval('#trouble-steps', el => el.textContent);
+const troubleOpen = (a, open = true, timeout = 5000) => a.page.waitForFunction(open => document.querySelector('#trouble').open === open, { timeout }, open);
+const shot = (a, name) => process.env.SHOTS && a.page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+
+test('on Android 17 it asks before anyone scans, and carries on once allowed', async () => {
+  const a = await openApp(browser, server.url, { as: android17({ keeps: true }) });
+  await troubleOpen(a);
+  assert.equal(await troubleTitle(a), 'Let Chrome reach the other phone');
+  assert.match(await a.page.$eval('#trouble-text', el => el.textContent), /Two questions follow, one from Chrome and one from Android\. Choose Allow both times/);
+  await shot(a, 'android-early');
+  const old = await a.page.evaluate(() => pair2peer.codeText);
+  await a.page.click('#trouble-allow');
+  await troubleOpen(a, false);
+  // Connections that Android has refused may be of no use any more, so there are new ones.
+  await a.page.waitForFunction(old => pair2peer.phase === 'offering' && pair2peer.codeText && pair2peer.codeText !== old, { timeout: 10000 }, old);
+  await sleep(2000);
+  assert.deepEqual(await a.page.evaluate(() => [window.android.asked, document.querySelector('#trouble').open]), [1, false]);
+  await a.context.close();
+});
+
+test('refused, it says where the setting is, and notices when that has changed', async () => {
+  const a = await openApp(browser, server.url, { as: android17({ keeps: true, allows: false }) });
+  await troubleOpen(a);
+  await a.page.click('#trouble-allow');
+  await a.page.waitForFunction(() => document.querySelector('#trouble-title').textContent === 'Chrome isn\'t allowed yet', { timeout: 5000 });
+  assert.match(await troubleSteps(a), /Open Settings → Apps → Chrome → Permissions → Nearby devices, and choose Allow\.Come back here/);
+  await shot(a, 'android-refused');
+  await a.page.evaluate(() => { window.android.keeps = false; });
+  await troubleOpen(a, false, 8000);
+  await a.context.close();
+});
+
+for (const [name, phone, title, step] of [
+  ['someone who won\'t allow it now can go on, and hears it again when nothing gets through', { keeps: true }, 'Android is blocking Chrome', /The other phone may need the same/],
+  ['if this phone may, look at the other one', {}, 'The phones can\'t reach each other', /Does the other phone have Android 17\?.*Nearby devices/],
+  ['it says so if Android sends everything over mobile data', { via: 'cellular' }, 'This phone is using mobile data', /Turn off mobile data on this phone/],
 ]) {
-  test(name, async () => {
-    const a = await openApp(browser, server.url, { as: async page => {
-      await page.setUserAgent({
-        userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36',
-        userAgentMetadata: { platform: 'Android', platformVersion: '17.0.0', architecture: '', model: 'Pixel 9', mobile: true, brands: [], fullVersionList: [{ brand: 'Google Chrome', version: '159.0.8154.112' }] },
-      });
-      await page.evaluateOnNewDocument(type => Object.defineProperty(navigator.connection, 'type', { value: type }), via);
-    } });
+  test(`on Android 17: ${name}`, async () => {
+    const a = await openApp(browser, server.url, { as: android17(phone) });
+    if (phone.keeps) {
+      await troubleOpen(a);
+      await a.page.click('#trouble-again');
+      await troubleOpen(a, false);
+      await a.page.waitForFunction(() => pair2peer.phase === 'offering' && pair2peer.code?.length > 0, { timeout: 15000 });
+    }
+    await sleep(1500);
+    assert.equal(await a.page.$eval('#trouble', el => el.open), false);
     const mine = decode(Uint8Array.from(await a.page.evaluate(() => [...pair2peer.code])));
-    const nobody = { kind: 'host', addr: mine.cands[0].addr.replace(/\d+$/, n => (Number(n) + 100) % 250 + 2), port: 40000 };
+    const nobody = { kind: 'host', addr: '192.168.77.105', port: 40000 };
     const reply = encodeInfo({ type: 'answer', ufrag: 'wxyz', pwd: 'zyxwvutsrqponmlkjihgfedc', fpAlg: 'sha-256', fp: stranger, cands: [nobody] }, 'answer', { replyTo: offerId(mine) });
     assert.equal(await a.page.evaluate(c => pair2peer.accept(c), [...reply]), 'connecting');
-    await a.page.waitForFunction(() => document.querySelector('#trouble').open, { timeout: 40000 });
-    assert.equal(await a.page.$eval('#trouble-title', el => el.textContent), title);
-    assert.match(await a.page.$eval('#trouble-steps', el => el.textContent), step);
-    if (process.env.SHOTS) await a.page.screenshot({ path: `${process.env.SHOTS}/${via}.png` });
+    await troubleOpen(a, true, 40000);
+    assert.equal(await troubleTitle(a), title);
+    assert.match(await troubleSteps(a), step);
+    await shot(a, `android-${phone.via ?? (phone.keeps ? 'late' : 'fine')}`);
     await a.context.close();
   });
 }

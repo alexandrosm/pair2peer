@@ -204,6 +204,7 @@ input:not([type]), input[type="text"] {
 .sheet > h3 { margin: 22px 0 2px; }
 .sheet > .wide + .wide { margin-top: 10px; }
 .steps { margin: 0 0 16px; padding-left: 1.2rem; display: grid; gap: 8px; }
+.steps:empty { display: none; }
 
 /* --- connected --- */
 

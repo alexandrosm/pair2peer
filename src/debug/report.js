@@ -4,8 +4,8 @@
 // which permissions apply, and which camera and feedback features it has.
 //
 // Everything runs on the device: connections to itself, and checks sent to ports on its own address
-// that nothing listens on. Only one question to the router, and the optional hub search, go out to the
-// local network.
+// that nothing listens on. Only a few packets to addresses where nobody is, and the optional hub search, go
+// out to the local network.
 
 import { VERSION, COMMIT } from '../build-info.js';
 import { runSelfTest } from './selftest.js';
@@ -15,7 +15,7 @@ import { goesQuiet } from '../pairing/knock.js';
 import { deriveCreds, bytesToFp, parseSDP } from '../codec/sdp-codec-v3.js';
 import { describeFlags } from '../flags.js';
 import { findHub, searchOrder, LAB_HUB_FINGERPRINT, LAB_HUB_PORT } from '../net/find-hub.js';
-import { aboutDevice, describeDevice, needsNearbyDevices, routerAnswers, sendsVia } from '../net/trouble.js';
+import { aboutDevice, describeDevice, needsNearbyDevices, sendsVia, tryNetwork } from '../net/trouble.js';
 
 const MARK = { ok: ' ok ', no: ' no ', fail: 'FAIL', info: '    ' };
 const fmt = (mark, name, detail) => `  ${MARK[mark]}  ${name}${detail ? `: ${detail}` : ''}`;
@@ -340,10 +340,15 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
   // After the camera, so that addresses aren't hidden.
   await section('This Wi-Fi', async add => {
     const ours = await ownAddresses();
-    const router = facts.router = await routerAnswers(ours), via = facts.via = sendsVia();
+    const via = facts.via = sendsVia(), tried = await tryNetwork(ours);
+    const kept = facts.kept = tried?.refused ?? null;
     if (via) add(via === 'cellular' ? 'no' : 'info', 'Android sends everything over', via === 'cellular' ? 'mobile data. Turn it off to reach phones on the Wi-Fi' : via === 'wifi' ? 'the Wi-Fi' : via);
-    add(router ? 'ok' : 'info', 'The router', router ? 'answers' : router === null ? 'not asked: this page has no permission to' : 'doesn\'t answer. Not every router does, but then this phone may also be kept off the network');
-    if (needsNearbyDevices(device)) add('info', 'Nearby devices', `${device.browser} must be allowed to use them to reach other phones, and a page can't tell whether it is: Settings → Apps → ${device.browser} → Permissions → Nearby devices`);
+    add(kept ? 'no' : kept === false ? 'ok' : 'info', `${device.android ? 'Android' : 'This device'} lets ${device.browser ?? 'the browser'} onto it`, kept ? 'no' : kept === false ? 'yes' : 'can\'t tell');
+    for (const what of tried ? ['sending', 'connecting'] : []) {
+      const { failed, over, ms } = tried[what];
+      add('info', `Nobody there: ${what}`, `${failed.length} refused${over ? ', all done' : ''} after ${ms} ms${failed.length ? ` (${[...new Set(failed)].join(', ')})` : ''}`);
+    }
+    if (kept !== false && needsNearbyDevices(device)) add('info', 'To allow it', `Settings → Apps → ${device.browser} → Permissions → Nearby devices`);
   });
 
   // This is how a phone that scans has it.
@@ -382,8 +387,8 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
 
   lines.push('', 'Summary');
   lines.push(`  Pairing: ${facts.pairing ? 'works' : 'FAILED, see above'}`);
-  const reach = facts.router ? 'this phone reaches its Wi-Fi' : facts.via === 'cellular' ? 'turn off mobile data, see "This Wi-Fi"'
-    : needsNearbyDevices(device) ? `make sure ${device.browser} may use nearby devices, see "This Wi-Fi"` : '';
+  const reach = facts.kept ? 'NOT ALLOWED, see "This Wi-Fi"' : facts.via === 'cellular' ? 'turn off mobile data, see "This Wi-Fi"'
+    : facts.kept === false ? 'allowed' : needsNearbyDevices(device) ? `make sure ${device.browser} may use nearby devices, see "This Wi-Fi"` : '';
   if (reach) lines.push(`  Reaching other phones: ${reach}`);
   const firstNo = (facts.recogniseRows || []).find(r => !r.ok);
   lines.push(`  Recognising a remembered device: ${facts.recognise ? 'works here' : `not here (${firstNo ? rowName(firstNo.name).toLowerCase() : 'not checked'})`}`);
