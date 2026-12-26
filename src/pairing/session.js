@@ -33,7 +33,8 @@ import { compareBytes, sameBytes } from './bytes.js';
 import { HUB_UFRAG, whisper } from './whisper.js';
 import { aboutDevice, diagnose, keptOff, localNetworkPermission, sendsVia, traffic } from '../net/trouble.js';
 import { Meeting, placeFrom, portRange, portsOf, waitingCreds } from './meet.js';
-import { Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, fits, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
+import { DOORS, Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, deskId, deskOf, expectsNames, fits, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
+import { Reception, Roller } from './names.js';
 
 const GATHER_TIMEOUT_MS = 2500;
 const GATHERED_MS = 300;         // no more addresses for this long: Safari takes 3 s to say it has them all
@@ -143,6 +144,7 @@ export class PairingSession extends EventTarget {
   #queue = Promise.resolve();
   #closed = false;
   #knocking;
+  #names;
   #faceToFace;         // () => do both cameras see the other screen? Then the second scan needs no one's help
   #scanning;           // is a scan likely? Then have the sockets to knock with ready
   #knocker = null;
@@ -155,9 +157,10 @@ export class PairingSession extends EventTarget {
 
   /**
    * `knownPeers`: fingerprints of the devices we remember, whose replies needn't be scanned. `friends`:
-   * those of them to connect to without any scan, as { fp, places, name }.
+   * those of them to connect to without any scan, as { fp, places, name }. `names`: someone may scan our
+   * code with the Chrome that stops pages choosing ICE credentials (names.js). In Chrome: be that one.
    */
-  constructor({ iceServers = [], certificate = null, useDerivedCreds = true, knownPeers = () => [], friends = () => [], knock = true, scanning = true, faceToFace = () => false } = {}) {
+  constructor({ iceServers = [], certificate = null, useDerivedCreds = true, knownPeers = () => [], friends = () => [], knock = true, scanning = true, faceToFace = () => false, names = false } = {}) {
     super();
     this.#iceServers = iceServers;
     this.#certificate = certificate;
@@ -167,6 +170,8 @@ export class PairingSession extends EventTarget {
     this.#scanning = scanning;
     this.#faceToFace = faceToFace;
     this.#knocking = knock && canKnock() && !iceServers.length;
+    this.#names = names && this.#knocking;
+    if (this.#rolls) this.#canDerive = false;
   }
 
   get phase() { return this.#phase; }
@@ -304,6 +309,7 @@ export class PairingSession extends EventTarget {
     if (!connection) return;
     this.#stopTimers(connection);
     for (const door of connection.doors ?? []) door.close();
+    connection.reception?.close();
     connection.pc.close();
     connection.drop?.();
     // close() fires no events (by spec), so wake waitForGathering() on this connection ourselves.
@@ -338,12 +344,12 @@ export class PairingSession extends EventTarget {
   async #makeOffer() {
     if (this.#closed || this.#link) return;
     this.#drop(this.#offer);
-    const offer = this.#offer = this.#open({ code: null, derived: false, ids: new Set(), reply: null, knocks: new Set(), reader: null, doors: [] });
+    const offer = this.#offer = this.#open({ code: null, derived: false, ids: new Set(), deskIds: new Set(), reply: null, knocks: new Set(), reader: null, doors: [], reception: null });
     const { pc, until } = offer;
     this.#watchChannel(offer, pc.createDataChannel('pair2peer'));
     try {
       offer.derived = await until(this.#setLocal(pc, await until(pc.createOffer())));
-      const doors = this.#knocking ? this.#openDoors(offer) : null;
+      const doors = this.#knocking && !this.#rolls ? this.#openDoors(offer) : null;
       await until(waitForGathering(pc));
       await until(doors);
       if (this.#knocking && (offer.doors.length || !needsDoor())) offer.reader = new KnockReader(parseSDP(pc.localDescription.sdp).pwd, offer.doors.length || 1);
@@ -354,9 +360,11 @@ export class PairingSession extends EventTarget {
     const publish = () => {
       if (offer !== this.#offer || this.#link) return;
       const info = parseSDP(pc.localDescription.sdp);
-      info.cands.push(...doorAddresses(offer.doors, info.cands));
+      info.cands.push(...doorAddresses([...offer.doors, ...offer.reception?.desk ?? []], info.cands));
       offer.code = encodeInfo(info, 'offer', { derived: offer.derived });
-      offer.ids.add(offerId(decode(offer.code)));
+      const shown = decode(offer.code);
+      offer.ids.add(offerId(shown));
+      if (offer.reception) offer.deskIds.add(deskId(shown));
       this.#show();
     };
     // An address found later: the phone changed networks (Chrome gathers again when it does), or
@@ -369,8 +377,10 @@ export class PairingSession extends EventTarget {
 
   async #openDoors(offer) {
     const doors = await openDoors(offer.pc, waitForGathering);
-    if (offer === this.#offer) offer.doors = doors;
-    else for (const door of doors) door.close();
+    const reception = this.#names && expectsNames() && doors.length === DOORS
+      ? await new Reception(reply => offer.onReply?.({ ...reply, setup: 'passive' })).open(offer.pc, waitForGathering).catch(err => console.warn('No reception:', err)) : null;
+    if (offer === this.#offer) Object.assign(offer, { doors, reception });
+    else for (const door of [...doors, ...reception ? [reception] : []]) door.close();
   }
 
   // Put a reply on our offer connection. A guess stays provisional, so it can be replaced.
@@ -415,13 +425,14 @@ export class PairingSession extends EventTarget {
     const waiting = () => offer === this.#offer && !this.#link && !offer.settled && !offer.reply?.scanned;
     const poll = offer.reader ? LISTEN_POLL_MS : KNOCK_POLL_MS;
     let someoneNew = false;
+    const onReply = offer.onReply = reply => this.#onKnocks(offer, reply, waiting).catch(err => console.warn('Reply by knocking not used:', err));
     const look = async () => {
       if (!waiting()) return;
       try {
         // Chrome also lists who calls the offer itself, such as a phone that doesn't knock.
         const atOffer = [...(await offer.pc.getStats()).values()].filter(s => s.type === 'remote-candidate');
         const atDoors = await Promise.all(offer.doors.map(door => door.callers()));
-        for (const { id } of [...atOffer, ...atDoors.flat()]) {
+        for (const { id } of [...atOffer, ...atDoors.flat(), ...offer.reception?.visited ? [{ id: 'reception' }] : []]) {
           if (offer.knocks.has(id)) continue;
           offer.knocks.add(id);
           someoneNew = true;
@@ -430,7 +441,7 @@ export class PairingSession extends EventTarget {
           offer.busyTimer = setTimeout(() => this.#getReady(), BUSY_MS);
         }
         const reply = await offer.reader?.hear(atDoors.length ? atDoors : [atOffer]);
-        if (reply && waiting()) await this.#onKnocks(offer, reply, waiting).catch(err => console.warn('Reply by knocking not used:', err));
+        if (reply && waiting()) await onReply(reply);
         if (someoneNew && waiting() && !this.#stillKnocking(offer)) {
           someoneNew = false;
           const known = !(needsDoor() && offer.doors.length) && await this.#recognise(offer, waiting).catch(err => { console.warn('Recognising failed:', err); return false; });
@@ -449,8 +460,8 @@ export class PairingSession extends EventTarget {
   }
 
   // Is a reply coming in, so that anything else should wait? A plain connection knocks once or twice.
-  #stillKnocking({ reader }) {
-    return !!reader && reader.quiet() < (reader.count > FEW_KNOCKS ? KNOCKS_LOST_MS : KNOCKS_SETTLE_MS);
+  #stillKnocking({ reader, reception }) {
+    return !!reception?.busy || (!!reader && reader.quiet() < (reader.count > FEW_KNOCKS ? KNOCKS_LOST_MS : KNOCKS_SETTLE_MS));
   }
 
   // The other device's reply, as if we had scanned it, but provisional and still to be proven.
@@ -495,40 +506,44 @@ export class PairingSession extends EventTarget {
   async #onOffer(info, bytes, since = performance.now()) {
     if (sameBytes(bytes, this.#reply?.to) && !this.#reply.failed) return { result: 'duplicate' };
     // Firefox hears only those who go by the name it expects. If we can't, ask for the second scan now.
-    const knocks = this.#canKnockAt(info) && !(this.#faceToFace() && goesQuiet()) && (fits(info) || await this.#agreeable());
+    const byName = this.#rolls && deskOf(info).length > 0;
+    const knocks = this.#canKnockAt(info) && !(this.#faceToFace() && goesQuiet()) && (byName || fits(info) || await this.#agreeable());
     if (knocks && opensLate()) {
       await Promise.race([this.#prepareKnocker(), new Promise(r => setTimeout(r, SOCKETS_MS))]);
       if (this.#link || this.#closed) return { result: 'ignored' };
     }
     this.#stopMeeting();
     this.#drop(this.#reply);
-    const reply = this.#reply = this.#open({ code: null, to: bytes, info, since, fp: info.fp, knocks, hub: info.ufrag === HUB_UFRAG });
+    const reply = this.#reply = this.#open({ code: null, to: bytes, info, since, fp: info.fp, knocks, byName, hub: info.ufrag === HUB_UFRAG });
     const { pc, until } = reply;
     pc.addEventListener('datachannel', e => this.#watchChannel(reply, e.channel));
     this.#noteTraffic(reply);
     try {
       // Firefox slows down for seconds when checks reach it before it has our reply. So don't send any,
       // and let it find us; unless our own addresses are hidden, and only we can find it. (Another
-      // Firefox would rather give up than wait like this.)
-      const wait = /^[0-9a-f]{8}$/.test(info.ufrag) && !/Firefox/.test(navigator.userAgent);
-      const { main } = splitDoors(info.cands);
+      // Firefox would rather give up than wait like this.) What takes so long is the encryption: we start
+      // it as soon as there's a path, and then try again less and less often. If it has a desk, we can leave
+      // that to Firefox, because it knows the reply to be ours by its id.
+      const wait = !byName && /^[0-9a-f]{8}$/.test(info.ufrag) && !/Firefox/.test(navigator.userAgent);
+      const { main, doors } = splitDoors(info.cands);
       const call = () => {
         for (const c of main) pc.addIceCandidate({ candidate: `candidate:1 1 udp 2122260223 ${c.addr} ${c.port} typ ${c.kind}`, sdpMid: '0' }).catch(() => {});
       };
       if (wait) reply.call = call;
-      await until(pc.setRemoteDescription({ type: 'offer', sdp: toSDP({ ...info, cands: wait ? [] : main }) }));
+      await until(pc.setRemoteDescription({ type: 'offer', sdp: toSDP({ ...info, cands: wait ? [] : main, setup: byName ? 'active' : null }) }));
       const derived = await until(this.#setLocal(pc, await until(pc.createAnswer()), reply.knocks ? await agreedCreds(info.pwd) : null));
       // Now rather than when we knock: the channel mustn't open before we can prove ourselves.
       if (reply.knocks) {
         const { fp } = parseSDP(pc.localDescription.sdp);
         reply.proof = ownCertificate(this.#certificate).then(cert => proof(info.pwd, info.fp, fp, cert));
+        if (doors.length) reply.knocking = this.#knock(reply, info);   // it doesn't matter there where we are ourselves
       }
       await until(waitForGathering(pc));
       if (wait && !parseSDP(pc.localDescription.sdp).cands.some(c => /^[\d.]+$/.test(c.addr))) call();
       if (reply.hub) whisper(info, pc.localDescription.sdp).catch(err => console.warn('Whispering failed:', err));   // it names our ports
       if (this.#link) return { result: 'answered' };   // a device that knows us was that quick
       if (this.#closed || reply !== this.#reply) return { result: 'ignored' };
-      reply.code = encodeSDP(pc.localDescription.sdp, 'answer', { derived, replyTo: offerId(info) });
+      reply.code = encodeSDP(pc.localDescription.sdp, 'answer', { derived, replyTo: byName ? deskId(info) : offerId(info) });
     } catch (error) {
       if (this.#link) return { result: 'answered' };
       if (reply === this.#reply) this.#withdrawReply();
@@ -537,12 +552,14 @@ export class PairingSession extends EventTarget {
     this.#setPhase('answered');
     if (reply.knocks) {
       // Knock first: on a slow phone drawing the reply takes longer than sending it.
-      const knocking = this.#knock(reply, info).catch(err => console.warn('Knocking failed:', err));
-      await Promise.race([knocking, sleep(DRAW_AFTER_MS)]);
+      await Promise.race([reply.knocking ?? this.#knock(reply, info), sleep(DRAW_AFTER_MS)]);
     }
     if (reply === this.#reply) this.#show();
     return { result: 'answered' };
   }
+
+  // Do we need names that spell ports? Only Chrome can roll them.
+  get #rolls() { return this.#names && !needsDoor(); }
 
   // Open the sockets while the person is still aiming the camera. Resolves when they are open.
   #prepareKnocker() {
@@ -550,7 +567,10 @@ export class PairingSession extends EventTarget {
     this.#knocker?.close();
     ownSha1(this.#certificate);   // so that we know it by then
     const since = performance.now();
-    const knocker = this.#knocker = new Knocker({ certificate: this.#certificate, gathered: gatherQuickly, onCall: socket => this.#onCall(knocker, socket) });
+    const knocker = this.#knocker = new Knocker({
+      certificate: this.#certificate, gathered: gatherQuickly, onCall: socket => this.#onCall(knocker, socket),
+      roller: this.#rolls ? new Roller({ certificate: this.#certificate }) : null,
+    });
     return knocker.opened = this.#agreeable().then(async can => {
       if (!can) return knocker.open(LONG, 1);   // the other phone likely has no doors either
       if (this.#fp) knocker.names = await waitingCreds(this.#fp);
@@ -615,6 +635,7 @@ export class PairingSession extends EventTarget {
 
   // Does this browser let us choose our ICE credentials? Ask it, on a connection we don't use.
   #agreeable() {
+    if (this.#rolls) return Promise.resolve(false);
     return this.#canAgree ??= this.#tryChoosing().catch(() => false).then(can => this.#nameable = can);
   }
 
@@ -634,7 +655,11 @@ export class PairingSession extends EventTarget {
   }
 
   // Send the reply we're showing in the ports we connect from as well.
-  async #knock(reply, info) {
+  #knock(reply, info) {
+    return this.#sendReply(reply, info).catch(err => console.warn('Knocking failed:', err));
+  }
+
+  async #sendReply(reply, info) {
     this.#prepareKnocker();
     const knocker = this.#knocker;
     knocker.usedFor = reply;
@@ -642,13 +667,13 @@ export class PairingSession extends EventTarget {
     const { ufrag, pwd } = parseSDP(sdp);
     const sha1 = await ownSha1(this.#certificate);
     if (reply !== this.#reply) return;
+    reply.timer = setTimeout(() => knocker.close(), KNOCK_FOR_MS);
     const count = await knocker.knock(info, { ufrag, pwd, sha1, sdp }, bytesToFp(info.fp));
     if (count) {
       console.log(`Knocking from ${count} ports`);
       setTimeout(() => { if (reply === this.#reply) console.log(`${knocker.answered} of the knocks were answered`); }, NOTE_AFTER_MS);
       if (reply.call) setTimeout(() => { if (reply === this.#reply) reply.call(); }, CALL_AFTER_MS);   // they know who we are by now
     } else reply.knocks = false;
-    reply.timer = setTimeout(() => knocker.close(), KNOCK_FOR_MS);
   }
 
   async #onReply(info, bytes) {
@@ -656,7 +681,8 @@ export class PairingSession extends EventTarget {
     if (!offer?.code) return { result: 'ignored' };
     if (sameBytes(bytes, offer.reply?.bytes)) return { result: 'duplicate' };
     // Left on their screen from before one of us started over. (3.4 and earlier don't say.)
-    if (info.replyTo !== null && !offer.ids.has(info.replyTo)) return { result: 'stale' };
+    if (offer.deskIds.has(info.replyTo)) info.setup = 'passive';
+    else if (info.replyTo !== null && !offer.ids.has(info.replyTo)) return { result: 'stale' };
     if (offer.reply?.scanned) {
       const { ufrag, pwd, fp } = offer.reply.info;
       if (ufrag === info.ufrag && pwd === info.pwd && sameBytes(fp, info.fp)) {
@@ -779,14 +805,19 @@ export class PairingSession extends EventTarget {
     this.#stopTimers(connection);
     this.#link = { pc: connection.pc, channel, role, fp, met: !!connection.met };
     this.#offer = this.#reply = this.#held = null;
-    for (const other of others) this.#drop(other);
     this.#notePlace(connection.pc);
-    this.#knocker?.close();
+    const knocker = this.#knocker;
     this.#knocker = null;
     this.#stopMeeting();
     this.#failures = 0;
     this.#setPhase('connected');
     this.#emit('open', { channel, pc: connection.pc, early });
+    // The good news first: closing the rest takes a while.
+    for (const other of others) this.#stopTimers(other ?? {});
+    setTimeout(() => {
+      for (const other of others) this.#drop(other);
+      knocker?.close();
+    });
   }
 
   // Only Chrome tells a page that someone calls a connection nobody has answered.

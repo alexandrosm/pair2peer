@@ -133,7 +133,8 @@ export async function tryNetwork(ours, theirs = []) {
     contact(nobody.map(a => `turn:${a}:3478?transport=tcp`), 'relay'),
   ]);
   const closed = found => found.failed.some(text => /closed/i.test(text));
-  const refused = (connecting.over && connecting.failed.length === nobody.length)
+  // On mobile data, it's someone else out there who refuses.
+  const refused = (sendsVia() !== 'cellular' && connecting.over && connecting.failed.length === nobody.length)
     || (closed(sending) && !closed(await contact(['stun:127.0.0.1:3478'])));
   return { refused: refused || (visible ? false : null), sending, connecting };
 }

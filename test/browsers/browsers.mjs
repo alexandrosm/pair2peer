@@ -26,9 +26,11 @@ const others = {
 // Chrome as it will be when pages can't change ICE credentials any more.
 const strict = await launchBrowser(['--force-fieldtrials=WebRTC-NoSdpMangleUfrag/Enabled/']);
 const errors = [];
-const open = async name => {
-  if (name === 'chrome') return (await openApp(chrome, server.url)).page;
-  if (name === 'strict') return (await openApp(strict, server.url)).page;
+// A star means: with the experiment that gives the strict one and Firefox one scan (src/pairing/names.js).
+const open = async starred => {
+  const [name, star] = starred.split(/(?=\*)/), url = server.url + (star ? '?flags=names' : '');
+  if (name === 'chrome') return (await openApp(chrome, url)).page;
+  if (name === 'strict') return (await openApp(strict, url)).page;
   const page = await (await others[name].newContext()).newPage();
   // With the camera on, Safari shows real addresses. This one has no camera, so put them in.
   if (name === 'webkit' && !process.env.HIDDEN) await page.addInitScript(ip => {
@@ -39,7 +41,7 @@ const open = async name => {
     } });
   }, lanAddress());
   page.on('pageerror', e => errors.push(`${name}: ${e.message}`));
-  await page.goto(server.url);
+  await page.goto(url);
   for (let i = 0; i < 100 && !await page.evaluate(() => window.pair2peer?.code?.length > 0); i++) await sleep(100);
   return page;
 };
@@ -118,7 +120,7 @@ try {
   }
   // Face to face each camera sees the other's screen, whatever is on it. Then no pair may notice.
   const all = ['strict', 'firefox', 'webkit'];
-  for (const [i, x] of all.entries()) for (const y of all.slice(i)) {
+  for (const [x, y] of [...all.flatMap((x, i) => all.slice(i).map(y => [x, y])), ['strict*', 'firefox*']]) {
     const [a, b] = [await open(x), await open(y)];
     await sleep(1000);
     let on = true;
@@ -137,11 +139,13 @@ try {
     await a.close();
     await b.close();
   }
-  // Only this pair needs the second scan then, and it should say so at once.
-  for (const [shows, scans] of [['strict', 'strict'], ['strict', 'firefox'], ['strict', 'webkit'], ['webkit', 'strict'], ['firefox', 'strict']]) {
+  // Only Firefox and the strict one need the second scan then, and should say so at once. With the
+  // experiment on at both they don't, given a few seconds to aim, and nobody else should notice it.
+  for (const [shows, scans] of [['strict', 'strict'], ['strict', 'firefox'], ['strict', 'webkit'], ['webkit', 'strict'], ['firefox', 'strict'], ['firefox*', 'strict'], ['firefox', 'strict*'],
+    ['firefox*', 'strict*'], ['strict*', 'firefox*'], ['strict*', 'strict*'], ['webkit*', 'strict*'], ['firefox*', 'chrome'], ['firefox*', 'firefox*'], ['firefox*', 'webkit']]) {
     const [a, b] = [await open(shows), await open(scans)];
-    await sleep(1500);
-    const cannot = shows === 'firefox';
+    await sleep(shows === 'firefox*' && scans === 'strict*' ? 5000 : 1500);
+    const cannot = shows.startsWith('firefox') && scans.startsWith('strict') && !(shows.endsWith('*') && scans.endsWith('*'));
     await accept(b, await code(a));
     let good;
     if (cannot) {
@@ -152,6 +156,18 @@ try {
     const ms = await within(8000, a, b);
     if (ms === null || good === false) failed++;
     console.log(`${shows.padEnd(8)} <- ${scans.padEnd(8)} ${ms === null ? 'NO CONNECTION' : cannot ? `two scans, ${ms} ms after the second${good ? ', asked for at once' : ', NOT ASKED FOR'}` : `one scan, ${ms} ms`}`);
+    await a.close();
+    await b.close();
+  }
+  // The second scan comes while the reply is still on its way, which here names the desk rather than the offer.
+  {
+    const [a, b] = [await open('firefox*'), await open('strict*')];
+    await sleep(3000);
+    await accept(b, await code(a));
+    const result = await accept(a, await code(b));
+    const ms = await within(8000, a, b);
+    if (ms === null || result !== 'connecting') failed++;
+    console.log(`firefox* <- strict*  two scans, one right after the other: ${result}, ${ms === null ? 'NO CONNECTION' : `${ms} ms`}`);
     await a.close();
     await b.close();
   }

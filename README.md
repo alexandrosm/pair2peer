@@ -45,6 +45,8 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 - Experiment (`?flags=group` on every device): groups of up to eight. One scan links a newcomer to
   everyone, any phone can keep adding devices, and a [super-hub](lab/super-hub/README.md) on a
   computer has one code that always works.
+- Experiment (`?flags=names` on both): one scan from Chrome to Firefox as it will have to work once Chrome
+  no longer lets pages choose their connection's name and password ([how](lab/names/README.md)).
 - With no internet at all, a computer can hand the app to phones: `npm run serve`.
 - The connection is encrypted with DTLS, keyed to the fingerprints exchanged in the codes. Both
   screens show a check code derived from those fingerprints.
