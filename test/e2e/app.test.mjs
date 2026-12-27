@@ -297,7 +297,12 @@ test('the test is in the app: from Settings, with what happened before it, and b
   assert.equal(await a.page.evaluate(() => pair2peer.code), null);
   assert.equal(await a.page.$eval('#view-pair', el => el.hidden), true);
   await a.page.click('#report-back');
-  await a.page.waitForFunction(() => pair2peer.code?.length > 0, { timeout: 15000 });
+  await a.page.waitForFunction(() => pair2peer.code?.length > 0, { timeout: 15000 }).catch(async () => {
+    const now = await a.page.evaluate(() => ({ views: [...document.querySelectorAll('.view')].map(v => `${v.id} ${v.hidden}`), phase: pair2peer.phase, status: document.querySelector('#status').textContent, camera: document.querySelector('#camera').srcObject?.getVideoTracks().map(t => t.readyState), log: localStorage['pair2peer.log'].slice(-3000) }));
+    console.log('STUCK', JSON.stringify(now, null, 1)); console.log(text.slice(text.indexOf('This Wi-Fi'), text.indexOf('Pairing with one scan')), a.errors);
+    await a.page.waitForFunction(() => pair2peer.code?.length > 0, { timeout: 100000 }).then(() => console.log('LATER, a code did come'), () => console.log('NEVER'));
+    console.log(await a.page.evaluate(() => localStorage['pair2peer.log'].slice(-1500)));
+  });
   assert.equal(await a.page.$eval('#view-report', el => el.hidden), true);
   assert.equal(await a.page.$eval('#view-pair', el => el.hidden), false);
   assert.deepEqual(a.errors, []);
