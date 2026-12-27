@@ -1,4 +1,4 @@
-// Using the other phone's camera and the like, from the launcher on: someone asks, someone allows it, it works, and
+// Using the other phone's camera and the like, from its page on: someone asks, someone allows it, it works, and
 // it's over when either wants that. The phones are two contexts of one headless Chrome, with its make-believe camera
 // (green, with a clock) and microphone (a beep every half second), and stand-ins for what it hasn't got.
 
@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startServer, launchBrowser, openApp, phone, sleep } from './helpers.mjs';
+import { disconnect, enter, leaveRoom, startServer, launchBrowser, openApp, phone, sleep } from './helpers.mjs';
 import { qrPixels } from '../../src/qr/render.js';
 
 const ALL = ['camera', 'microphone', 'speaker', 'screen', 'flashlight', 'vibration', 'motion', 'location', 'scanner', 'nfc'];
@@ -45,7 +45,8 @@ async function pair(first = phone(), second = phone({ model: 'SM-S921B' })) {
 }
 const leave = (...all) => Promise.all(all.map(d => d.context.close()));
 
-const start = (d, part) => d.page.click(`[data-app="${part}"]`);
+const start = async (d, part) => { await enter(d, 'parts'); await d.page.click(`#parts [data-app="${part}"]`); };
+const atParts = d => waitFor(d, () => pair2peer.screens.at(-1) === 'parts');
 async function use(b, a, part) {
   await start(b, part);
   await a.allow();
@@ -53,16 +54,16 @@ async function use(b, a, part) {
 }
 async function home(d) {
   await d.page.goBack();       // the phone's Back button
-  await waitFor(d, () => !document.querySelector('#home').hidden);
+  await atParts(d);
 }
 
 test('each phone shows what the other one has', async () => {
   const [a, b] = await pair();
-  const tiles = d => d.page.$$eval('.tile', all => all.map(el => el.dataset.app));
+  const tiles = async d => { await enter(d, 'parts'); return d.page.$$eval('.tile', all => all.map(el => el.dataset.app)); };
+  assert.equal(await text(a, '#devices strong'), 'Samsung phone');
+  assert.equal(await text(b, '#devices strong'), 'Pixel 9');
   assert.deepEqual(await tiles(a), ALL);
   assert.deepEqual(await tiles(b), ALL);
-  assert.equal(await text(a, '#connected-title'), 'Connected to Samsung phone');
-  assert.equal(await text(b, '#connected-title'), 'Connected to Pixel 9');
   await leave(a, b);
 
   const [computer, mine] = await pair(null, phone());
@@ -433,10 +434,11 @@ test('a question goes away with whoever asked, and everything ends with the conn
 
   // One question right after the other: the end of the first isn't an answer to the second.
   for (const part of ['vibration', 'location', 'microphone']) {
-    await b.page.evaluate(p => document.querySelector(`[data-app="${p}"]`).click(), part);
+    await b.page.evaluate(p => document.querySelector(`#parts [data-app="${p}"]`).click(), part);
     await a.page.waitForSelector('#lend[open]');
-    if (part !== 'microphone') await b.page.evaluate(() => history.back());
-    await waitFor(b, part !== 'microphone' ? () => !document.querySelector('#home').hidden : () => true);
+    if (part === 'microphone') break;
+    await b.page.evaluate(() => history.back());
+    await atParts(b);
   }
   await waitFor(a, () => /microphone/.test(document.querySelector('#lend-title').textContent));
   await sleep(300);
@@ -447,7 +449,7 @@ test('a question goes away with whoever asked, and everything ends with the conn
 
   await use(b, a, 'camera');
   await waitFor(b, () => document.querySelector('.app-camera video')?.videoWidth > 0);
-  await a.page.click('#disconnect');
+  await disconnect(a);
   for (const d of [a, b]) await waitFor(d, () => !pair2peer.connected && !document.querySelector('#view-pair').hidden && document.querySelector('#lending').hidden);
   assert.equal(await b.page.$('.app'), null);
   await sleep(300);
@@ -480,9 +482,9 @@ test('the other side hears why nothing happens', async () => {
     document.dispatchEvent(new Event('visibilitychange'));
   }, hidden);
   await hide(true);
-  await waitFor(b, () => /The Pixel 9 is asleep/.test([...document.querySelectorAll('#app-body .notice')].find(n => !n.hidden)?.textContent));
+  await waitFor(b, () => /The Pixel 9 is asleep/.test([...document.querySelectorAll('#screen-body .notice')].find(n => !n.hidden)?.textContent));
   await hide(false);
-  await waitFor(b, () => [...document.querySelectorAll('#app-body .notice')].every(n => n.hidden));
+  await waitFor(b, () => [...document.querySelectorAll('#screen-body .notice')].every(n => n.hidden));
   await leave(a, b);
 });
 
@@ -512,9 +514,9 @@ test('the report of the other phone comes along with ours, once someone allows i
   assert.match(await text(b, '#report-status'), /Copy or share it all at once/);
 
   // Both are where they were, and still connected.
-  await waitFor(a, () => document.querySelector('#view-report').hidden && !document.querySelector('#view-connected').hidden && document.querySelector('#lending').hidden);
+  await waitFor(a, () => document.querySelector('#view-report').hidden && !document.querySelector('#devices').hidden && document.querySelector('#lending').hidden);
   await b.page.click('#report-back');
-  await waitFor(b, () => !document.querySelector('#view-connected').hidden && document.querySelector('#report-others').hidden);
+  await waitFor(b, () => !document.querySelector('#view-pair').hidden && !document.querySelector('#devices').hidden && document.querySelector('#report-others').hidden);
   assert.deepEqual([await a.page.evaluate(() => pair2peer.connected), await b.page.evaluate(() => pair2peer.connected)], [true, true]);
   await leave(a, b);
 });

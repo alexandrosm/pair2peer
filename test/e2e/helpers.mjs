@@ -131,6 +131,38 @@ export const slowIphone = async page => {
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// From the list of devices into a room (the one with this title, or the first there is), and into an app there. If it's
+// open already that's fine.
+export async function enter(dev, app = null, title = null) {
+  const { page } = dev, on = (...names) => page.waitForFunction(names => String(pair2peer.screens) === names, { timeout: 5000 }, String(names));
+  const open = await page.evaluate(() => pair2peer.screens);
+  if (!open.length) {
+    const room = await page.waitForFunction(title => pair2peer.rooms.find(r => !title || r.title === title)?.id, { timeout: 15000 }, title);
+    await page.click(`#devices [data-key="${await room.jsonValue()}"]`);
+    await on('room');
+  }
+  if (!app || open[1] === app) return;
+  await page.waitForSelector(`#room-apps [data-app="${app}"]:not([disabled])`, { timeout: 5000 });
+  await page.click(`#room-apps [data-app="${app}"]`);
+  await on('room', app);
+}
+/** Back to the list of devices, with the button on the screen. */
+export async function leaveRoom({ page }) {
+  for (let left = await page.evaluate(() => pair2peer.screens.length); left; left--) {
+    await page.click('#screen-back');
+    await page.waitForFunction(n => pair2peer.screens.length < n, { timeout: 5000 }, left);
+  }
+}
+/** Disconnect from the device with this name, or the first one. */
+export async function disconnect(dev, title = null) {
+  await leaveRoom(dev);
+  await enter(dev, null, title);
+  await dev.page.click('#disconnect');
+}
+/** What has been said in all rooms, what the app itself put there included. */
+export const said = ({ page }) => page.evaluate(() => pair2peer.rooms.flatMap(r => r.said).join('\n'));
+export const hears = ({ page }, text, timeout = 5000) => page.waitForFunction(t => pair2peer.rooms.some(r => r.said.some(s => s.includes(t))), { timeout }, text);
+
 // A phone with Android 17, at home. `keeps`: does it keep Chrome off the Wi-Fi? Then it refuses to send
 // anything there, and Chrome closes the socket. `allows`: does the person choose Allow when asked? The page can change
 // both, in window.android. `via`: what the phone sends everything over. `there`: the address of another phone that answers.

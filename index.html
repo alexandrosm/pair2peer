@@ -27,14 +27,13 @@
     </header>
     <p id="update-banner" class="banner" hidden>A new version is ready. It loads by itself when you're done here.</p>
     <div id="lending" class="lending" role="status" aria-label="In use" hidden></div>
+    <div id="notices" class="notices" role="status" aria-label="News"></div>
 
-    <!-- Your half on top, theirs below, and what to do in between. -->
-    <section id="view-pair" class="pair" aria-label="Pair with another device">
+    <!-- The first screen: who is connected, if anyone, and the code for the next one. It has your half on top, theirs
+         below, and what to do in between. -->
+    <section id="view-pair" class="pair" aria-label="Devices">
+      <div id="devices" class="devices" role="group" aria-label="Connected devices" hidden></div>
       <div class="your-half">
-        <div id="adding" class="banner" hidden>
-          <p id="adding-text"></p>
-          <button id="adding-done" type="button">Done</button>
-        </div>
         <div id="via" class="banner" hidden>
           <p id="via-text"></p>
           <div class="row">
@@ -102,57 +101,14 @@
       <pre id="report-text" class="report mono"></pre>
     </section>
 
-    <section id="view-connected" class="view connected" hidden aria-label="Connected">
+    <!-- What lies behind it: a device or several (src/apps/room-view.js), and the apps to use with them. -->
+    <section id="view-screen" class="view screen" hidden aria-labelledby="screen-title">
+      <div class="screen-head">
+        <button id="screen-back" type="button" class="icon-button" aria-label="Back"></button>
+        <h2 id="screen-title" tabindex="-1"></h2>
+      </div>
       <p id="link-status" class="notice" role="status" hidden></p>
-
-      <div id="home" class="home">
-        <div class="connected-head">
-          <h2 id="connected-title">Connected</h2>
-          <button id="disconnect" type="button" class="secondary">Disconnect</button>
-        </div>
-        <p id="check-line" class="fine">Both screens should show <strong id="check-code" class="check-code">…</strong></p>
-        <ul id="members" class="peers" aria-label="Connected devices" hidden></ul>
-        <button id="add-device" type="button" class="secondary wide" hidden>Add a device</button>
-
-        <!-- The other phone. Its parts are apps on its home screen. -->
-        <div id="their-phone" class="their-phone">
-          <div id="owners" class="owners" role="group" aria-label="Whose parts"></div>
-          <div id="parts" class="tiles"></div>
-          <p id="parts-note" class="hint"></p>
-        </div>
-        <!-- What both do together. -->
-        <div class="dock">
-          <button id="open-chat" type="button" class="secondary">Chat <span id="chat-unread" class="unread" hidden></span></button>
-          <button id="open-draw" type="button" class="secondary">Draw</button>
-        </div>
-      </div>
-
-      <div id="open-app" class="open-app" hidden>
-        <div class="app-head">
-          <button id="app-back" type="button" class="icon-button" aria-label="Back"></button>
-          <h2 id="app-title" tabindex="-1"></h2>
-        </div>
-        <div id="app-body" class="app-body" hidden></div>
-
-        <div id="panel-chat" hidden>
-          <ol id="messages" class="messages" aria-live="polite"></ol>
-          <form id="chat-form" class="row">
-            <input id="chat-input" autocomplete="off" placeholder="Message" aria-label="Message" maxlength="4000">
-            <button type="submit">Send</button>
-          </form>
-        </div>
-
-        <div id="panel-draw" hidden>
-          <div id="palette" class="palette">
-            <button type="button" data-color="#000000" aria-pressed="true" aria-label="Black" style="--c:#000000"></button>
-            <button type="button" data-color="#ef4444" aria-pressed="false" aria-label="Red" style="--c:#ef4444"></button>
-            <button type="button" data-color="#3b82f6" aria-pressed="false" aria-label="Blue" style="--c:#3b82f6"></button>
-            <button type="button" data-color="#10b981" aria-pressed="false" aria-label="Green" style="--c:#10b981"></button>
-            <button id="clear-canvas" type="button" class="secondary">Clear</button>
-          </div>
-          <canvas id="board" class="board" aria-label="Shared drawing: changes appear on both screens"></canvas>
-        </div>
-      </div>
+      <div id="screen-body" class="screen-body"></div>
     </section>
   </main>
 

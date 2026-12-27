@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { android17, phone, shyIphone, startServer, launchBrowser, openApp, sleep, BROWSERS, DIST } from './helpers.mjs';
+import { android17, disconnect, enter, hears, leaveRoom, phone, shyIphone, startServer, launchBrowser, openApp, sleep, BROWSERS, DIST } from './helpers.mjs';
 import { decode, encodeInfo, offerId } from '../../src/codec/sdp-codec-v3.js';
 import { codeToLink } from '../../src/codec/link.js';
 
@@ -68,11 +68,19 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
     }
   });
 
-  await t.test('both screens show the same check code', async () => {
-    const read = dev => dev.page.waitForFunction(() => /^[0-9A-Z]{3}-[0-9A-Z]{3}$/.test(document.getElementById('check-code').textContent))
-      .then(() => dev.page.$eval('#check-code', el => el.textContent));
+  await t.test('the other one is in the list, with the code for the next one below, and both show the same check code', async () => {
+    const read = async dev => {
+      await waitFor(dev, () => /^[0-9A-Z]{3}-[0-9A-Z]{3}$/.test(document.querySelector('#devices small')?.textContent));
+      const listed = await dev.page.$eval('#devices small', el => el.textContent);
+      await enter(dev);
+      assert.equal(await dev.page.$eval('#check-code', el => el.textContent), listed);
+      await leaveRoom(dev);
+      return listed;
+    };
     const [ca, cb] = await Promise.all([read(a), read(b)]);
     assert.equal(ca, cb);
+    await waitFor(a, () => pair2peer.phase === 'offering' && document.querySelector('#qr-card').dataset.state === 'ready' && /add another device/.test(document.querySelector('#status').textContent), null, 12000);
+    assert.deepEqual(await a.page.evaluate(() => [document.querySelector('#camera').srcObject, document.querySelector('#camera-off').hidden]), [null, false], 'the camera is off until somebody wants it');
   });
 
   await t.test('the connection is direct and encrypted', async () => {
@@ -82,11 +90,22 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
   });
 
   await t.test('chat messages arrive, rendered as text rather than HTML', async () => {
-    await a.page.click('#open-chat');
+    await enter(a, 'chat');
     await a.page.type('#chat-input', 'hello from A');
     await a.page.click('#chat-form button');
-    await waitFor(b, () => [...document.querySelectorAll('#messages .theirs')].some(li => li.textContent === 'hello from A'));
-    assert.equal(await b.page.$eval('#chat-unread', el => !el.hidden && el.textContent), '1', 'and the launcher there says so');
+    // Nobody has the chat open there, so the list says what has come.
+    await waitFor(b, () => document.querySelector('#devices small').textContent === 'hello from A' && document.querySelector('#devices .unread')?.textContent === '1');
+    // On another screen a line at the top does, and a tap opens it.
+    await enter(b, 'draw');
+    await a.page.type('#chat-input', 'anyone?');
+    await a.page.click('#chat-form button');
+    await waitFor(b, () => document.querySelector('#notices small')?.textContent === 'anyone?');
+    await b.page.click('#notices button');
+    await waitFor(b, () => String(pair2peer.screens) === 'room,chat' && [...document.querySelectorAll('#messages .theirs')].map(li => li.textContent).join() === 'hello from A,anyone?');
+    assert.equal(await b.page.evaluate(() => pair2peer.rooms[0].unread.chat), 0);
+    await leaveRoom(b);
+    assert.equal(await b.page.$('#devices .unread'), null);
+    assert.match(await b.page.$eval('#devices small', el => el.textContent), /^\w{3}-\w{3}$/);
 
     const evil = '<img src=x onerror="window.__owned=1">';
     await b.page.evaluate(text => pair2peer.send(text), evil);
@@ -102,9 +121,8 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
   });
 
   await t.test('a stroke drawn on one canvas appears on the other, while it is being drawn', async () => {
-    await a.page.click('#app-back');
-    await waitFor(a, () => !document.querySelector('#home').hidden);
-    await a.page.click('#open-draw');
+    await leaveRoom(a);
+    await Promise.all([a, b].map(d => enter(d, 'draw')));
     const box = await (await a.page.$('#board')).boundingBox();
     await a.page.mouse.move(box.x + 40, box.y + 40);
     await a.page.mouse.down();
@@ -121,12 +139,21 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
     await a.page.click('#clear-canvas');
     await waitFor(b, () => pair2peer.strokeCount === 0);
     assert.equal(await dark(b), 0);
-    await a.page.click('#app-back');
+    // What is drawn while nobody looks is there later on.
+    await leaveRoom(b);
+    await a.page.mouse.move(box.x + 190, box.y + 120);
+    await a.page.mouse.down();
+    await a.page.mouse.move(box.x + 40, box.y + 40, { steps: 5 });
+    await a.page.mouse.up();
+    await waitFor(b, () => pair2peer.strokeCount === 1);
+    await enter(b, 'draw');
+    assert.ok(Math.abs(await dark(b) - await dark(a)) < 5);
+    await a.page.click('#clear-canvas');
   });
 
   await t.test('disconnecting returns both devices to pairing, and they pair again', async () => {
-    await a.page.click('#disconnect');
-    await waitFor(b, () => !pair2peer.connected && pair2peer.phase === 'offering');
+    await disconnect(a);
+    await waitFor(b, () => !pair2peer.connected && pair2peer.phase === 'offering' && !pair2peer.screens.length);
     await waitFor(a, () => !pair2peer.connected && pair2peer.phase === 'offering');
     assert.match(await b.page.$eval('#status', el => el.textContent), /Disconnected/);
     await pairFaceToFace(a, b);
@@ -204,7 +231,7 @@ test('when both scan at the same moment, both keep the same connection, and it s
     assert.ok(sa.connected && sb.connected);
     assert.deepEqual([sa.role, sb.role].sort(), ['answerer', 'offerer']);
     await a.page.evaluate(() => pair2peer.send('same connection?'));
-    await waitFor(b, () => document.getElementById('messages').textContent.includes('same connection?'), undefined, 2000);
+    await hears(b, 'same connection?', 2000);
     assert.deepEqual([...a.errors, ...b.errors], []);
     await a.context.close();
     await b.context.close();
@@ -553,7 +580,7 @@ test('a new version loads by itself, but waits while a sheet is open or two devi
   await sleep(2500);
   assert.equal(await a.page.title(), 'two');
   assert.equal(await a.page.evaluate(() => pair2peer.connected), true, 'an update must not drop a connection');
-  await a.page.click('#disconnect');
+  await disconnect(a);
   await loaded(a.page, 'three');
   for (const { context } of [a, b]) await context.close();
   await own.close();

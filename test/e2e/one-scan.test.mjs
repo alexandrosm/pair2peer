@@ -3,7 +3,7 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, launchBrowser, openApp, phone, slowIphone, sleep } from './helpers.mjs';
+import { hears, launchBrowser, openApp, phone, sleep, slowIphone, startServer } from './helpers.mjs';
 import { decode } from '../../src/codec/sdp-codec-v3.js';
 
 let server;
@@ -27,8 +27,8 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
           assert.equal((await accept(b, await code(a))), 'answered');
           await Promise.all([connected(a), connected(b)]);
           await a.page.evaluate(() => pair2peer.send('hi'));
-          await b.page.waitForFunction(() => document.getElementById('messages').textContent.includes('hi'));
-          const checks = await Promise.all([a, b].map(d => d.page.waitForFunction(() => /^\w{3}-\w{3}$/.test(document.getElementById('check-code').textContent) && document.getElementById('check-code').textContent).then(h => h.jsonValue())));
+          await hears(b, 'hi');
+          const checks = await Promise.all([a, b].map(d => d.page.waitForFunction(() => /^\w{3}-\w{3}$/.exec(document.querySelector('#devices small')?.textContent)?.[0]).then(h => h.jsonValue())));
           assert.equal(checks[0], checks[1]);
           assert.match(await peer(a), /^(\w\w:){31}\w\w$/);
           assert.deepEqual([...a.errors, ...b.errors], []);

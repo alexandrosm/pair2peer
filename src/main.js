@@ -1,6 +1,5 @@
-// pair2peer app: wires the pairing session, camera scanner and QR display to the page, and runs the demo
-// apps over the resulting data channel: chat, a shared canvas, and those that use the other phone's camera
-// and the like.
+// pair2peer app: wires the pairing session, camera scanner and QR display to the page, and what lies behind it: the
+// devices that are connected, and the apps to use with one of them or with several (apps/index.js).
 
 import './app.css';
 import { installLogCapture, onLogEntry, logEntries, clearLog, logAsText, formatEntry } from './debug/log.js';
@@ -25,11 +24,15 @@ import { bytesToFp, decode } from './codec/sdp-codec-v3.js';
 import { MAX_MESSAGE_BYTES, encodeMessage, utf8ByteLength } from './net/protocol.js';
 import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
 import { aboutDevice, askForLocalNetwork, describeDevice, keptOff, localNetworkPermission, mobileDataOn, needsNearbyDevices } from './net/trouble.js';
-import { mountChat } from './apps/chat.js';
-import { mountCanvas } from './apps/canvas.js';
-import { mountLauncher } from './apps/launcher.js';
+import { APPS, cleanApps } from './apps/index.js';
+import { chat } from './apps/chat.js';
+import { mountDevices } from './apps/devices.js';
 import { mountLending } from './apps/lending.js';
 import { askForReports, reportOf } from './apps/reports.js';
+import { mountNotices } from './apps/notices.js';
+import { openRoom } from './apps/room-view.js';
+import { mountScreens } from './apps/screens.js';
+import { Rooms, listed } from './rooms/rooms.js';
 import { cleanParts, partsFound, partsHere } from './parts/catalogue.js';
 import { makeDrivers } from './parts/drivers.js';
 import { Uses } from './parts/uses.js';
@@ -47,10 +50,10 @@ let testing = testMode;                // the report is on screen
 let identity = testMode ? null : Identity.load({ keep: settings.remember });   // a promise
 let known = null;                                      // the Identity, once loaded
 
-let session = null;      // the pairing on screen, if any; once it connects it belongs to the group
+let pairing = false;     // there is a code on screen, or will be in a moment
+let session = null;      // its pairing; once it connects it belongs to the group
 let scanner = null;
-let group = null;        // our links to other devices (group/group.js); usually just one
-let adding = false;      // showing a code for more devices while others are connected
+let group = null;        // our links to other devices (group/group.js); often just one
 const connected = () => !!group?.size;
 let ourName = deviceName();   // what others call this device
 // Devices we know connect by themselves (pairing/meet.js), but not those someone has just pressed
@@ -74,6 +77,7 @@ let linkCode = testMode ? null : takeLinkCode();
 // Someone who came in through a link needs no camera: they show one code and the other phone scans
 // it. The camera is asked for only if they want it, or if that attempt fails.
 let useCamera = !linkCode;
+let usedCamera = useCamera;   // before anyone was connected. Then it's off until someone turns it on
 
 // ---------- where codes link to ----------
 
@@ -119,6 +123,9 @@ const PHASE_TEXT = {
   answered: 'Got it. Now let their camera see this code',
   connecting: 'Connecting…',
 };
+const NEXT_TEXT = 'To add another device, scan this code with it';
+const FULL_TEXT = `That's everyone there's room for: ${MAX_MEMBERS} devices.`;
+const ALONE_TEXT = 'This browser can only connect to one device at a time.';
 
 // On the phone that came in through a link, with its camera off.
 const GUEST_TEXT = {
@@ -145,7 +152,7 @@ let holdTimer = null;
 function setStatus(text, tone = 'info', holdMs = 0) {
   $('status').textContent = text;
   $('status').dataset.tone = $('todo').dataset.tone = tone;
-  const start = !holdMs && session?.phase === 'offering' && !knocked && !adding;
+  const start = !holdMs && session?.phase === 'offering' && !knocked && !connected();
   const here = start ? friendsHere().filter(p => !p.code) : [];
   $('hint').textContent = !start ? '' : here.length ? KNOWN_HINT(here.length > 1 ? 'A device you know' : `Your other device (${here[0].name})`) : HINT;
   $('hint').hidden = !start;
@@ -161,14 +168,15 @@ function setStatus(text, tone = 'info', holdMs = 0) {
 }
 
 function showPhase() {
-  if (!session) return;
+  if (!session && !connected()) return;
   const wait = holdUntil - Date.now();
   if (wait > 0) {   // a message is being held on screen: show the phase once it expires
     clearTimeout(holdTimer);
     holdTimer = setTimeout(showPhase, wait + 20);
     return;
   }
-  const text = (session.phase === 'answered' && session.toHub && HUB_TEXT) || (knocked && session.phase === 'offering' && KNOCK_TEXT) || (!useCamera && GUEST_TEXT[session.phase]) || (session.phase === 'answered' && faceToFace() && FACING_TEXT) || PHASE_TEXT[session.phase];
+  if (!session) return void (pairing || setStatus(group.full ? FULL_TEXT : ALONE_TEXT));
+  const text = (session.phase === 'answered' && session.toHub && HUB_TEXT) || (knocked && session.phase === 'offering' && KNOCK_TEXT) || (connected() && session.phase === 'offering' && NEXT_TEXT) || (!useCamera && GUEST_TEXT[session.phase]) || (session.phase === 'answered' && faceToFace() && FACING_TEXT) || PHASE_TEXT[session.phase];
   // The other colour means: now you.
   if (text) setStatus(text, session.phase === 'answered' || (knocked && session.phase === 'offering') ? 'turn' : 'info');
 }
@@ -240,32 +248,39 @@ function drawCode(bytes, kind) {
   console.log(`Showing ${kind} code: ${bytes.length} bytes, QR v${version}`);
 }
 
+// Someone has just connected: how long until the code for the next one. Their camera may still be on this screen, and
+// would take it for the one they are after.
+const SETTLE_MS = 2500;
+
 let generation = 0;   // a newer startPairing() call supersedes an older one still in progress
 
 // `tries`: how often in a row it hasn't even started.
 async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
   const gen = ++generation;
   const offer = linkCode;
+  pairing = true;
   session?.close();
   session = null;
-  if (!connected()) adding = false;
   if (!connected()) pwa.applyUpdate();
   showView();
   $('qr-card').dataset.state = 'empty';
   showCamera();
-  setStatus(note || (useCamera ? 'Starting the camera…' : 'Preparing your code…'), note ? tone : 'info', note ? 6000 : 0);
+  setStatus(note || (connected() ? 'Connected' : useCamera ? 'Starting the camera…' : 'Preparing your code…'), note ? tone : connected() ? 'ok' : 'info', note ? 6000 : 0);
 
   if (useCamera) await startCamera();
   known = await identity;
+  if (connected() && !offer) await new Promise(r => setTimeout(r, SETTLE_MS));
   await roomToPair();
   if (gen !== generation) return;
   knocked = false;
-  const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), friends, knock: !settings.bothScan, scanning: useCamera, faceToFace, names: flags.has('names') });
+  // While others are connected, those we know may call at any time.
+  const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), friends, knock: !settings.bothScan, scanning: useCamera || connected(), faceToFace, names: flags.has('names') });
+  s.onScreen = !screens.depth;
   answerDoor();   // this one does, so nobody else has to
   s.addEventListener('code', e => {
     if (s !== session) return;
     showCode(e.detail.bytes, e.detail.kind);
-    askToReach(s, offer).catch(err => console.warn('Could not tell whether we may reach others:', err));
+    if (!connected()) askToReach(s, offer).catch(err => console.warn('Could not tell whether we may reach others:', err));
   });
   s.addEventListener('phase', e => {
     if (s !== session) return;
@@ -279,7 +294,7 @@ async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
     if (s !== session) return;
     console.log('Someone scanned our code');
     knocked = true;
-    if (!useCamera && navigator.mediaDevices?.getUserMedia) turnOnCamera();
+    if (!useCamera && !screens.depth && navigator.mediaDevices?.getUserMedia) turnOnCamera();
     showPhase();
   });
   s.addEventListener('silence', e => { if (s === session) onSilence(s, e.detail.code).catch(err => console.warn('Could not tell whether we may reach others:', err)); });
@@ -291,13 +306,17 @@ async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
     if (s !== session) return;
     console.warn('Pairing attempt failed:', e.detail.reason);
     knocked = false;
-    if (e.detail.both) useCamera = true;   // a link's code is used up: the next one is scanned here
+    if (e.detail.both && !screens.depth) useCamera = true;   // a link's code is used up: the next one is scanned here
     if (e.detail.both) return void setStatus('It didn\'t connect. Looking for the reason…', 'warn', 6000);   // then 'trouble'
     const hint = e.detail.failures >= 2 ? ' Are both devices on the same Wi-Fi?' : '';
-    if (!useCamera && navigator.mediaDevices?.getUserMedia) turnOnCamera();   // the link's code is used up: scan the new one here
+    if (!useCamera && !screens.depth && navigator.mediaDevices?.getUserMedia) turnOnCamera();   // the link's code is used up: scan the new one here
     setStatus(`That attempt didn't connect, so here is a fresh code.${hint}`, 'warn', 6000);
   });
-  s.addEventListener('trouble', e => { if (s === session) showTrouble(e.detail); });
+  s.addEventListener('trouble', e => {
+    if (s !== session) return;
+    if (screens.depth) startPairing();   // they have gone on to something else
+    else showTrouble(e.detail);
+  });
   try {
     const outcome = await s.start(offer);
     if (outcome) console.log('Code from the link:', outcome.result, outcome.error?.message || '');
@@ -320,8 +339,34 @@ async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
   if (gen === generation && !connected()) callHub();
 }
 
-// Whom to connect to without a scan, and where to look for them.
-const friends = () => known.peers.map(p => ({ ...p, id: toHex(p.fp) })).filter(p => !weLeft.has(p.id));
+function stopPairing() {
+  pairing = false;
+  generation++;   // in case it was still starting
+  session?.close();
+  session = null;
+  scanner?.stop();
+}
+
+/** There is a code for as long as there's room for one more, also behind other screens. `note`: see startPairing(). */
+function tendCode(note, options) {
+  const wanted = !testing && (!connected() || (group.enabled && !group.full));
+  if (wanted && !pairing) return void startPairing(note, options);
+  if (!wanted && pairing) stopPairing();
+  if (note) setStatus(note, options?.tone ?? 'warn', 6000);
+  showView();
+  showPhase();
+  answerDoor();
+}
+/** A setting has changed that the code on screen depends on. */
+function renewCode(note) {
+  if (pairing) startPairing(note, { tone: connected() ? 'info' : 'warn' });
+}
+
+// Whom to connect to without a scan, and where to look for them. Not those who are here, unless their link is interrupted:
+// they may have started over.
+const interrupted = link => link.session?.phase === 'interrupted';
+const present = id => connected() && group.links.some(l => l.id === id && !interrupted(l));
+const friends = () => known.peers.map(p => ({ ...p, id: toHex(p.fp) })).filter(p => !weLeft.has(p.id) && !present(p.id));
 const friendsHere = () => (session && known && !settings.bothScan ? friends().filter(p => !leftUs.has(p.id) && session.canFind(p)) : []);
 $('again').addEventListener('click', () => {
   weLeft.clear();
@@ -346,19 +391,16 @@ function callHub() {
   s.start(hub.code).catch(err => console.warn('The hub could not be called:', err));
 }
 
-// While connected, someone we know may call as well. In a group that's anyone, as long as there's room;
-// otherwise only a device whose link is interrupted, because it may have started over.
+// Without a code there's still someone to wait for, if their link is interrupted.
 let doorbell = null;
-const interrupted = link => link.session?.phase === 'interrupted';
 function answerDoor() {
-  const wanted = connected() && !session && !adding && !settings.bothScan && known.kept && (group.enabled ? !group.full : group.links.some(interrupted));
+  const wanted = connected() && !pairing && !testing && !settings.bothScan && known.kept && group.links.some(interrupted);
   if (wanted === !!doorbell) return;
   doorbell?.close();
   doorbell = null;
   if (!wanted) return;
   const here = group;
-  const expected = p => (here.enabled ? !here.links.some(l => l.id === p.id && !interrupted(l)) : here.links.some(l => l.id === p.id));
-  const s = doorbell = newSession({ friends: () => friends().filter(expected) });
+  const s = doorbell = newSession({ friends: () => friends().filter(p => here.links.some(l => l.id === p.id)) });
   s.addEventListener('open', e => {
     if (s !== doorbell) return;
     doorbell = null;
@@ -374,19 +416,18 @@ const newSession = options => new PairingSession({
 });
 
 function showView() {
+  const behind = !testing && screens.depth > 0;
   $('view-report').hidden = !testing;
-  if (testing) { $('view-pair').hidden = $('view-connected').hidden = true; return; }
-  const pairing = !connected() || adding;
-  $('view-connected').hidden = pairing;
-  $('view-pair').hidden = !pairing;
-  $('adding').hidden = !(adding && connected());
+  $('view-screen').hidden = !behind;
+  $('view-pair').hidden = testing || behind;
+  $('view-pair').toggleAttribute('data-connected', connected());
+  $('view-pair').toggleAttribute('data-no-code', !pairing);
   $('details').hidden = !connected();
-  $('adding-text').textContent = `${connectedTo()}. Each device that scans this code joins you.`;
 }
 
 // With a hub in the group, show its code rather than ours: it always works, whatever browser this is.
 function showCode(bytes, kind) {
-  const hub = kind === 'offer' && adding && group?.hub;
+  const hub = kind === 'offer' && group?.hub;
   drawCode(hub ? hub.code : bytes, kind);
 }
 
@@ -400,13 +441,17 @@ $('use-camera').addEventListener('click', turnOnCamera);
 // The app was already open in this tab when a link brought another code.
 window.addEventListener('hashchange', () => {
   const code = testing ? null : takeLinkCode();
-  if (!code || (connected() && !group.enabled)) return;
-  adding = connected();
+  if (!code || (connected() && (!group.enabled || group.full))) return;
   linkCode = code;
   useCamera = false;
   scanner?.stop();
+  screens.reset();
   startPairing();
 });
+
+function hereAlready(bytes) {
+  try { return present(toHex(decode(bytes).fp)); } catch { return false; }
+}
 
 async function acceptCode(scanned) {
   if (isFrame(scanned)) return readReport(scanned);
@@ -418,6 +463,10 @@ async function acceptCode(scanned) {
     return 'via';
   }
   const bytes = scanToCode(scanned);
+  if (hereAlready(bytes)) {
+    setStatus('That one is connected already. Scan the next one.', 'info', 3000);
+    return 'connected';
+  }
   const { result, error } = await s.accept(bytes);
   if (s !== session) return result;
   if (result !== 'duplicate') console.log('Scanned code:', result, error?.message || '');
@@ -552,37 +601,76 @@ window.addEventListener('focus', () => lookNow());
 
 // ---------- connected ----------
 
-function send(msg, link = null) {
-  if (!connected()) return false;
+/** Returns how many of `links` it went out to. */
+function send(msg, links = group?.links) {
+  if (!connected()) return 0;
   if (utf8ByteLength(encodeMessage(msg)) > MAX_MESSAGE_BYTES) {
     console.warn('Refusing to send oversized message:', msg?.type);
-    return false;
+    return 0;
   }
-  return group.send(msg, link ? [link] : undefined) > 0;
+  return group.send(msg, links);
 }
-
-const chat = mountChat({ list: $('messages'), form: $('chat-form'), input: $('chat-input'), send });
-const board = mountCanvas({ canvas: $('board'), palette: $('palette'), clearButton: $('clear-canvas'), send });
 
 // Using each other's camera and so on. Whoever holds the phone is asked first.
 let ourParts = partsHere();
 partsFound().then(found => { ourParts = found; });
 const lending = mountLending({ bar: $('lending'), sheet: $('lend'), here: deviceName() });
 const uses = new Uses({
-  send,
+  send: (msg, link) => send(msg, [link]) > 0,
   confirm: lending.confirm,
   drivers: makeDrivers(ourParts, { reader: qrReader, test: tell => reportFor(tell) }),
   media: link => ({ iceServers: iceServersFor(settings), addresses: link.session?.addresses ?? [] }),
 });
 uses.addEventListener('change', () => lending.show(uses, id => uses.distrust(id)));
-const launcher = mountLauncher({ view: $('view-connected'), uses, us: ourName, together: { chat: $('panel-chat'), draw: $('panel-draw') } });
 
-const connectedTo = () => (group?.size > 1 ? `Connected to ${group.size} devices` : 'Connected');
+// The devices that are here, one by one and together, and what to do with them. These stay as they are when somebody
+// goes and comes back.
+const rooms = new Rooms({ links: () => group?.links ?? [], me: () => group?.id, send });
+const screens = mountScreens({ view: $('view-screen'), onChange: onScreen });
+const notices = mountNotices($('notices'));
+mountDevices({ list: $('devices'), rooms, open: room => visit(room) });
+let here = null;         // the room that is open
+
+rooms.addEventListener('news', ({ detail: { room, app, link, text } }) => {
+  showWaiting();
+  const key = `${room.id} ${app}`;
+  if (!link) notices.clear(k => k === key);
+  else if (text && screens.depth && !testing) notices.show({ key, image: app, name: room.kind === 'one' ? link.name : room.kind === 'all' ? `${link.name} to everyone` : `${link.name} to ${room.title}`, text, onOpen: () => visit(room, app) });
+});
+rooms.addEventListener('join', ({ detail: { room, link } }) => { for (const app of Object.values(APPS)) app.catchUp?.(room, link); });
+
+/** Open this room, and maybe an app in it. */
+async function visit(room, app = null) {
+  await screens.reset();
+  if (!room.links.length) return;
+  here = room;
+  const view = openRoom({ room, screens, tools: { screens, uses, here: ourName }, onDisconnect: disconnect, onClose() { here = null; } });
+  if (app) view.start(app);
+}
+
+// Another screen is up. The camera is only for the first one, and only until someone has moved on.
+function onScreen() {
+  if (screens.depth) {
+    useCamera = false;
+    scanner?.stop();
+  } else {
+    showCamera();
+    notices.clear();
+  }
+  if (session) session.onScreen = !screens.depth;
+  showView();
+  showLinkState();
+  showWaiting();
+}
+
+function showWaiting() {
+  screens.waiting(rooms.list.some(room => room.anyUnread && !(room === here && screens.depth === 1)));
+}
 
 function showLinkState() {
-  const waiting = group.links.filter(l => l.session?.phase === 'interrupted');
+  const waiting = here?.links.filter(interrupted) ?? [];
   $('link-status').hidden = !waiting.length;
-  $('link-status').textContent = `Connection ${group.size > 1 ? `to ${waiting.map(l => l.name).join(', ')} ` : ''}interrupted. Waiting for it to come back…`;
+  $('link-status').textContent = `Trying to reach ${listed(waiting.map(l => `the ${l.name}`))} again…`;
 }
 
 // Tell both people it worked, even though neither can see their own screen right now.
@@ -600,19 +688,23 @@ function celebrateConnection() {
 
 function onOpen(s, detail) {
   session = null;
-  if (!connected()) group = newGroup();
+  pairing = false;
+  if (!connected()) {
+    group = newGroup();
+    usedCamera = useCamera;
+    useCamera = false;
+    scanner?.stop();
+  }
   group.addSession(s, detail);
-  if (adding && !group.full) return void startPairing(`${connectedTo()}. Scan the next one, or press Done.`, { tone: 'info' });
-  adding = false;
-  scanner?.stop();
   $('no-camera').close();
-  showView();
+  tendCode();
 }
 
 function newGroup() {
   const g = new Group({
     fp: known.fp ?? new Uint8Array(32),
-    enabled: flags.has('group') && !!known.certificate,
+    enabled: !!known.certificate,
+    without: weLeft.keys(),
     // Someone a member introduces, or a hub: no camera involved, so no guessing or getting ready.
     connect: ({ knock }) => newSession({ knock: knock && !settings.bothScan, scanning: false }),
   });
@@ -621,7 +713,7 @@ function newGroup() {
   g.addEventListener('join', mine(({ link, again }) => onJoin(link, again)));
   g.addEventListener('leave', mine(({ link, reason, bye }) => onLeave(link, reason, bye)));
   g.addEventListener('message', mine(({ link, msg }) => onMessage(link, msg)));
-  g.addEventListener('state', mine(showMembers));
+  g.addEventListener('state', mine(showDevices));
   return g;
 }
 
@@ -630,31 +722,32 @@ function onJoin(link, again) {
   if (again) uses.drop(link.id);   // whatever went over the old connection
   else celebrateConnection();
   send({
-    type: 'hello', app: 'pair2peer', version: VERSION, device: ourName, keeps: known.kept, has: ourParts,
+    type: 'hello', app: 'pair2peer', version: VERSION, device: ourName, keeps: known.kept, has: ourParts, apps: Object.keys(APPS),
     ...(known.kept && s.place && { place: s.place }),
     ...(group.enabled && { kind: 'browser', can: Object.keys(EVERYONE) }),
-  }, link);
-  // The newcomer asks whoever let it in for the current drawing. When two meet again it may be either,
-  // so whoever has nothing asks.
-  if (!link.via && group.size === 1 && (s.met ? !board.strokeCount : s.role === 'answerer')) send({ type: 'request-state' }, link);
-  if (!link.via) {
-    const before = known.find(link.fp);
-    chat.note(`${before ? `Reconnected to a device you know (${before.name})` : 'Connected'} at ${new Date().toLocaleTimeString()}`);
-  }
+  }, [link]);
+  note(rooms.with(link), known.find(link.fp) ? 'Connected again' : 'Connected');
   for (const left of [leftUs, weLeft]) left.delete(link.id);
   keepLeft();
   console.log(`Connected as ${s.role}${s.met ? ', without a scan' : ''}${link.via ? `, introduced by ${link.via.name}` : ''}`);
-  if (globalThis.crypto?.subtle && s.fingerprint) checkCode(s.fingerprint, link.fp).then(code => { link.check = code; showMembers(); });
-  showMembers();
+  if (globalThis.crypto?.subtle && s.fingerprint) checkCode(s.fingerprint, link.fp).then(code => { link.check = code; showDevices(); });
+  rooms.joined(link);
+  showDevices();
   setTimeout(refreshDetails, 500);
 }
+
+const note = (room, text) => chat.note(room, `${text} at ${new Date().toLocaleTimeString()}`);
 
 function onLeave(link, reason, bye) {
   if (bye) leftUs.add(link.id);
   uses.drop(link.id);
+  note(rooms.with(link), 'Disconnected');
+  if (here?.id === link.id) screens.reset();
   if (connected()) {
-    chat.note(`${link.name} left`);
-    return showMembers();
+    note(rooms.all, `${link.name} left`);
+    showDevices();
+    if (!weLeft.has(link.id)) setStatus(`${link.name} left.`, 'info', 5000);
+    return;
   }
   endGroup();
   const back = !bye && !settings.bothScan && known.find(link.fp)?.places?.length;
@@ -665,50 +758,35 @@ function endGroup() {
   for (const link of group?.links ?? []) uses.drop(link.id);
   group?.leave();
   group = null;
-  launcher.reset();
+  useCamera = usedCamera;
+  screens.reset();
+  rooms.changed();
   answerDoor();
 }
 
-function showMembers() {
+function disconnect(links) {
+  for (const link of links) if (known.find(link.fp)) weLeft.set(link.id, link.name);
+  keepLeft();
+  if (links.length < group.size) return links.forEach(link => group.drop(link));
+  endGroup();
+  startPairing();
+}
+
+// Who is here, or what we know of them, has changed.
+function showDevices() {
   if (!connected()) return;
-  const { links } = group;
-  const many = links.length > 1;
-  $('connected-title').textContent = !many && links[0].version ? `Connected to ${links[0].name}` : connectedTo();
-  $('check-line').hidden = many;
-  $('check-code').textContent = links[0].check ?? (globalThis.crypto?.subtle ? '…' : 'needs https');
-  $('members').hidden = !many && !links[0].hub;
-  $('members').replaceChildren(...links.map(l => {
-    const li = document.createElement('li');
-    const how = l.hub ? 'hub, always reachable' : l.via ? `added by ${l.via.name}` : null;
-    li.textContent = [l.name, l.check, how].filter(Boolean).join(' · ');
-    return li;
-  }));
-  $('add-device').hidden = !group.enabled;
-  $('add-device').disabled = group.full;
-  $('add-device').textContent = group.full ? `The group is full (${MAX_MEMBERS} devices)` : 'Add a device';
-  launcher.show(links);
+  rooms.changed();
   showLinkState();
-  showView();
-  if (adding && session?.code && $('qr-card').dataset.kind === 'offer') showCode(session.code, 'offer');
-  answerDoor();
+  if (session?.code && $('qr-card').dataset.kind === 'offer') showCode(session.code, 'offer');
+  tendCode();
 }
-
-$('add-device').addEventListener('click', () => { adding = true; useCamera = true; startPairing(); });
-$('adding-done').addEventListener('click', () => {
-  adding = false;
-  generation++;   // in case it was still starting
-  session?.close();
-  session = null;
-  scanner?.stop();
-  showMembers();
-});
 
 function onMessage(link, msg) {
   if (msg.type === 'hello') return onHello(link, msg);
   if (['knock-proof', 'meet'].includes(msg.type)) return;   // about how to connect, and we have
   if (uses.receive(link, msg)) return;
-  if (chat.receive(msg, group.size > 1 ? link.name : null)) return launcher.news('chat');
-  if (board.receive(msg, answer => send(answer, link), link.id)) return;
+  const room = rooms.receive(link, msg);
+  if (msg.type === 'room' || (room && Object.values(APPS).some(app => app.receive?.(room, link, msg)))) return;
   console.log('Ignoring message of type', msg.type);
 }
 
@@ -718,11 +796,14 @@ function onHello(link, hello) {
   const hub = hello.kind === 'hub' && link.byCode;
   group.describe(link, {
     name: cleanName(hello.device), version: theirs, hub, can: believe(hello.can, hub), code: hub ? codeOf(hello.code, link.id) : null,
-    has: cleanParts(hello.has),
+    has: cleanParts(hello.has), apps: cleanApps(hello.apps),
+    joins: !!hello.kind,   // or it can't be introduced to anyone
   });
-  if (link.via) chat.note(`${link.name} joined, added by ${link.via.name}`);
-  else rememberPeer(link, hello);
-  if (theirs !== VERSION && theirs !== 'dev' && VERSION !== 'dev') chat.note(`${group.size > 1 ? link.name : 'The other device'} runs pair2peer ${theirs}; this one runs ${VERSION}.`);
+  if (!link.via) rememberPeer(link, hello);
+  const chatHere = rooms.with(link);
+  if (link.via) chat.note(chatHere, `Added by ${link.via.name}`);
+  if (theirs !== VERSION && theirs !== 'dev' && VERSION !== 'dev') chat.note(chatHere, `${link.name} runs pair2peer ${theirs}; this one runs ${VERSION}.`);
+  if (!screens.depth && !testing) setStatus(`${link.name} is connected. Tap it to see what you can do together.`, 'ok', 8000);
 }
 
 // Both sides are proven by now: DTLS matched the fingerprints from the codes. Remember the other
@@ -733,7 +814,7 @@ async function rememberPeer(link, hello) {
   if (hello.keeps !== true || !known.kept) return;
   const ours = s?.addresses ?? [];
   const place = link.hub ? { from: ours[0] } : placeOf(hello.place, ours);
-  if (await known.remember(fp, name, place, link.hub ? link.code : null)) chat.note(`This device will remember the other one (${name}).`);
+  if (await known.remember(fp, name, place, link.hub ? link.code : null)) chat.note(rooms.with(link), `From now on this one and ${name} connect by themselves on this Wi-Fi.`);
   showPeers();
 }
 
@@ -826,29 +907,18 @@ $('paste-form').addEventListener('submit', async event => {
 $('refresh-details').addEventListener('click', refreshDetails);
 $('details').addEventListener('toggle', () => { if ($('details').open) refreshDetails(); });
 
-$('disconnect').addEventListener('click', () => {
-  chat.note('You disconnected');
-  for (const link of group?.links ?? []) if (known.find(link.fp)) weLeft.set(link.id, link.name);
-  keepLeft();
-  endGroup();
-  adding = false;
-  startPairing();
-});
-
 $('both-scan').checked = settings.bothScan;
 $('both-scan').addEventListener('change', () => {
   settings.bothScan = $('both-scan').checked;
   saveSettings(settings);
-  if (connected()) chat.note('This applies from the next pairing.');
-  else startPairing('Here is a new code for that.');
+  renewCode('Here is a new code for that.');
 });
 
 $('public-stun').checked = settings.publicStun;
 $('public-stun').addEventListener('change', () => {
   settings.publicStun = $('public-stun').checked;
   saveSettings(settings);
-  if (connected()) chat.note('The network setting applies from the next pairing.');
-  else startPairing('Network setting changed, so here is a new code.');
+  renewCode('Network setting changed, so here is a new code.');
 });
 
 // ---------- remembered devices ----------
@@ -878,7 +948,7 @@ async function newIdentity(note) {
   identity = Identity.load({ keep: settings.remember });
   known = await identity;
   showPeers();
-  if (connected()) chat.note('This applies from the next pairing.');
+  if (connected()) setStatus('This applies once nobody is connected any more.', 'info', 6000);
   else startPairing(note);
 }
 $('forget-all').addEventListener('click', () => newIdentity('Everything is forgotten, so here is a new code.'));
@@ -909,9 +979,7 @@ $('experiment-list').replaceChildren(...Object.entries(EXPERIMENTS).map(([name, 
     if (box.checked) flags.add(name); else flags.delete(name);
     saveFlags(flags);
     showFlags();
-    if (testing) return;
-    if (connected()) chat.note('The experiment setting applies from the next pairing.');
-    else startPairing('Experiment setting changed, so here is a new code.');
+    if (!testing) renewCode('Experiment setting changed, so here is a new code.');
   });
   return wrap;
 }));
@@ -948,10 +1016,7 @@ function openReport({ alone = false } = {}) {
   others?.stop();
   others = null;
   for (const id of ['settings', 'trouble', 'no-camera']) $(id).close();
-  generation++;   // in case pairing was still starting. It would get in the way of the test, and is over
-  session?.close();
-  session = null;
-  scanner?.stop();
+  stopPairing();         // it would get in the way of the test
   showView();
   making = startReport().catch(err => {
     console.error('Report failed:', err);
@@ -1012,9 +1077,7 @@ function closeReport() {
   others = seenReport = null;
   clearInterval(reportTimer);
   testing = false;
-  adding = false;
-  if (connected()) showView();
-  else startPairing();
+  tendCode();
 }
 
 // A check that takes a while looks like one that hangs, so say when the test moves on.
@@ -1202,7 +1265,6 @@ window.addEventListener('pagehide', () => group?.send({ type: 'bye', closing: tr
 window.addEventListener('pageshow', e => {
   if (!e.persisted || testing) return;
   endGroup();
-  adding = false;
   startPairing();
 });
 
@@ -1211,7 +1273,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     keepAwake();
     lookNow();
-    for (const s of [doorbell, useCamera && session]) if (s) s.scanning = true;
+    for (const s of [doorbell, (useCamera || connected()) && session]) if (s) s.scanning = true;
     if (session && useCamera) startCamera().then(showPhase);
   } else {
     for (const s of [doorbell, session]) if (s) s.scanning = false;
@@ -1222,20 +1284,27 @@ document.addEventListener('visibilitychange', () => {
 // A small API for debugging from the console, and for the end-to-end tests.
 window.pair2peer = {
   version: VERSION,
-  get phase() { return (session ?? group?.links[0]?.session)?.phase ?? null; },
-  get role() { return (session ?? group?.links[0]?.session)?.role ?? null; },
+  /** Of the code on screen. */
+  get phase() { return session?.phase ?? null; },
+  /** Who scanned whom, on our first link or else the code on screen. */
+  get role() { return (group?.links[0]?.session ?? session)?.role ?? null; },
   get connected() { return connected(); },
   get members() { return group?.links.map(l => ({ name: l.name, fp: bytesToFp(l.fp), hub: l.hub, can: l.can, has: l.has, via: l.via?.name ?? null })) ?? []; },
   get lending() { return uses.lent.map(u => u.part); },
   get code() { return session?.code ?? null; },
   get codeText() { return session?.code ? codeToText(session.code) : null; },
-  get strokeCount() { return board.strokeCount; },
-  get iceServers() { return (session?.peerConnection ?? group?.links[0]?.pc)?.getConfiguration().iceServers ?? null; },
+  /** The rooms (rooms/rooms.js), with what has been said and drawn in them. */
+  get rooms() { return rooms.list.map(r => ({ id: r.id, kind: r.kind, title: r.title, unread: { ...r.unread }, said: (r.apps.chat?.messages ?? []).map(([, text]) => text), strokes: r.apps.draw?.strokeCount ?? 0 })); },
+  get strokeCount() { return this.rooms.reduce((n, r) => n + r.strokes, 0); },
+  /** Those that are open behind the first one. */
+  get screens() { return screens.names; },
+  get iceServers() { return (group?.links[0]?.pc ?? session?.peerConnection)?.getConfiguration().iceServers ?? null; },
   accept: bytes => acceptCode(Uint8Array.from(bytes)),
-  send: text => send({ type: 'chat', text }),
+  /** To everyone. */
+  send: text => (group?.size > 1 ? rooms.all : rooms.list[0])?.send({ type: 'chat', text }) ?? false,
   diagnostics: () => (connected() ? collectDiagnostics(group.links[0].pc) : null),
   selfTest: () => runSelfTest({ iceServers: iceServersFor(settings) }),
-  get link() { return session?.code ? codeToLink(adding && group?.hub ? group.hub.code : session.code, linkBase()) : null; },
+  get link() { return session?.code ? codeToLink(group?.hub ? group.hub.code : session.code, linkBase()) : null; },
   get peers() { return known?.peers.map(p => ({ name: p.name, fp: bytesToFp(p.fp) })) ?? []; },
   get wakeLock() { return wakeLock; },
   get flags() { return [...flags]; },

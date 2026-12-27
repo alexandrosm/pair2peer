@@ -2,7 +2,7 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, launchBrowser, openApp, sleep } from './helpers.mjs';
+import { disconnect, hears, said, startServer, launchBrowser, openApp, sleep } from './helpers.mjs';
 
 let server;
 let browser;
@@ -14,9 +14,8 @@ const close = (...devs) => Promise.all(devs.map(d => d.context.close()));
 const code = dev => dev.page.evaluate(() => Array.from(pair2peer.code));
 const accept = (dev, bytes) => dev.page.evaluate(c => pair2peer.accept(c), bytes);
 const connected = (dev, timeout = 12000) => dev.page.waitForFunction(() => window.pair2peer?.connected, { timeout, polling: 50 });
-const offering = dev => dev.page.waitForFunction(() => window.pair2peer?.phase === 'offering', { timeout: 12000 });
+const offering = dev => dev.page.waitForFunction(() => window.pair2peer?.phase === 'offering' && !pair2peer.connected, { timeout: 12000 });
 const isConnected = dev => dev.page.evaluate(() => pair2peer.connected);
-const chat = dev => dev.page.$eval('#messages', el => el.textContent);
 const hint = dev => dev.page.$eval('#hint', el => el.textContent);
 const leave = dev => dev.page.goto('about:blank');
 const back = dev => dev.page.goto(server.url, { waitUntil: 'load' });
@@ -46,8 +45,8 @@ test('opening the app again on either phone, or both, is enough', async () => {
     await Promise.all(again.map(back));
     await Promise.all([connected(a), connected(b)]);
     await b.page.evaluate(() => pair2peer.send('back again'));
-    await a.page.waitForFunction(() => document.getElementById('messages').textContent.includes('back again'), { timeout: 3000 });
-    for (const d of [a, b]) assert.match(await chat(d), /Reconnected to a device you know/);
+    await hears(a, 'back again', 3000);
+    for (const d of [a, b]) assert.match(await said(d), /Connected again/);
     await sleep(1200);   // a second connection may have formed; only one is kept, the same on both sides
     assert.deepEqual([await isConnected(a), await isConnected(b)], [true, true]);
   }
@@ -58,7 +57,7 @@ test('opening the app again on either phone, or both, is enough', async () => {
 test('after Disconnect they stay apart until asked, or until the app is opened again', async () => {
   const [a, b] = [await open(), await open()];
   await pair(a, b);
-  await a.page.click('#disconnect');
+  await disconnect(a);
   await Promise.all([offering(a), offering(b)]);
   await reopen(b);   // it calls right away, and gets no answer
   await offering(b);
@@ -67,7 +66,7 @@ test('after Disconnect they stay apart until asked, or until the app is opened a
   assert.match(await a.page.$eval('#again', el => el.textContent), /^Reconnect to /);
   await a.page.click('#again');
   await Promise.all([connected(a), connected(b)]);
-  await b.page.click('#disconnect');
+  await disconnect(b);
   await Promise.all([offering(a), offering(b)]);
   await b.page.reload();   // an update does that
   await offering(b);
@@ -99,14 +98,14 @@ test('a phone that was put away for a moment can be found all the same', async (
 test('a scan comes first, whoever else is around', async () => {
   const [a, b] = [await open(), await open()];
   await pair(a, b);
-  await b.page.click('#disconnect');
+  await disconnect(b);
   await offering(a);
   for (let i = 0; i < 3; i++) {   // while a is calling b, or has just stopped
     const c = await open();
     await sleep(700 * i);
     await accept(c, await code(a));
     await Promise.all([connected(a), connected(c)]);
-    await a.page.click('#disconnect');
+    await disconnect(a);
     await offering(a);
     await close(c);
     await reopen(a);
@@ -145,15 +144,13 @@ test('they are left alone where both phones must scan', async () => {
 
 test('in a group, opening the app is enough to join again, and everyone is linked', async () => {
   const devs = [];
-  for (let i = 0; i < 3; i++) devs.push(await openApp(browser, `${server.url}?flags=group`));
+  for (let i = 0; i < 3; i++) devs.push(await open());
   const [a, b, c] = devs;
   await pair(a, b);
-  await a.page.click('#add-device');
-  await a.page.waitForFunction(() => pair2peer.code?.length > 0, { timeout: 5000 });
+  await a.page.waitForFunction(() => pair2peer.code?.length > 0, { timeout: 12000 });
   await accept(c, await code(a));
   const all = n => Promise.all(devs.slice(0, n).map(d => d.page.waitForFunction(k => window.pair2peer?.members.length === k, { timeout: 15000 }, n - 1)));
   await all(3);
-  await a.page.click('#adding-done');
   await sleep(500);
   for (let round = 0; round < 2; round++) {
     await leave(c);
