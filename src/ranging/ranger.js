@@ -16,7 +16,8 @@ const EARLY_S = 0.08;            // it should come this long after the start of 
 const LATE_S = 0.8;              // when to stop waiting for what the others heard
 const PAUSE_S = 0.05;
 const FIRST_S = 0.7;             // how long to listen for ourselves the first time
-const KEEP = 5;                  // measurements for a median
+const KEEP = 5;                  // measurements to go by
+const AGREE = 0.3;               // metres. Those that agree do so within a few centimetres, but someone may be walking
 const OLD_S = 6;
 const MOST = 40;                 // metres. Nobody hears it that far
 const DEAF = 3;                  // rounds in a row without hearing ourselves
@@ -24,6 +25,20 @@ const PLACES = 1000;
 
 const pair = (a, b) => [a, b].sort().join(' ');
 const median = list => [...list].sort((a, b) => a - b)[list.length >> 1];
+
+/**
+ * What these measurements, the newest one last, say, or null if it takes another one to tell. When a phone has too much to
+ * do, some sound is lost, and then one is off by anything up to many metres. So at least two have to agree, unless
+ * someone is walking so fast that no two can.
+ */
+export function agreed(values) {
+  let best = [];
+  for (const v of [...values].reverse()) {
+    const near = values.filter(x => Math.abs(x - v) < AGREE);
+    if (near.length > best.length) best = near;
+  }
+  return best.length > 1 ? median(best) : values.length > 2 ? median(values.slice(-3)) : null;
+}
 
 /** Events: change: there are new distances, others take part, or `deaf` has changed. chirp { id, seconds }: one is about to. */
 export class Ranger extends EventTarget {
@@ -83,8 +98,8 @@ export class Ranger extends EventTarget {
 
   /** The distance in metres, or null if there is none that isn't too old. */
   between(a, b) {
-    const known = this.#known.get(pair(a, b));
-    return known?.values.length && this.#ear.now - known.at < OLD_S ? Math.max(0, median(known.values) - known.zero) : null;
+    const known = this.#known.get(pair(a, b)), far = known && this.#ear.now - known.at < OLD_S ? agreed(known.values) : null;
+    return far === null ? null : Math.max(0, far - known.zero);
   }
 
   /** All there are, as { a, b, far }. */
@@ -92,9 +107,9 @@ export class Ranger extends EventTarget {
 
   /** These two are touching now, so what we measure is 0. */
   zero(a, b) {
-    const known = this.#known.get(pair(a, b));
-    if (!known?.values.length) return;
-    known.zero = median(known.values);
+    const known = this.#known.get(pair(a, b)), far = agreed(known?.values ?? []);
+    if (far === null) return;
+    known.zero = far;
     this.#send({ type: 'range', on: true, lag: this.#lag, zero: { who: [a, b], at: known.zero } });
     this.#change();
   }

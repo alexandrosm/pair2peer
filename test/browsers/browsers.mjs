@@ -26,7 +26,8 @@ const others = {
 // Chrome as it will be when pages can't change ICE credentials any more.
 const strict = await launchBrowser(['--force-fieldtrials=WebRTC-NoSdpMangleUfrag/Enabled/']);
 const errors = [];
-// A star means: with the experiment that gives the strict one and Firefox one scan (src/pairing/names.js).
+// A star means: with the switch on for what gives the strict one and Firefox one scan (src/pairing/names.js). The strict one
+// turns that on by itself.
 const open = async starred => {
   const [name, star] = starred.split(/(?=\*)/), url = server.url + (star ? '?flags=names' : '');
   if (name === 'chrome') return (await openApp(chrome, url)).page;
@@ -139,13 +140,13 @@ try {
     await a.close();
     await b.close();
   }
-  // Only Firefox and the strict one need the second scan then, and should say so at once. With the
-  // experiment on at both they don't, given a few seconds to aim, and nobody else should notice it.
+  // Only a Firefox that has never met the strict one needs the second scan, and should say so at once. Otherwise they don't,
+  // given a few seconds to aim, and nobody else should notice it.
   for (const [shows, scans] of [['strict', 'strict'], ['strict', 'firefox'], ['strict', 'webkit'], ['webkit', 'strict'], ['firefox', 'strict'], ['firefox*', 'strict'], ['firefox', 'strict*'],
     ['firefox*', 'strict*'], ['strict*', 'firefox*'], ['strict*', 'strict*'], ['webkit*', 'strict*'], ['firefox*', 'chrome'], ['firefox*', 'firefox*'], ['firefox*', 'webkit']]) {
     const [a, b] = [await open(shows), await open(scans)];
-    await sleep(shows === 'firefox*' && scans === 'strict*' ? 5000 : 1500);
-    const cannot = shows.startsWith('firefox') && scans.startsWith('strict') && !(shows.endsWith('*') && scans.endsWith('*'));
+    await sleep(shows === 'firefox*' && scans.startsWith('strict') ? 5000 : 1500);
+    const cannot = shows === 'firefox' && scans.startsWith('strict');
     await accept(b, await code(a));
     let good;
     if (cannot) {
@@ -156,6 +157,24 @@ try {
     const ms = await within(8000, a, b);
     if (ms === null || good === false) failed++;
     console.log(`${shows.padEnd(8)} <- ${scans.padEnd(8)} ${ms === null ? 'NO CONNECTION' : cannot ? `two scans, ${ms} ms after the second${good ? ', asked for at once' : ', NOT ASKED FOR'}` : `one scan, ${ms} ms`}`);
+    await a.close();
+    await b.close();
+  }
+  // Firefox meets the strict one for the first time: two scans. From then on it listens for it, and one is enough.
+  {
+    const [a, b] = [await open('firefox'), await open('strict')], took = [];
+    for (let i = 0; i < 3; i++) {
+      await sleep(i ? 5000 : 1500);
+      await accept(b, await code(a));
+      let ms = await within(i ? 15000 : 1500, a, b);   // (well under a second, unless the computer is busy)
+      if (!i && ms === null) { await accept(a, await code(b)); ms = await within(8000, a, b); }
+      if (ms === null) failed++;
+      took.push(ms ?? 'NO CONNECTION');
+      await sleep(1000);
+      for (const p of [a, b]) await p.reload();
+      await sleep(500);
+    }
+    console.log(`firefox  <- strict   meet for the first time: two scans, ${took[0]} ms after the second. The next times: one scan, ${took.slice(1).join(' and ')} ms`);
     await a.close();
     await b.close();
   }

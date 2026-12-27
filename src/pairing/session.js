@@ -64,7 +64,7 @@ const LOOK_MS = 1000;            // how often to note what goes over a connectio
 const RIVAL_MS = 350;            // two connections formed: how long to wait for the preferred one
 // How to call devices we know. If the other one comes later, it calls us. So once is enough, and twice
 // is for a bad network. But a browser that can't be called itself has to try until the other one is there.
-const CALLS = { times: 2, ms: 4000, pause: 8000 };
+const CALLS = { times: 3, ms: 4000, pause: 4000 };
 const CALLS_ONLY = { times: 10, ms: 10000, pause: 2000 };
 const CALL_AGAIN_MS = 10000;     // at most this often, for someone who keeps switching between apps
 const BUSY_MS = 15000;           // someone has scanned our code: how long until we call again
@@ -125,6 +125,23 @@ export async function setLocalDerived(pc, desc, expected = deriveCreds(parseSDP(
     await pc.setLocalDescription(desc);
     return false;
   }
+}
+
+let choosing = null;
+/**
+ * Does this browser let a page choose its ICE credentials? Chrome is going to stop that (names.js). Asks it once, on a
+ * connection that isn't used. Rejects if there's no telling, for lack of connections, say.
+ */
+export function canChoose() {
+  return choosing ??= (async () => {
+    const pc = counted(new RTCPeerConnection());
+    try {
+      pc.createDataChannel('x');
+      return await setLocalDerived(pc, await pc.createOffer());
+    } finally {
+      pc.close();
+    }
+  })().catch(err => { choosing = null; throw err; });
 }
 
 /** The reply a remembered device sends, written from its fingerprint alone. */
@@ -658,20 +675,10 @@ export class PairingSession extends EventTarget {
     this.#meeting = null;
   }
 
-  // Does this browser let us choose our ICE credentials? Ask it, on a connection we don't use.
+  // Can we use the credentials that both sides know?
   #agreeable() {
     if (this.#rolls) return Promise.resolve(false);
-    return this.#canAgree ??= this.#tryChoosing().catch(() => false).then(can => this.#nameable = can);
-  }
-
-  async #tryChoosing() {
-    const pc = counted(new RTCPeerConnection());
-    try {
-      pc.createDataChannel('x');
-      return await setLocalDerived(pc, await pc.createOffer());
-    } finally {
-      pc.close();
-    }
+    return this.#canAgree ??= canChoose().catch(() => false).then(can => this.#nameable = can);
   }
 
   // An offer with derived credentials comes from a device that isn't listening: its password is no secret.

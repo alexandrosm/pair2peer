@@ -10,7 +10,7 @@
 export const EXPERIMENTS = {
   names: {
     label: 'Chrome\'s coming change',
-    about: 'Chrome will stop allowing something that lets it connect to Firefox with one scan. This tries another way. Turn it on on both devices and scan Firefox\'s code with Chrome. While it\'s on, Chrome connects to nobody by itself, and Firefox uses more battery.',
+    about: 'Chrome will stop allowing something that lets it connect to Firefox with one scan. pair2peer will then go another way by itself. This tries that before it\'s needed: turn it on on both devices and scan Firefox\'s code with Chrome. While it\'s on, Chrome connects to nobody by itself, and Firefox uses more battery.',
   },
 };
 

@@ -111,7 +111,9 @@ test('dice: the same for all, whoever rolls, and it goes on without someone who 
   await landed(b, 'Pixel 9 rolled');
   assert.match(await shown(a), /^[1-6], [1-6], [1-6]$/);
   assert.equal(await shown(b), await shown(a));
-  await Promise.all([press(a, 'Roll'), press(b, 'Roll')]);
+  // At the very same moment: a little later the other one sees that they are rolling already.
+  const at = Date.now() + 300;
+  await Promise.all([a, b].map(d => d.page.evaluate(at => new Promise(done => setTimeout(() => done([...document.querySelectorAll('#screen-body button')].find(b => b.textContent === 'Roll').click()), at - Date.now())), at)));
   await until(a, () => document.querySelectorAll('.dice-past li').length === 2 && !document.querySelector('.dice-table[data-rolling]'));
   await until(b, () => document.querySelectorAll('.dice-past li').length === 2 && !document.querySelector('.dice-table[data-rolling]'));
   assert.equal(await shown(b), await shown(a));

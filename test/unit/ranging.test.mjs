@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CHIRP_S, SOUND, distanceFrom, findChirp, makeChirp } from '../../src/ranging/chirp.js';
 import { misfit, placesFor } from '../../src/ranging/map.js';
-import { Ranger } from '../../src/ranging/ranger.js';
+import { Ranger, agreed } from '../../src/ranging/ranger.js';
 
 const numbers = seed => () => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x80000000; };
 const noise = (random, n, level) => Float32Array.from({ length: n }, () => level * Math.sqrt(-2 * Math.log(random() + 1e-12)) * Math.cos(2 * Math.PI * random()));
@@ -189,4 +189,13 @@ test('ranging: two that touch are the zero for all that follows, on both', async
   for (const x of [a, b]) assert.ok(Math.abs(x.ranger.between(a.id, b.id) - (r.far(0, 1) - Math.hypot(0.07, 0.16))) < 0.03);
   for (const x of r.devices) x.ranger.stop();
   await r.run(2);
+});
+
+test('ranging: one wrong measurement changes nothing, wherever it is, and someone walking away is followed', () => {
+  assert.equal(agreed([]), null);
+  assert.equal(agreed([16.2]), null, 'who knows');
+  assert.equal(agreed([16.2, 1.3]), null, 'which of them?');
+  for (const list of [[16.2, 1.31, 1.3], [1.31, 16.2, 1.3], [1.3, 1.31, 16.2], [0.02, 1.31, 1.3], [16.2, 0.4, 1.31, 1.3, 1.32]]) assert.ok(Math.abs(agreed(list) - 1.31) < 0.02, String(list));
+  assert.equal(agreed([1.3, 1.3, 0.2, 0.2]), 0.2, 'the newer ones');
+  assert.equal(agreed([1, 1.7, 2.4, 3.1, 3.8]), 3.1);
 });

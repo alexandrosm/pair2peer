@@ -1,5 +1,5 @@
-// Rolling names: one scan to Firefox from a Chrome that no longer lets pages choose ICE credentials. An
-// experiment (flags.js) until that Chrome is out. See docs/protocol.md and lab/names.
+// Rolling names: one scan to Firefox from a Chrome that no longer lets pages choose ICE credentials. Both turn it on by
+// themselves once there is such a Chrome (main.js). See docs/protocol.md and lab/names.
 //
 // Firefox tells a page only of callers who go by the name (the ICE ufrag) that the page expects, one for
 // each socket. Chrome's will be 24 random bits. But a page may ask for as many as it likes:

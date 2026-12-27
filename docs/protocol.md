@@ -217,8 +217,11 @@ Lost knocks need no error correction. On a Wi-Fi that loses 20% of all packets, 
 arrived within 0.3 s, because browsers repeat their checks; what takes time there is the encryption
 handshake (`lab/network`).
 
-**Rolling names.** An experiment, off unless `?flags=names` is on at both ends: one scan to Firefox from a
-Chrome that can't choose its credentials ([`src/pairing/names.js`](../src/pairing/names.js)). Chrome's ufrags
+**Rolling names.** One scan to Firefox from a Chrome that can't choose its credentials
+([`src/pairing/names.js`](../src/pairing/names.js)). There is no such Chrome yet, and it costs Firefox some battery while its
+code is on screen. So it turns itself on: in Chrome when it finds that it can't choose any more, and in Firefox once it has
+met a Chrome that says so (`rolls: true` in its `hello`). Only that first time takes a second scan. `?flags=names` on both
+tries it today. Chrome's ufrags
 are then 24 random bits. But a page may have as many made as it likes, and Firefox answers anyone who has
 the code's password, expected or not. So:
 
@@ -494,6 +497,7 @@ JSON object with a string `type`:
 | `hello` | `app: "pair2peer"`, `version`, `device` | both sides, on open |
 | | `keeps` | it will have the same certificate next time, so it can be remembered |
 | | `place: { at, ports }` | where it can be called next time (1.4) |
+| | `rolls: true` | a Chrome that can't choose its connections' names any more (1.3, *Rolling names*) |
 | | `kind: "browser"` or `"hub"`, `can`, `code` | what it can do; a hub's code |
 | | `has` | the parts others can ask to use (5.3); missing from versions before 3.17 |
 | | `apps` | what one can do with it in a room (5.4); missing before 4.0, which have `parts`, `chat` and `draw` |
@@ -592,6 +596,57 @@ each of them, and nobody relays or hosts anything. Messages for a room (`chat`, 
   `members` and the id is new. Messages from anyone else for that room are ignored.
 - **Coming back.** Rooms outlast a lost connection, and a closed page on the other side: whoever stayed sends `room`
   again when they return, and they ask with `request-state` for what is on the drawing. Chat isn't repeated.
+
+### 5.5 Games
+
+A game goes on between devices of a room, and nobody hosts it. Every device has the list of all moves, applies the same rules
+to them, and so knows how it stands, also those who only watch ([`src/games/match.js`](../src/games/match.js)).
+
+| type | fields | |
+|---|---|---|
+| `play` | `game`, `id`, `round`, `players`, `log` | this is what we are playing: the players' fingerprints in the order of their turns, and all moves so far as `[player, move]`. Starts a match, and brings others up to date |
+| `play-move` | `game`, `id`, `no`, `move` | the sender has moved; `no`: how many moves it had made before |
+| `play-live` | `game`, `id`, … | something that only counts now, such as where the puck is |
+| `play-ask` | | what is being played here? Everyone answers with `play` |
+
+- **Order.** What one device sends arrives in order, but moves of two others may not. A move that isn't possible yet waits
+  until it is, and if `no` shows that one is missing, the device asks. Moves that may be made at the same time have to lead to
+  the same state in any order.
+- **Two at once.** Of two matches of the same game the one with the higher `round` counts, and else the one with the smaller
+  `id`.
+- **Secrets.** In sea battle, `ready` carries the SHA-256 of where the ships are, with something random. When it's over both
+  `open` that, and everyone can check it against the answers they got. Until then the answers come from the device itself, without
+  its holder.
+- **Dice.** Whoever rolls sends the SHA-256 of 16 random bytes, and so does every other phone in the match by itself. Once all are
+  there, each sends the bytes. The dice follow from the SHA-256 of all of them, so they are random if a single phone is
+  honest. Someone who doesn't like the result can still keep the last piece to themselves, but then there is none, and
+  everybody sees who hasn't answered.
+
+### 5.6 Distance by sound
+
+Every phone that takes part chirps, in turns, and all listen ([`src/ranging`](../src/ranging)). A chirp takes 50 ms and rises from
+2.5 to 8 kHz, or falls, in every second turn. It's [BeepBeep](https://www.cs.purdue.edu/homes/chunyi/pubs/sensys106-beepbeep.pdf) (Peng et
+al., 2007): A counts the samples between its own chirp and B's, and B does the same. The two counts differ by twice the time
+that sound takes between them, however late each of them played its chirp, and whatever their clocks say:
+
+    distance = c / 2 · ((B's chirp − A's chirp, as A heard them) + (A's chirp − B's chirp, as B heard them)) + 4 cm
+
+with c = 344 m/s, and 4 cm for how far apart speaker and microphone of a phone usually are. If they touch, someone can say so,
+and that becomes the new zero.
+
+| type | fields | |
+|---|---|---|
+| `range` | `on`, `lag` | we take part, or not any more; `lag`: seconds from telling our speaker to play until our microphone hears it |
+| | `zero: { who, at }` | these two touch, and we measure `at` metres |
+| `range-go` | `no`, `who`, `lead` | a round starts: they chirp in this order, 0.24 s each, the first one in `lead` seconds. From the device with the smallest fingerprint |
+| `range-heard` | `no`, `gaps` | seconds from our own chirp to that of each of the others |
+
+- **The first path.** Correlated with a chirp, a recording has a peak for each way that the sound has come. The earliest that has
+  a third of the height of the largest counts: echoes come later, and may be louder.
+- **How exact.** In a simulated room with echoes and noise, 0.1 cm up to 5 m; with two real Chromes whose sound goes through such
+  a room, 1 cm. Real speakers and microphones add to that, up to a few cm in the literature. Not yet measured on phones.
+- **The map** comes from the distances alone ([`map.js`](../src/ranging/map.js)), so it may be turned or mirrored.
+- **What leaves the phone** is the four numbers above. Nobody gets to hear what the microphone does.
 
 ## 6. Security properties
 

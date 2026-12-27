@@ -6,14 +6,14 @@ import { installLogCapture, onLogEntry, logEntries, clearLog, logAsText, formatE
 import { VERSION, COMMIT, BUILD_DATE, DEV } from './build-info.js';
 import { loadSettings, saveSettings, iceServersFor } from './settings.js';
 import { EXPERIMENTS, loadFlags, saveFlags, describeFlags } from './flags.js';
-import { PairingSession } from './pairing/session.js';
+import { PairingSession, canChoose } from './pairing/session.js';
 import { placeOf } from './pairing/meet.js';
 import { roomToPair, tidyUp } from './pairing/room.js';
 import { Identity, deviceName, nameOfModel, canDerive } from './pairing/identity.js';
 import { Group, MAX_MEMBERS, cleanName, codeOf, toHex } from './group/group.js';
 import { EVERYONE, believe } from './group/capabilities.js';
 import { checkCode } from './pairing/check-code.js';
-import { opensLate } from './pairing/knock.js';
+import { expectsNames, needsDoor, opensLate } from './pairing/knock.js';
 import { Scanner } from './qr/scanner.js';
 import { qrReader } from './qr/wasm.js';
 import { FrameReader, canShowFrames, isFrame, toFrames } from './qr/frames.js';
@@ -255,6 +255,11 @@ const SETTLE_MS = 2500;
 let generation = 0;   // a newer startPairing() call supersedes an older one still in progress
 
 // `tries`: how often in a row it hasn't even started.
+// Chrome is going to stop pages choosing the names of their connections. Then one scan of a Firefox takes another way
+// (pairing/names.js), and both find out by themselves when it's time for that: Chrome because it can't any more, and
+// Firefox once it has met such a Chrome.
+let rolls = false;               // we are one
+
 async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
   const gen = ++generation;
   const offer = linkCode;
@@ -270,11 +275,12 @@ async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
   if (useCamera && !screens.depth) await startCamera();
   known = await identity;
   if (connected() && !offer) await new Promise(r => setTimeout(r, SETTLE_MS));
+  rolls = !needsDoor() && await canChoose().then(can => !can, () => false);
   await roomToPair();
   if (gen !== generation) return;
   knocked = false;
   // While others are connected, or have just gone, those we know may call at any time.
-  const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), friends, knock: !settings.bothScan, scanning: useCamera || connected() || !!screens.depth, faceToFace, names: flags.has('names') });
+  const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), friends, knock: !settings.bothScan, scanning: useCamera || connected() || !!screens.depth, faceToFace, names: rolls || settings.meetsRolls || flags.has('names') });
   s.onScreen = !screens.depth;
   answerDoor();   // this one does, so nobody else has to
   s.addEventListener('code', e => {
@@ -725,7 +731,7 @@ function onJoin(link, again) {
   if (again) uses.drop(link.id);   // whatever went over the old connection
   else celebrateConnection();
   send({
-    type: 'hello', app: 'pair2peer', version: VERSION, device: ourName, keeps: known.kept, has: ourParts, apps: Object.keys(APPS),
+    type: 'hello', app: 'pair2peer', version: VERSION, device: ourName, keeps: known.kept, has: ourParts, apps: Object.keys(APPS), ...(rolls && { rolls }),
     ...(known.kept && s.place && { place: s.place }),
     ...(group.enabled && { kind: 'browser', can: Object.keys(EVERYONE) }),
   }, [link]);
@@ -805,6 +811,11 @@ function onHello(link, hello) {
     joins: !!hello.kind,   // or it can't be introduced to anyone
   });
   if (!link.via) rememberPeer(link, hello);
+  if (hello.rolls === true && expectsNames() && !settings.meetsRolls) {
+    console.log(`${link.name} can't choose names any more. From now on we listen for that`);
+    settings.meetsRolls = true;
+    saveSettings(settings);
+  }
   const chatHere = rooms.with(link);
   if (link.via) chat.note(chatHere, `Added by ${link.via.name}`);
   if (theirs !== VERSION && theirs !== 'dev' && VERSION !== 'dev') chat.note(chatHere, `${link.name} runs pair2peer ${theirs}; this one runs ${VERSION}.`);

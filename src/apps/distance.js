@@ -16,10 +16,10 @@ export const inWords = far => (far < 0.995 ? `${Math.round(far * 100)} cm` : `${
 
 const stateOf = room => room.apps.distance ??= { ranger: null, others: new Set() };
 
-/** Us in the middle, the others around, and rings that say how far away that is. */
+/** Two: us in the middle, and rings that say how far away the other one is. More: a map with all of them. */
 function radar(canvas) {
   const pen = canvas.getContext('2d'), pulses = [];
-  let reach = 1;                 // metres to the edge
+  let view = null;               // the metres in the middle of the picture, x and y, and how many pixels one has
   let seen = [];                 // where things were last, so that they glide
   return {
     pulse(id, seconds) { pulses.push({ id, at: performance.now() + seconds * 1000 }); },
@@ -29,27 +29,38 @@ function radar(canvas) {
       if (canvas.width !== Math.round(width * scale) || canvas.height !== Math.round(height * scale)) { canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale); }
       pen.setTransform(scale, 0, 0, scale, 0, 0);
       pen.clearRect(0, 0, width, height);
-      const edge = Math.min(width, height) / 2 - 34, [cx, cy] = [width / 2, height / 2];
-      const furthest = Math.max(0.2, ...points.map(p => Math.hypot(p.x, p.y)));
-      reach += (furthest * 1.12 - reach) * 0.12;
-      const px = edge / reach, ring = RINGS.find(r => reach / r <= 3.4) ?? RINGS.at(-1);
+      if (!width || !height) return;
+      const few = points.length < 3, [xs, ys] = [points.map(p => p.x), points.map(p => p.y)], span = list => Math.max(...list) - Math.min(...list), middle = list => (Math.max(...list) + Math.min(...list)) / 2;
+      const wanted = few ? { x: 0, y: 0, px: (Math.min(width, height) / 2 - 34) / (1.12 * Math.max(0.2, ...points.map(p => Math.hypot(p.x, p.y)))) }
+        : { x: middle(xs), y: middle(ys), px: Math.min((width - 110) / Math.max(0.2, span(xs)), (height - 90) / Math.max(0.2, span(ys))) };
+      view = view ? { x: view.x + (wanted.x - view.x) * 0.12, y: view.y + (wanted.y - view.y) * 0.12, px: view.px * (wanted.px / view.px) ** 0.12 } : wanted;
+      const { px } = view, ring = RINGS.find(r => Math.min(width, height) / 2 / px / r <= 3.8) ?? RINGS.at(-1);
       seen = points.map(p => { const old = seen.find(s => s.id === p.id) ?? p; return { ...p, x: old.x + (p.x - old.x) * 0.2, y: old.y + (p.y - old.y) * 0.2 }; });
-      const at = id => { const p = seen.find(s => s.id === id); return p && [cx + p.x * px, cy + p.y * px]; };
-      const [muted, text, accent] = ['--muted', '--text', '--accent'].map(name => style.getPropertyValue(name).trim());
+      const at = id => { const p = seen.find(s => s.id === id); return p && [width / 2 + (p.x - view.x) * px, height / 2 + (p.y - view.y) * px]; };
+      const [cx, cy] = at(points[0].id);
+      const [muted, text, accent, paper] = ['--muted', '--text', '--accent', '--bg'].map(name => style.getPropertyValue(name).trim());
+      const write = (words, x, y, color) => {      // so that lines behind it don't make it hard to read
+        pen.strokeStyle = paper;
+        pen.lineWidth = 5;
+        pen.lineJoin = 'round';
+        pen.strokeText(words, x, y);
+        pen.fillStyle = color;
+        pen.fillText(words, x, y);
+      };
       pen.textAlign = 'center';
       pen.textBaseline = 'middle';
       pen.font = '12px system-ui, sans-serif';
-      for (let i = 1; i <= 4; i++) {
+      for (let i = 1; i <= (few ? 4 : 12); i++) {
         const r = i * ring * px;
-        if (r > Math.hypot(width, height) / 2) break;
-        pen.strokeStyle = pen.fillStyle = muted;
-        pen.globalAlpha = 0.35;
+        if (r > Math.hypot(width, height)) break;
+        pen.strokeStyle = muted;
+        pen.globalAlpha = few ? 0.35 : 0.18;
         pen.lineWidth = 1;
         pen.beginPath();
         pen.arc(cx, cy, r, 0, 7);
         pen.stroke();
-        pen.globalAlpha = 0.9;
-        if (r < height / 2 - 8) pen.fillText(inWords(i * ring).replace('.00', ''), cx, cy + r + 9);
+        pen.globalAlpha = 1;
+        if (few && r < height / 2 - 8) write(inWords(i * ring).replace('.00', ''), cx, cy + r, muted);
       }
       const now = performance.now();
       for (let i = pulses.length - 1; i >= 0; i--) {
@@ -73,11 +84,11 @@ function radar(canvas) {
         pen.moveTo(...p);
         pen.lineTo(...q);
         pen.stroke();
-        const [x, y] = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], words = inWords(far), w = pen.measureText(words).width + 10;
-        pen.fillStyle = style.getPropertyValue('--bg').trim();
-        pen.fillRect(x - w / 2, y - 9, w, 18);
-        pen.fillStyle = text;
-        pen.fillText(words, x, y);
+      }
+      // Not in the middle, where they would cover each other.
+      for (const { a, b, far } of lines) {
+        const [p, q] = [at(a), at(b)];
+        if (p && q) write(inWords(far), p[0] + (q[0] - p[0]) * 0.42, p[1] + (q[1] - p[1]) * 0.42, text);
       }
       for (const [i, { id, name }] of points.entries()) {
         const p = at(id);
@@ -85,9 +96,9 @@ function radar(canvas) {
         pen.beginPath();
         pen.arc(...p, 13, 0, 7);
         pen.fill();
-        pen.fillStyle = text;
         pen.font = '600 14px system-ui, sans-serif';
-        pen.fillText(name, Math.min(width - 50, Math.max(50, p[0])), p[1] - 24);
+        const half = pen.measureText(name).width / 2 + 4;
+        write(name, Math.min(width - half, Math.max(half, p[0])), p[1] - 24, text);
         pen.font = '12px system-ui, sans-serif';
       }
     },

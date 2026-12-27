@@ -326,12 +326,14 @@ export class Knocker {
     if (this.#closed) return socket.pc.close();
     if (parseSDP(socket.pc.localDescription.sdp).ufrag !== names.ufrag) this.#named = false;
     this.#sockets.push(socket);
-    socket.pc.addEventListener('iceconnectionstatechange', () => {
+    const look = () => {
       if (socket.pc.iceConnectionState !== 'checking' || this.#knocked || !this.#onCall || !this.#sockets.includes(socket)) return;
       this.#sockets = this.#sockets.filter(s => s !== socket);
       this.#count--;
       this.#onCall(socket);
-    });
+    };
+    socket.pc.addEventListener('iceconnectionstatechange', look);
+    look();                      // it could be called as soon as it had a port, and the browser has answered then
   }
 
   // Audio sections that neither send nor receive, with a single codec: the cheapest way to many sockets.
