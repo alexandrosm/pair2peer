@@ -4,8 +4,8 @@
 // what the two need to set it up, and since it's authenticated, so is this one: the descriptions carry the
 // fingerprints. Whoever has something to send makes the offer.
 
-// A second. It's the local network, and browsers would stop at a third of that.
-const MOST_BITS = { video: 8_000_000, audio: 96_000 };
+// A second. It's the local network, and browsers would stop at a third of that. `smaller`: by how much to shrink the picture.
+const MOST = { video: 8_000_000, audio: 96_000, smaller: 1 };
 const NOTE_MS = 4000;
 
 /**
@@ -27,8 +27,8 @@ const START_KBITS = 4000;
  * to what the camera gives. The other side's description can tell them to start with more, and this is where it says so.
  * If the network can't take that, they notice within a second and go down.
  */
-export function startSharp(sdp) {
-  const start = `x-google-start-bitrate=${START_KBITS}`;
+export function startSharp(sdp, kbits = START_KBITS) {
+  const start = `x-google-start-bitrate=${kbits}`;
   for (const [, type] of sdp.matchAll(/^a=rtpmap:(\d+) (?:VP8|VP9|AV1|H26[45])\/90000/gm)) {
     const about = new RegExp(`^a=fmtp:${type} .*`, 'm');
     sdp = about.test(sdp) ? sdp.replace(about, `$&;${start}`) : sdp.replace(new RegExp(`^a=rtpmap:${type} .*`, 'm'), `$&\r\na=fmtp:${type} ${start}`);
@@ -41,13 +41,17 @@ export class MediaLink {
   #signal;
   #early = [];                 // addresses that came before the description they belong to
   #queue = Promise.resolve();
+  #most;
+  #agreed = false;
 
   /**
    * `signal` sends a message to the other side, whose receive() has to get it. `onStream` gets their
    * MediaStream, `onState` what RTCPeerConnection.connectionState says. `prepare(pc)`: something to do with it first.
+   * `most`: see limit().
    */
-  constructor({ signal, iceServers = [], addresses = [], prepare = () => {}, onStream = () => {}, onState = () => {} }) {
+  constructor({ signal, iceServers = [], addresses = [], prepare = () => {}, most = {}, onStream = () => {}, onState = () => {} }) {
     this.#signal = signal;
+    this.#most = { ...MOST, ...most };
     const pc = this.#pc = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' });
     prepare(pc);
     pc.addEventListener('icecandidate', ({ candidate }) => {
@@ -65,18 +69,25 @@ export class MediaLink {
     });
   }
 
-  /** Send this MediaStream there. */
-  send(stream) {
+  /** Send this MediaStream there. `kinds`: what there may be later on, even if it isn't in there yet (see replace()). */
+  send(stream, kinds = null) {
     return this.#inTurn(async pc => {
-      for (const track of stream.getTracks()) pc.addTrack(track, stream);
+      if (kinds) for (const kind of kinds) pc.addTransceiver(stream.getTracks().find(t => t.kind === kind) ?? kind, { direction: 'sendonly', streams: [stream] });
+      else for (const track of stream.getTracks()) pc.addTrack(track, stream);
       await pc.setLocalDescription(await pc.createOffer());
       this.#signal({ sdp: { type: 'offer', sdp: pc.localDescription.sdp } });
     });
   }
 
-  /** Send this track instead of the one of its kind, such as that of the other camera. */
-  async replace(track) {
-    await this.#pc.getSenders().find(s => s.track?.kind === track.kind)?.replaceTrack(track);
+  /** Send this track instead of the one of its kind, such as that of the other camera. Or none. */
+  async replace(track, kind = track.kind) {
+    await this.#pc.getTransceivers().find(t => [t.sender, t.receiver].some(s => s.track?.kind === kind))?.sender.replaceTrack(track);
+  }
+
+  /** From now on send this much at most: { video, audio } in bits a second, and { smaller }. */
+  async limit(most) {
+    Object.assign(this.#most, most);
+    if (this.#agreed) await this.#inTurn(() => this.#allow());
   }
 
   receive({ sdp, ice }) {
@@ -87,9 +98,12 @@ export class MediaLink {
         return;
       }
       if (!['offer', 'answer'].includes(sdp?.type) || typeof sdp.sdp !== 'string') return;
-      await pc.setRemoteDescription({ type: sdp.type, sdp: sdp.type === 'answer' ? startSharp(sdp.sdp) : sdp.sdp });
+      await pc.setRemoteDescription({ type: sdp.type, sdp: sdp.type === 'answer' ? startSharp(sdp.sdp, Math.min(START_KBITS, this.#most.video / 1000)) : sdp.sdp });
       for (const early of this.#early.splice(0)) await pc.addIceCandidate(early).catch(() => {});
-      if (sdp.type === 'answer') return this.#allowMore();
+      if (sdp.type === 'answer') {
+        this.#agreed = true;
+        return this.#allow();
+      }
       await pc.setLocalDescription(await pc.createAnswer());
       this.#signal({ sdp: { type: 'answer', sdp: pc.localDescription.sdp } });
     });
@@ -118,11 +132,12 @@ export class MediaLink {
     return this.#queue;
   }
 
-  async #allowMore() {
-    for (const sender of this.#pc.getSenders()) {
-      const wanted = sender.track && sender.getParameters();
+  async #allow() {
+    for (const { sender, receiver } of this.#pc.getTransceivers()) {
+      const kind = receiver.track?.kind, wanted = sender.getParameters?.();
       if (!wanted?.encodings?.length) continue;
-      wanted.encodings[0].maxBitrate = MOST_BITS[sender.track.kind];
+      wanted.encodings[0].maxBitrate = this.#most[kind];
+      if (kind === 'video' && (this.#most.smaller !== 1 || wanted.encodings[0].scaleResolutionDownBy)) wanted.encodings[0].scaleResolutionDownBy = this.#most.smaller;
       await sender.setParameters(wanted).catch(() => {});
     }
   }

@@ -15,10 +15,10 @@ export function wakeSound() {
 
 let microphone = null;
 
-/** Turns the microphone on. Resolves to its MediaStream. */
-export async function openMicrophone(how) {
+/** Turns the microphone on, and with it the camera if `video` says which. Resolves to a MediaStream. */
+export async function openMicrophone(how, video = false) {
   if (navigator.audioSession) navigator.audioSession.type = 'auto';   // see beHeard()
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { autoGainControl: true, ...how } });
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { autoGainControl: true, ...how }, ...(video && { video }) });
   [microphone] = stream.getAudioTracks();
   return stream;
 }
@@ -64,20 +64,14 @@ export function howlDetector() {
 }
 
 /**
- * Hear a MediaStream that comes from another device. `onLevel` gets how loud it is now and then, `onHowl` is told
- * when it howls. Returns { volume, stop() }: volume 0 to 1.
+ * Listens to a MediaStream from another device, without playing it. Chrome passes its sound on to Web Audio only while an
+ * element plays it as well, if only a muted one. `onLevel` gets how loud it is now and then, `onHowl` is told when it howls.
+ * Returns { source, stop() }.
  */
-export function playStream(stream, { volume = 1, onLevel = () => {}, onHowl = () => {} } = {}) {
-  const ctx = wakeSound();
-  const source = ctx.createMediaStreamSource(stream), meter = ctx.createAnalyser(), gain = ctx.createGain();
-  gain.gain.value = volume;
+export function listenTo(stream, { onLevel = () => {}, onHowl = () => {} }) {
+  const ctx = wakeSound(), source = ctx.createMediaStreamSource(stream), meter = ctx.createAnalyser();
   meter.smoothingTimeConstant = 0.3;
   source.connect(meter);
-  source.connect(gain).connect(ctx.destination);
-  // Chrome passes sound from another device on to Web Audio only while an element plays it as well.
-  const pull = Object.assign(new Audio(), { muted: true, srcObject: stream });
-  pull.play().catch(() => {});
-
   const samples = new Float32Array(meter.fftSize), spectrum = new Float32Array(meter.frequencyBinCount);
   const howls = howlDetector();
   const timer = setInterval(() => {
@@ -85,15 +79,23 @@ export function playStream(stream, { volume = 1, onLevel = () => {}, onHowl = ()
     meter.getFloatFrequencyData(spectrum);
     const level = loudness(samples);
     onLevel(level);
-    if (howls(spectrum, level) && gain.gain.value) onHowl();
+    if (howls(spectrum, level)) onHowl();
   }, LOOK_MS);
+  return { source, stop() { clearInterval(timer); source.disconnect(); } };
+}
 
+/** Hear a MediaStream that comes from another device. See listenTo(). Returns { volume, stop() }: volume 0 to 1. */
+export function playStream(stream, { volume = 1, onLevel, onHowl = () => {} } = {}) {
+  const pull = Object.assign(new Audio(), { muted: true, srcObject: stream });
+  pull.play().catch(() => {});
+  const ctx = wakeSound(), gain = ctx.createGain(), ear = listenTo(stream, { onLevel, onHowl: () => { if (gain.gain.value) onHowl(); } });
+  gain.gain.value = volume;
+  ear.source.connect(gain).connect(ctx.destination);
   return {
     get volume() { return gain.gain.value; },
     set volume(v) { gain.gain.value = v; },
     stop() {
-      clearInterval(timer);
-      source.disconnect();
+      ear.stop();
       gain.disconnect();
       pull.srcObject = null;
     },

@@ -126,6 +126,45 @@ test('a large file goes on without a gap when the connection moves from the rela
   await Promise.all([a, b].map(d => d.context.close()));
 });
 
+test('a call goes through the relay, and then directly without a gap', async () => {
+  const a = await open('Pixel 9', { has: true, walled: true }), b = await open('moto g84 5G');
+  await until(a, () => pair2peer.code?.length > 0);
+  await sleep(500);
+  await accept(b, await code(a));
+  await sleep(500);
+  await accept(a, await reply(b));
+  for (const d of [a, b]) await relayed(d, true);
+  await until(b, () => / No direct way: /.test(pair2peer.ways), null, 40000);
+  await enter(a, 'call');
+  await press(a, 'Video call');
+  await b.page.waitForSelector('#ringing[open] #ringing-yes:not([disabled])');
+  await b.page.click('#ringing-yes');
+  for (const d of [a, b]) await until(d, () => { const v = document.querySelector('.call-tile:not(.mine):not([data-dark]) video'); return v?.videoWidth > 0 && v.currentTime > 0.5; });
+  // How the connections with sound and picture get there, those that are still open.
+  const paths = d => d.page.evaluate(() => Promise.all(pcs.filter(pc => pc.signalingState !== 'closed' && pc.getTransceivers().length).map(async pc => {
+    const all = [...(await pc.getStats()).values()], pair = all.find(s => s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded');
+    return [pair?.localCandidateId, pair?.remoteCandidateId].map(id => all.find(s => s.id === id)?.candidateType).includes('relay') ? 'relay' : pair ? 'direct' : 'none';
+  })));
+  for (const d of [a, b]) assert.deepEqual(await paths(d), ['relay', 'relay'], 'one there, and one back');
+
+  // How long the picture stands still, at most.
+  for (const d of [a, b]) await d.page.evaluate(() => {
+    const video = document.querySelector('.call-tile:not(.mine) video');
+    let last = performance.now();
+    window.gap = 0;
+    const next = () => { const now = performance.now(); window.gap = Math.max(window.gap, now - last); last = now; video.requestVideoFrameCallback(next); };
+    video.requestVideoFrameCallback(next);
+  });
+  await a.page.evaluate(() => { window.walled = false; });
+  for (const d of [a, b]) await relayed(d, false);
+  for (const d of [a, b]) for (let i = 0; String(await paths(d)) !== 'direct,direct'; i++) { assert.ok(i < 60, String(await paths(d))); await sleep(200); }
+  await sleep(1000);
+  for (const d of [a, b]) assert.ok(await d.page.evaluate(() => window.gap) < 1500, `the picture stood still for ${await d.page.evaluate(() => window.gap)} ms`);
+  for (const d of [a, b]) assert.equal(await d.page.evaluate(() => pair2peer.call.members[0].here), true);
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await Promise.all([a, b].map(d => d.context.close()));
+});
+
 test('someone far away: a link there, and one back, which finds the tab with the code by itself', async () => {
   const a = await open('Pixel 9', { has: true, walled: true });
   await until(a, () => pair2peer.code?.length > 0);

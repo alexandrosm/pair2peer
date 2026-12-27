@@ -27,6 +27,7 @@
     </header>
     <p id="update-banner" class="banner" hidden>A new version is ready. It loads by itself when you're done here.</p>
     <div id="lending" class="lending" role="status" aria-label="In use" hidden></div>
+    <div id="calling" class="lending" role="status" aria-label="Call" hidden></div>
     <div id="notices" class="notices" role="status" aria-label="News"></div>
 
     <!-- The first screen: who is connected, if anyone, and the code for the next one. It has your half on top, theirs
@@ -234,6 +235,14 @@
     <p id="lend-all-means" class="fine" hidden>Camera, microphone, location and all the rest, without asking again.</p>
     <button id="lend-yes" type="button" class="wide">Allow</button>
     <button id="lend-no" type="button" class="secondary wide">Not now</button>
+  </dialog>
+
+  <!-- Somebody calls. -->
+  <dialog id="ringing" class="sheet ringing" aria-labelledby="ringing-title">
+    <h2 id="ringing-title" tabindex="-1" autofocus></h2>
+    <button id="ringing-yes" type="button" class="wide"></button>
+    <button id="ringing-other" type="button" class="secondary wide"></button>
+    <button id="ringing-no" type="button" class="secondary wide">Not now</button>
   </dialog>
 
   <!-- A connected device offers its relay (Settings there). -->

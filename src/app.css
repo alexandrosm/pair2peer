@@ -258,7 +258,7 @@ input:not([type]), input[type="text"] {
 .screen, .screen-body, .room, .chat { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .screen-body > * { flex: 1; }
 .screen-head { display: flex; align-items: center; gap: 2px; margin-left: -10px; }
-#screen-title, #lend-title { outline: none; }
+#screen-title, #lend-title, #ringing-title { outline: none; }
 #screen-back { position: relative; flex: none; }
 #screen-back[data-unread]::after { content: ""; position: absolute; top: 8px; right: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--amber); }
 .screen { padding-top: max(8px, env(safe-area-inset-top)); }
@@ -431,6 +431,42 @@ body:has(.screen.their-phone:not([hidden])) { background: var(--their-phone); }
 .hockey { touch-action: none; user-select: none; -webkit-user-select: none; }
 .screen[data-screen="hockey"] { padding-bottom: 0; overscroll-behavior: none; }
 
+/* --- call --- */
+
+.call, .call-on { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.lobby { width: min(100%, 24rem); margin: auto; display: grid; gap: 12px; }
+.call-text { margin: 0 0 6px; font-size: 1.3rem; font-weight: 700; text-align: center; text-wrap: balance; }
+.call-head { margin: -8px 0 -4px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.call-stage { position: relative; flex: 1; min-height: 9rem; display: grid; gap: 8px; grid-auto-rows: 1fr; }
+.call-stage:is([data-count="4"], [data-count="5"], [data-count="6"], [data-count="7"]) { grid-template-columns: 1fr 1fr; }
+.call-tile { position: relative; min-height: 0; overflow: hidden; border-radius: 18px; background: #1b2850; }
+.call-tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.call-tile[data-whole] video { object-fit: contain; }
+.call-tile video.mirrored { transform: scaleX(-1); }
+.call-tile[data-dark] video { visibility: hidden; }
+.call-face { position: absolute; inset: 0; display: grid; place-items: center; color: #7f8cb8; }
+.call-tile:not([data-dark]) .call-face { display: none; }
+.call-name { position: absolute; left: 8px; bottom: 8px; display: flex; align-items: center; gap: 5px; max-width: calc(100% - 16px); padding: 3px 9px; border-radius: 9px; background: rgb(8 14 34 / .7); color: #fff; font-size: .85rem; }
+/* Ourselves: a small picture on top of theirs, and all there is while nobody has answered. */
+.call-stage:not([data-count="0"]) > .mine { position: absolute; right: 10px; top: 10px; width: 27%; max-width: 9rem; aspect-ratio: 3 / 4; border-radius: 14px; box-shadow: 0 2px 14px rgb(8 14 34 / .6); }
+.call-stage:not([data-count="0"]) > .mine .call-name { left: 5px; bottom: 5px; padding: 2px 7px; font-size: .75rem; }
+.call-keys { display: flex; justify-content: center; gap: 14px; padding: 4px 0 6px; }
+.call-key { display: grid; place-items: center; width: 60px; height: 60px; min-height: 0; padding: 0; border-radius: 50%; background: #2b3a6b; color: #fff; }
+.call-key[aria-pressed="false"]:not(.present), .present[aria-pressed="true"] { background: #fff; color: #101b3b; }
+.call-key.hang-up { background: #c62f2f; }
+@media (min-aspect-ratio: 1) {
+  .call-stage[data-count] { grid-template-columns: repeat(var(--across, 1), 1fr); }
+  .call-stage:is([data-count="2"], [data-count="4"]) { --across: 2; }
+  .call-stage:is([data-count="3"], [data-count="5"], [data-count="6"]) { --across: 3; }
+  .call-stage[data-count="7"] { --across: 4; }
+  .call-stage:not([data-count="0"]) > .mine { width: 20%; max-width: 13rem; aspect-ratio: 4 / 3; }
+}
+.ringing > h2 { margin: 24px 0 18px; text-align: center; text-wrap: balance; }
+.ringing > .wide + .wide { margin-top: 10px; }
+#app:has(.call-on:not([hidden])) { max-width: none; }
+.call-on .notice { display: flex; align-items: center; gap: 12px; }
+.call-on .notice button { flex: none; background: var(--ink); color: #fff; }
+
 /* --- files --- */
 
 .files { flex: 1; display: flex; flex-direction: column; gap: 14px; border-radius: var(--radius); }
@@ -468,6 +504,7 @@ body:has(.screen.their-phone:not([hidden])) { background: var(--their-phone); }
 .lent + .lent { border-top: 1px solid rgb(16 27 59 / .25); }
 .lent p { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 600; line-height: 1.25; }
 .lent p svg { flex: none; }
+#calling .lent { grid-template-columns: 1fr auto auto; gap: 8px; }
 .lent button { background: var(--ink); }
 .lent.idle { background: var(--panel); color: var(--text); }
 .lent.idle button { background: var(--panel-2); color: var(--text); }

@@ -1,9 +1,11 @@
-// The apps that use the other device's parts, between every pair of browser engines, each way round. And a file for it.
+// The apps that use the other device's parts, between every pair of browser engines, each way round. Then a file for it,
+// and a video call.
 //
 //   npm run build && npm run test:parts
 //
 // Chrome and Firefox have a make-believe camera and microphone. WebKit on Linux has neither, so it only uses those of
-// others here, and lends what needs none. Firefox and WebKit play sound only where there is a sound card, or
+// others here, and lends what needs none. For the call it sends a drawing and a hum instead. Firefox and WebKit play sound
+// only where there is a sound card, or
 //
 //   pulseaudio --start --exit-idle-time=-1 --load="module-null-sink sink_name=pretend"
 
@@ -96,6 +98,54 @@ async function send(from, to, size) {
   await to.evaluate(() => document.querySelector('.batches li button:last-child').click());
   return ms !== null && await until(to, hash => window.fetched === hash, hash) !== null ? ms : null;
 }
+// For a browser that has no camera and no microphone.
+const pretend = page => page.evaluate(() => {
+  if (!navigator.mediaDevices) Object.defineProperty(navigator, 'mediaDevices', { value: new EventTarget() });
+  navigator.mediaDevices.getUserMedia = async ({ audio, video }) => {
+    const stream = new MediaStream();
+    if (audio) {
+      const context = new AudioContext(), hum = context.createOscillator(), to = context.createMediaStreamDestination();
+      hum.connect(to);
+      hum.start();
+      for (const track of to.stream.getTracks()) stream.addTrack(track);
+    }
+    if (video) {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 }), pen = canvas.getContext('2d');
+      setInterval(() => { pen.fillStyle = `hsl(${performance.now() / 10} 80% 50%)`; pen.fillRect(0, 0, 640, 360); }, 50);
+      for (const track of canvas.captureStream(20).getTracks()) stream.addTrack(track);
+    }
+    return stream;
+  };
+});
+// One calls the other. Resolves to how long it took from the answer until both see and hear each other, or to what's missing.
+async function callEachOther(from, to) {
+  await from.evaluate(() => { if (pair2peer.screens.length > 1) history.back(); });
+  await sleep(300);
+  await until(from, () => document.querySelector('.call .wide') || document.querySelector('#room-apps [data-app="call"]:not([disabled])')?.click());
+  await from.evaluate(() => document.querySelector('.call .wide').click());
+  if (await until(to, () => document.querySelector('#ringing').open && !document.querySelector('#ringing-yes').disabled) === null) return 'DOES NOT RING';
+  const t0 = Date.now();
+  await to.evaluate(() => document.querySelector('#ringing-yes').click());
+  const sees = () => { const v = document.querySelector('.call-tile:not(.mine):not([data-dark]) video'); return v?.videoWidth > 0 && v.currentTime > 0.2; };
+  const pictures = await Promise.all([from, to].map(page => until(page, sees))), took = Date.now() - t0;
+  const hears = async page => {
+    await page.evaluate(() => {
+      const context = new AudioContext(), ear = context.createAnalyser();
+      context.createMediaStreamSource(document.querySelector('.call-tile:not(.mine) video').srcObject).connect(ear);
+      window.callLoud = () => { const s = new Float32Array(ear.fftSize); ear.getFloatTimeDomainData(s); return Math.max(...s.map(Math.abs)); };
+    });
+    return until(page, () => callLoud() > 0.02);
+  };
+  const sounds = pictures.includes(null) ? [null, null] : await Promise.all([from, to].map(hears));
+  // Then one turns the camera off, and hangs up.
+  await from.evaluate(() => document.querySelector('.call-keys [aria-label="Camera"]').click());
+  const dark = await until(to, () => !!document.querySelector('.call-tile:not(.mine)[data-dark]'));
+  await from.evaluate(() => document.querySelector('.hang-up').click());
+  const over = await until(to, () => pair2peer.call.members.length === 0);
+  await to.evaluate(() => document.querySelector('.hang-up').click());
+  const missing = [...pictures.map((ms, i) => ms === null && `NO PICTURE ${i ? 'there' : 'here'}`), ...sounds.map((ms, i) => ms === null && `NO SOUND ${i ? 'there' : 'here'}`), dark === null && 'CAMERA STAYS ON', over === null && 'DOES NOT END'].filter(Boolean);
+  return missing.length ? missing.join(', ') : took;
+}
 const FILE = 20e6;
 let failed = 0;
 try {
@@ -137,6 +187,10 @@ try {
     const ms = await send(user, owner, FILE);
     if (ms === null) failed++;
     results.push(ms === null ? 'a file DOES NOT ARRIVE' : `a file at ${Math.round(FILE * 8 / 1e3 / ms)} Mbit/s`);
+    for (const [name, page] of [[uses, user], [owns, owner]]) if (name === 'webkit') await pretend(page);
+    const call = await callEachOther(user, owner);
+    if (typeof call === 'string') failed++;
+    results.push(typeof call === 'string' ? `a call: ${call}` : `a call within ${call} ms`);
     console.log(`${uses.padEnd(8)} uses ${owns.padEnd(8)} ${results.join(', ')}`);
     await owner.close();
     await user.close();

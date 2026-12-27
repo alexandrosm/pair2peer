@@ -563,6 +563,7 @@ JSON object with a string `type`:
 | `relay`, `has-relay` | `relay: { urls, username, credential }` | someone offers their relay to this device; it has one now |
 | `room` | `id`, `members` | some of us have a room now (5.4) |
 | `files`, `file-…` | `id`, … | files for others (5.7) |
+| `call`, `call-…` | `on`, … | calls (5.8) |
 | `use`, `use-…` | `id`, … | using each other's parts (5.3) |
 | `chat` | `text` | rendered as text, never HTML |
 | `stroke-part` | `number`, `color`, `points` | what someone has drawn since the last one, while they still draw; from 3.18 on |
@@ -728,6 +729,28 @@ Whoever has files for a room says so, and each of the others fetches what it wan
   plain text, its type becomes `application/octet-stream`: nothing that someone sends can run as part of the page.
 - Between the browsers on one computer that makes 130 to 290 Mbit/s. (Two pages of the same Chrome: 70.)
 
+### 5.8 Calls
+
+A call goes on among those of a room who are in it, and nobody hosts it: everyone sends sound and picture straight to each of
+the others ([`src/call/call.js`](../src/call/call.js)).
+
+| type | fields | |
+|---|---|---|
+| `call` | `on`, `audio`, `video`, `screen` | I'm in the call, with my microphone and camera on or off; `on: false`: not any more. `screen`: the picture is of my screen |
+| `call-no` | | not now |
+| `call-media` | `id`, `sdp` or `ice` | sets up one connection with sound and picture |
+
+- **Joining.** Whoever joins sends `call` to everyone in the room, and those who are in it answer with theirs. It rings where
+  nobody was in a call and someone is now. The microphone and the camera start only when a person there answers.
+- **Sound and picture** go over connections of their own, as with parts (5.3): one from each to each of the others. Whoever sends
+  makes the offer and picks the `id`. It has a place for both sound and picture from the start, so a camera can be turned on
+  or changed without new descriptions.
+- **How much.** 4 Mbit/s of video to one, 1.5 to each of up to three, 0.7 to each of more, in smaller pictures; at most 0.9 to anyone
+  behind a relay. A shared screen stays sharp instead.
+- **Moving.** When there is a direct way to a device at last (1.5), its sound and picture get a new connection, and the old one goes
+  on until that one is there. The picture stands still for about a tenth of a second.
+- **Coming back.** Whoever is connected again hears of the call again.
+
 ## 6. Security properties
 
 These are the properties of pairing two browsers, the *verified* model in
@@ -762,8 +785,8 @@ admit members.
   devices scanned each other. It must not be the only thing that authenticates a device: with one
   side unscanned, a certificate giving the same code can be found in about 2^30 tries.
 
-- **Lending parts** (5.3) takes a tap on the device that lends, for every part and every connection. In the app nothing
-  else starts a camera or a microphone for someone else. The question names the other device as that one calls itself,
+- **Lending parts** (5.3) takes a tap on the device that lends, for every part and every connection. Being called (5.8) takes
+  one, too. In the app nothing else starts a camera or a microphone for someone else. The question names the other device as that one calls itself,
   so what counts is that you know who is connected. What arrives is checked, shown as text and never run.
 - **Lasting identity.** A device keeps its certificate for up to a year, so that others can
   recognise it. The browser never reveals the private key. The cost is that anyone who scans two of
