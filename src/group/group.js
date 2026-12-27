@@ -18,7 +18,7 @@
 // A link can also move to a better connection (goDirect): the two introduce themselves to each other over the one they
 // have, and carry on over the new one. Nothing gets lost, and nothing overtakes anything.
 //
-// Messages: members { members: [{ fp, name, hub, code }] }, signal { to, from, id, code | gone, direct },
+// Messages: members { members: [{ fp, name, hub, code, far }] }, signal { to, from, id, code | gone, direct },
 // moved {}: the last one over this connection, the rest comes over the new one
 // bye { closing, only }: goodbye, on purpose or only because the page is closing; to you only, or to everyone
 //
@@ -45,6 +45,10 @@ export const toHex = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0'
 const isId = s => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
 export const cleanName = s => String(s ?? '').replace(/[^\w .'-]/g, '').trim().slice(0, 30) || 'Device';
 
+// May this one be somewhere else? What we know of the way to it is ways.js's business. Then others need an address of it
+// that is good from outside, too.
+const isFar = link => !!(link.way?.outside || link.way?.relayed);
+
 /** A code as text whose fingerprint is `id`, or null. */
 export function codeOf(text, id) {
   try {
@@ -70,7 +74,8 @@ export class Group extends EventTarget {
    * @param {Uint8Array} o.fp     our fingerprint
    * @param {boolean} [o.enabled] false: plain links, nobody is told about anybody
    * @param {Iterable<string>} [o.without]  ids of those we don't want to be introduced to
-   * @param {(o: { knock: boolean, direct: boolean }) => PairingSession} [o.connect]  `direct`: without a relay
+   * @param {(o: { knock: boolean, direct: boolean, far: boolean }) => PairingSession} [o.connect]  `direct`: without a relay.
+   *   `far`: to someone who may be somewhere else
    */
   constructor({ fp, enabled = true, without = [], connect = null }) {
     super();
@@ -102,7 +107,7 @@ export class Group extends EventTarget {
     this.#left.delete(id);
     channel.addEventListener('message', e => this.#receive(link, e.data));
     this.#emit('join', { link, again: !!old });
-    this.#tell();
+    this.tell();
     setTimeout(() => { if (!link.known) this.describe(link, {}); }, HELLO_MS);
     queueMicrotask(() => early.forEach(data => this.#receive(link, data)));
     return link;
@@ -131,7 +136,7 @@ export class Group extends EventTarget {
     if (this.#links.get(link.id) !== link) return;
     Object.assign(link, facts, { known: true });
     this.#emit('state', { link });
-    this.#tell();
+    this.tell();
   }
 
   /** `bye`: did they leave on purpose? */
@@ -141,7 +146,7 @@ export class Group extends EventTarget {
     if (this.#calls.get(link.id)?.direct) this.#cancel(link.id);
     link.close();
     this.#emit('leave', { link, reason, bye });
-    this.#tell();
+    this.tell();
     this.#reconcile();
   }
 
@@ -210,11 +215,12 @@ export class Group extends EventTarget {
     if (link.last) arrive();       // they were quicker, and have said it already
   }
 
-  #tell() {
+  /** Tell everyone who is here. */
+  tell() {
     if (!this.#enabled || this.#closed) return;
     // Not before they've said hello: whether someone is a hub decides how to reach it. And there are some that can't be
     // introduced to anyone (`joins`).
-    const about = this.links.filter(l => l.known && l.joins !== false).map(l => ({ fp: l.id, name: l.name, ...(l.hub && l.code && { hub: true, code: codeToText(l.code) }) }));
+    const about = this.links.filter(l => l.known && l.joins !== false).map(l => ({ fp: l.id, name: l.name, ...(l.hub && l.code && { hub: true, code: codeToText(l.code) }), ...(isFar(l) && { far: true }) }));
     for (const link of this.links) this.send({ type: 'members', members: about.filter(m => m.fp !== link.id) }, [link]);
   }
 
@@ -234,7 +240,7 @@ export class Group extends EventTarget {
   #onMembers(link, { members }) {
     if (!Array.isArray(members)) return;
     link.members = members.slice(0, MAX_LISTED).filter(m => isId(m?.fp) && m.fp !== this.id && m.fp !== link.id)
-      .map(m => ({ id: m.fp, name: cleanName(m.name), code: m.hub === true ? codeOf(m.code, m.fp) : null }));
+      .map(m => ({ id: m.fp, name: cleanName(m.name), code: m.hub === true ? codeOf(m.code, m.fp) : null, far: m.far === true }));
     this.#emit('state', { link });
     this.#reconcile();
   }
@@ -246,17 +252,17 @@ export class Group extends EventTarget {
     const now = Date.now();
     let next = Infinity;
     const heard = new Map();
-    for (const link of this.links) for (const m of link.members) heard.set(m.id, [...heard.get(m.id) ?? [], { link, code: m.code }]);
+    for (const link of this.links) for (const m of link.members) heard.set(m.id, [...heard.get(m.id) ?? [], { link, code: m.code, far: m.far || isFar(link) }]);
     for (const [id, { direct }] of this.#calls) if (!direct && !heard.has(id)) this.#cancel(id);
     for (const [id, from] of heard) {
       if (this.#links.has(id) || this.#calls.has(id) || this.full) continue;
       const { count = 0, after = 0 } = this.#tries.get(id) ?? {};
       const wait = Math.max(after, this.#left.get(id) ?? 0);
       if (wait > now) { next = Math.min(next, wait); continue; }
-      const { link, code } = from[count % from.length];   // another introducer every time
+      const { link, code, far } = from[count % from.length];   // another introducer every time
       if (count >= MAX_TRIES || (!code && this.id < id)) continue;
       this.#tries.set(id, { count: count + 1, after: now + RETRY_MS * 2 ** count });
-      this.#call(id, link, code).catch(err => { console.warn('Could not reach a member:', err); this.#cancel(id); this.#later(); });
+      this.#call(id, link, code, far).catch(err => { console.warn('Could not reach a member:', err); this.#cancel(id); this.#later(); });
     }
     if (next < Infinity) this.#timer = setTimeout(() => this.#reconcile(), next - now + 20);
   }
@@ -272,9 +278,10 @@ export class Group extends EventTarget {
   }
 
   // A session for a link to `id`, kept until it connects or time is up. `direct`: we have a link, but one through a relay.
-  #expect(id, via, { knock = false, direct = false, ms = CALL_MS } = {}) {
+  // `far`: it may be somewhere else (isFar).
+  #expect(id, via, { knock = false, direct = false, far = false, ms = CALL_MS } = {}) {
     this.#cancel(id);
-    const session = this.#connect({ knock, direct });
+    const session = this.#connect({ knock, direct, far });
     const call = { session, direct, nonce: null, timer: setTimeout(() => call.failed('it took too long'), ms) };
     call.failed = reason => {
       if (this.#calls.get(id) !== call) return;
@@ -298,14 +305,14 @@ export class Group extends EventTarget {
     return call;
   }
 
-  async #call(id, via, code) {
+  async #call(id, via, code, far) {
     if (code) {   // a hub: its code always works
       const { session } = this.#expect(id, null, { knock: true });
       const { result, error } = await session.start(code);
       if (result !== 'answered') throw error ?? new Error(result);
       return;
     }
-    const call = this.#expect(id, via);
+    const call = this.#expect(id, via, { far });
     call.nonce = Math.random().toString(36).slice(2);
     await call.session.start();
     if (this.#calls.get(id) === call) this.send({ type: 'signal', to: id, from: this.id, id: call.nonce, code: codeToText(call.session.code) }, [via]);
@@ -339,7 +346,7 @@ export class Group extends EventTarget {
     }
     // They call only if they have no link to us. If we think we have one, it's a dead one.
     if (this.full && !this.#links.has(from)) return refuse();
-    const mine = this.#expect(from, link, { direct });
+    const mine = this.#expect(from, link, { direct, far: isFar(link) });
     if (direct) mine.nonce = nonce;
     const { result } = await mine.session.start(bytes);
     if (result === 'answered' && this.#calls.get(from) === mine) {

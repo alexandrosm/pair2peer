@@ -77,9 +77,10 @@ export function parse(msg) {
 
 /**
  * Starts one. `address`: where it can be reached, also what it relays from. `most`: allocations at a time. `ports`: to
- * relay from, as [first, last]; any if left out. Resolves to { address, port, user, password, url, counts, close() }.
+ * relay from, as [first, last]; any if left out. `seen`: what to tell those who ask for their own address, for tests with no
+ * router in between. Resolves to { address, port, user, password, url, counts, close() }.
  */
-export async function startRelay({ address = '127.0.0.1', port = 0, user = 'pair', password = randomBytes(9).toString('base64url'), realm = 'pair2peer', most = 200, ports = null } = {}) {
+export async function startRelay({ address = '127.0.0.1', port = 0, user = 'pair', password = randomBytes(9).toString('base64url'), realm = 'pair2peer', most = 200, ports = null, seen = from => from } = {}) {
   const key = createHash('md5').update(`${user}:${realm}:${password}`).digest(), secret = randomBytes(16);
   const clients = new Map();               // 'address:port' -> allocation
   const counts = { allocations: 0, passedOn: 0, kept: 0 };
@@ -130,7 +131,7 @@ export async function startRelay({ address = '127.0.0.1', port = 0, user = 'pair
     const who = `${client.address}:${client.port}`, a = clients.get(who);
     const reply = attributes => main.send(build(m.method | SUCCESS, m.id, attributes, m.method === METHOD.binding ? null : key), client.port, client.address);
     const refuse = (code, attributes = []) => main.send(build(m.method | FAILURE, m.id, [[ATTR.error, Buffer.from([0, 0, code / 100 | 0, code % 100, ...Buffer.from(WHY[code])])], ...attributes]), client.port, client.address);
-    if (m.method === METHOD.binding) return reply([[ATTR.mapped, xorAddress(client)]]);
+    if (m.method === METHOD.binding) return reply([[ATTR.mapped, xorAddress(seen(client))]]);
     const ask = code => refuse(code, [[ATTR.realm, Buffer.from(realm)], [ATTR.nonce, Buffer.from(nonceOf(who))]]);
     if (!m.get(ATTR.integrity)) return ask(401);
     if (m.get(ATTR.nonce)?.toString() !== nonceOf(who)) return ask(438);

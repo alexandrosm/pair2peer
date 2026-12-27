@@ -7,6 +7,9 @@
 // (lab/relay/turn.mjs, or RELAY=coturn for that one, if it's installed).
 //
 // CAMERA=1: once connected, each watches the other one's camera (src/parts/).
+// In those with a link the two are in different places, and only a link goes there and one comes back. LATE=60000: so much
+// later. What Google's STUN server does, the one out there does.
+//
 // AGAIN=10: once connected, one of them closes the app and opens it again, ten times. Then they should
 // find each other without a scan (src/pairing/meet.js). KILL=5: the same, but its browser is killed
 // without a goodbye, and started again 2 seconds later.
@@ -42,6 +45,10 @@ if (process.argv[2] === 'serve') {   // inside a phone: the app on its own local
   // This one isn't on the Wi-Fi at all, but on a mobile network, behind a router of its operator.
   const away = n => `ip -n ${n} link del wlan0; ip netns add cell; ip -n cell link set lo up; ip -n cell link add rmnet1 type veth peer name rmnet0 netns ${n}; ip -n cell addr add 10.91.7.1/30 dev rmnet1; ip -n cell link set rmnet1 up; ip -n ${n} addr add 10.91.7.2/30 dev rmnet0; ip -n ${n} link set rmnet0 up; ip -n ${n} route add default via 10.91.7.1;
 ip -n cell link add wan0 type veth peer name eth1 netns net; ip -n cell addr add 198.51.100.1/24 dev wan0; ip -n cell link set wan0 up; ip -n cell route add default via 198.51.100.2; ip -n net addr add 198.51.100.2/24 dev eth1; ip -n net link set eth1 up; ip netns exec cell sysctl -qw net.ipv4.ip_forward=1; ip netns exec cell iptables -t nat -A POSTROUTING -o wan0 -j MASQUERADE --random`;
+  // Or at home, elsewhere: behind a router of its own, on a network that looks the same from inside.
+  const atHome = n => away(n).replaceAll('10.91.7.1/30', '192.168.1.1/24').replaceAll('10.91.7.2/30', '192.168.1.31/24').replaceAll('10.91.7.1', '192.168.1.1').replaceAll('rmnet0', 'wlan0').replaceAll('rmnet1', 'br0').replace(' --random', '');
+  // Both routers know the way to each other, and like real ones they drop what nobody inside has asked for.
+  const internet = 'ip -n ap route add default via 203.0.113.2; ip netns exec net sysctl -qw net.ipv4.ip_forward=1; for n in ap cell; do ip netns exec $n iptables -A INPUT -i wan0 -m conntrack --ctstate NEW -j DROP 2>/dev/null || true; done';
   const apart = 'ip netns exec ap bridge link set dev vpa isolated on; ip netns exec ap bridge link set dev vpb isolated on', together = apart.replaceAll(' on', ' off');
   const elsewhere = n => `ip -n ${n} route del 192.168.1.0/24 dev wlan0; ip -n ${n} route replace default dev rmnet0; ip -n ${n} route add 192.168.1.0/24 dev rmnet0`;
   const lossy = p => ['pa', 'pb'].map(n => `ip netns exec ${n} iptables -A INPUT -i wlan0 -m statistic --mode random --probability ${p} -j DROP`).join('; ');
@@ -93,6 +100,11 @@ ip -n cell link add wan0 type veth peer name eth1 netns net; ip -n cell addr add
     'relay, Android keeps Chrome off the network, on the phone that scans': { relay: ['pa'], net: offline('pb'), heal: online('pb') },
     'relay, the other one on mobile data': { relay: ['pa'], net: away('pb') },
     'relay, both have it, the other one on mobile data': { relay: ['pa', 'pb'], net: away('pb') },
+    'link to someone in another home': { links: true, net: `${atHome('pb')}; ${internet}` },
+    'link to someone on mobile data': { links: true, net: `${away('pb')}; ${internet}` },
+    'link to someone in another home, whose router picks ports at random': { links: true, net: `${atHome('pb').replace('-j MASQUERADE', '-j MASQUERADE --random')}; ${internet}` },
+    'link to someone on the same Wi-Fi after all': { links: true, net: internet },
+    'link to someone on mobile data, with a relay': { links: true, relay: ['pa'], net: `${away('pb')}; ${internet}` },
   };
   const SETUP = `for n in pa pb ap net cell; do ip netns del $n 2>/dev/null; done; set -e; for n in pa pb ap; do ip netns add $n; ip -n $n link set lo up; done
 ip -n ap link add br0 type bridge; ip -n ap link set br0 up; ip -n ap addr add 192.168.1.1/24 dev br0
@@ -113,7 +125,7 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
     if (wanted.length && !wanted.some(w => name.includes(w))) continue;
     sh(SETUP); try { if (s.net) sh(s.net); } catch (e) { console.log(`skip ${name}: this machine can't simulate it (${String(e.stderr).trim().split('\n')[0]})`); continue; }
     const servers = ['pa', 'pb'].map(n => spawn('ip', ['netns', 'exec', n, process.execPath, here, 'serve', path.resolve(process.env.DIST || 'dist')], { stdio: 'ignore' }));
-    if (s.relay && !s.gone) servers.push(relayServer());
+    if ((s.relay || s.links) && !s.gone) servers.push(relayServer());
     await sleep(500);
     const browsers = [], profiles = fs.mkdtempSync('/tmp/phones-');
     try {
@@ -128,6 +140,9 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
         if (s.grant) { const cdp = await b.target().createCDPSession(); for (const n of ['local-network-access', 'local-network', 'loopback-network']) await cdp.send('Browser.setPermission', { permission: { name: n }, setting: s.grant, origin: `http://localhost:${PORT}` }).catch(() => {}); }
         const p = await b.newPage(); p.log = [];
         if (s.as) await s.as(p);
+        if (s.links) await p.evaluateOnNewDocument(stun => {
+          window.RTCPeerConnection = class extends RTCPeerConnection { constructor(c) { super({ ...c, iceServers: (c?.iceServers ?? []).map(o => ({ ...o, urls: [o.urls].flat().map(u => u.replace(/^stun:stun\.l\.google\.com:\d+$/, stun)) })) }); } };
+        }, 'stun:203.0.113.2:3478');
         if (s.relay?.includes(n)) await p.evaluateOnNewDocument(relay => { localStorage['pair2peer.settings'] ??= JSON.stringify({ relay }); }, RELAY);
         // Fetching something from the Wi-Fi makes Chrome ask, and then Android. They choose Allow.
         if (s.asks) {
@@ -148,7 +163,29 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
         await p.click('#trouble-allow');
         await p.waitForFunction(() => !document.querySelector('#trouble').open && pair2peer.code?.length > 0, { timeout: 20000 });
       };
-      for (const n of s.link ? ['pa'] : ['pa', 'pb']) phones.push(await start(n));
+      for (const n of s.link || s.links ? ['pa'] : ['pa', 'pb']) phones.push(await start(n));
+      if (s.links) {
+        const [a] = phones;
+        await a.click('#cant-scan');
+        if (!s.relay) await a.click('#elsewhere');
+        const t = Date.now();
+        await a.waitForFunction(() => document.querySelector('#send-link').textContent === 'Send a link' && !document.querySelector('#send-link').disabled, { timeout: 20000 });
+        const there = await a.evaluate(() => pair2peer.link), ready = Date.now() - t, b = await start('pb', there);
+        phones.push(b);
+        await b.waitForFunction(() => pair2peer.phase === 'answered' && !document.querySelector('#send-reply').hidden, { timeout: 20000 });
+        await sleep(Number(process.env.LATE) || 5000);
+        const back = await b.evaluate(() => pair2peer.link), tab = await a.browser().newPage(), since = Date.now();
+        await tab.goto(back);
+        const up = await Promise.all(phones.map(p => p.waitForFunction(() => pair2peer.connected, { timeout: 20000, polling: 50 }).then(() => Date.now() - since, () => null)));
+        const say = p => p.evaluate(async () => {
+          const pc = (await pair2peer.diagnostics())?.path, open = document.querySelector('#trouble').open;
+          return [pc, open && document.querySelector('#trouble-title').textContent, pair2peer.connected && JSON.stringify(pair2peer.members.map(m => m.relayed)), pair2peer.rooms[0]?.said.filter(t => /by themselves/.test(t)).join()].filter(Boolean).join('. ');
+        });
+        await sleep(up.includes(null) ? 0 : 2500);
+        console.log(`${up.includes(null) ? 'NO  ' : 'ok  '} ${name}: the link was ready after ${ready} ms (${there.length} letters, ${back.length} back); ${up.includes(null) ? 'no connection' : `connected ${Math.max(...up)} ms after the one that came back`}\n       A: ${await say(a)}\n       B: ${await say(b)}`);
+        if (process.env.V) console.log(phones.flatMap(p => p.log).filter(l => !/version|Service/.test(l)).sort((x, y) => parseFloat(x) - parseFloat(y)).join('\n'));
+        continue;
+      }
       if (s.link) phones.push(await start('pb', await phones[0].evaluate(() => pair2peer.link)));
       if (s.asks) await Promise.all(phones.map(allowed));
       await sleep(s.link ? 0 : 1500);

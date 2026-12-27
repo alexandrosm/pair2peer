@@ -35,6 +35,7 @@ export function esbuildOptions({ dev }) {
       __P2P_COMMIT__: JSON.stringify(info.commit),
       __P2P_BUILD_DATE__: JSON.stringify(info.buildDate),
       __P2P_DEV__: String(dev),
+      __P2P_RELAY__: JSON.stringify(process.env.RELAY ?? ''),   // see "A relay for everyone" in the README
     },
     logLevel: 'warning',
   };

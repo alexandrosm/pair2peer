@@ -95,7 +95,7 @@ export function askForRelay({ sheet, link, relay }) {
 // ---------- a device that's connected through it ----------
 
 /** What to say about its connection next to its name, if there is something to say. */
-export const wayOf = link => (link.way?.relayed ? 'through the relay' : '');
+export const wayOf = link => (link.way?.relayed ? 'through the relay' : link.way?.outside ? 'over the internet' : '');
 
 const why = link => { const found = whyNot(link.way); return found && wayInWords(found, link.way.ours, link.way.theirs, link.name); };
 
@@ -150,7 +150,7 @@ export function waysInWords(links) {
     const { way } = link;
     if (!way) return [];
     const reason = whyNot(way), seen = (name, x) => (x ? [`    ${name}: ${JSON.stringify(x)}`] : []);
-    return [`  ${link.name}: ${way.relayed ? 'through the relay' : way.relayed === false ? 'directly' : 'not known yet'}${reason ? `. No direct way: ${reason.kind}, ${reason.at}` : ''}`, ...seen('here', way.ours), ...seen('there', way.theirs)];
+    return [`  ${link.name}: ${way.relayed ? 'through the relay' : way.outside ? 'directly, over the internet' : way.relayed === false ? 'directly' : 'not known yet'}${reason ? `. No direct way: ${reason.kind}, ${reason.at}` : ''}`, ...seen('here', way.ours), ...seen('there', way.theirs)];
   });
   return lines.length ? `\n\nConnected devices\n${lines.join('\n')}` : '';
 }

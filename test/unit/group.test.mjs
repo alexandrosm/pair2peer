@@ -74,6 +74,25 @@ test('one scan links a newcomer to everyone, whoever has the larger fingerprint'
   }
 });
 
+test('someone who is somewhere else is introduced as such, whoever makes the call', async () => {
+  for (const [x, m, n] of [[1, 2, 3], [1, 3, 2]]) {
+    const asked = {}, [X, M, N] = [x, m, n].map(i => member(i, { connect: o => { (asked[i] ??= []).push(o.far); return fakeConnect(i)(); } }));
+    wire(X, M);
+    await tick(20);
+    // N has come in over the internet, as both ends of that link can tell.
+    const { la, lb } = wire(X, N, { shy: true });
+    la.way = { outside: true };
+    lb.way = { outside: true };
+    X.describe(la, { name: 'Far' });
+    N.describe(lb, { name: 'Home' });
+    await tick(40);
+    assert.deepEqual([linkedTo(M), linkedTo(N)], [[x, n].sort(), [x, m].sort()]);
+    // The one with the larger fingerprint calls. The other one sees from the code itself where it can be answered from.
+    assert.deepEqual(asked[Math.max(m, n)], [true]);
+    assert.equal(asked[n].at(-1), true, 'and N knows about itself');
+  }
+});
+
 test('two groups become one when two of their members meet', async () => {
   const g = [1, 2, 3, 4].map(i => member(i));
   wire(g[0], g[1]);

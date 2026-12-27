@@ -46,6 +46,9 @@ export const TROUBLE = {
       steps: [SAME_WIFI, WIFI_ONLY(found), HOTSPOT, RELAY] }
     : { title: 'The phones can\'t reach each other', text: `Both codes were read, but nothing got through.${kept === false && device?.android >= 17 ? ' Android lets this phone through, so check the other one first.' : ''} Scanning again won't help until that changes.`,
       steps: [`Does the other phone have Android 17? On it, open ${NEARBY()}`, SAME_WIFI, WIFI_ONLY(found), HOTSPOT, RELAY] }),
+  // They've tried over the internet.
+  outside: () => ({ title: 'They can\'t reach each other over the internet', text: 'Each has the other one\'s address, but a router or a mobile network in between lets nothing in.',
+    steps: ['Is one of them on mobile data? Many networks there allow no direct connections, so try it on a Wi-Fi.', 'Are both in the same place? Then put them on the same Wi-Fi, and no internet is needed.', RELAY] }),
   unknown: () => ({ title: 'The connection didn\'t come up', text: 'Both codes were read, but the phones didn\'t manage to connect.',
     steps: [SAME_WIFI, NO_VPN, 'If it happens again, test both phones and share the reports.', RELAY] }),
 };

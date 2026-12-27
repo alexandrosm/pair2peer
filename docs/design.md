@@ -368,7 +368,7 @@ Reaching the hub from outside, in order of preference:
 1. **R1, IPv6 direct**, through a pinhole in the router's firewall.
 2. **R2, IPv4 port mapping** with UPnP, NAT-PMP or PCP.
 3. **R3, a relay you own** (or a friend's): a small TURN or relay box. Phones can use one already, any TURN server
-   ([protocol 1.5](protocol.md#15-through-a-relay)).
+   ([protocol 1.5](protocol.md#15-through-a-relay-and-over-the-internet)).
 4. **R4, a commercial overlay** network, as a last resort.
 
 The hub publishes its current addresses as signed records on any dumb storage; phones verify them

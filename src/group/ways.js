@@ -5,10 +5,10 @@
 // Messages: way { ask }     look for one now, it's up to you
 //           way { saw }     what this device saw when there was none, see lookAround() in ../net/trouble.js
 //
-// Events: change { link }: something is different about link.way = { relayed, looking, ours, theirs, moved }
+// Events: change { link }: something is different about link.way = { relayed, outside, looking, ours, theirs, moved }
 
 import { compare, lookAround } from '../net/trouble.js';
-import { outsideOf, relayed } from '../net/relay.js';
+import { abroad, outsideOf, relayed } from '../net/relay.js';
 
 const LOOK_MS = [300, 1500, 4000];         // the browser may find a better one soon after it's connected
 const WATCH_MS = 10000;
@@ -94,7 +94,7 @@ export class Ways extends EventTarget {
   #ours(link) { return this.#group.id > link.id || link.relay === null; }
 
   #start(link, moved = false) {
-    link.way = { relayed: null, looking: false, ours: null, theirs: null, tries: 0, at: -Infinity, moved };
+    link.way = { relayed: null, outside: null, looking: false, ours: null, theirs: null, tries: 0, at: -Infinity, moved };
     for (const ms of LOOK_MS) setTimeout(() => this.#check(link, link.way), ms);
   }
 
@@ -105,10 +105,13 @@ export class Ways extends EventTarget {
 
   async #check(link, way = link.way) {
     if (!link.pc || !way || way !== link.way || !this.#group.links.includes(link)) return;
-    const is = await (async () => relayed(await link.pc.getStats()))().catch(() => null);     // it may be closed by now
-    if (is === null || way !== link.way || is === way.relayed) return;
-    way.relayed = is;
+    const [is, outside] = await (async () => { const stats = await link.pc.getStats(); return [relayed(stats), abroad(stats)]; })().catch(() => [null, null]);     // it may be closed by now
+    if (is === null || way !== link.way || (is === way.relayed && outside === way.outside)) return;
+    const same = is === way.relayed;
+    Object.assign(way, { relayed: is, outside });
     this.#emit(link);
+    this.#group.tell();          // whoever wants to reach that one, too, needs to know
+    if (same) return;
     if (!is) this.#stop(link);
     else if (this.#ours(link)) this.now(link);
   }

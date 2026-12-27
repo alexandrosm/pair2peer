@@ -9,7 +9,7 @@ Where pair2peer is, and the order of the next steps. The why is in [design.md](d
   (a relay or public STUN only if the user sets it up).
 - With a relay, devices also pair where they can't reach each other, or from afar with a link there and one back. Then they
   find out together what's in the way, and change to a direct connection once there is one
-  ([protocol 1.5](protocol.md#15-through-a-relay)).
+  ([protocol 1.5](protocol.md#15-through-a-relay-and-over-the-internet)). Two homes need no relay for that.
 - The codec is specified, validated, and byte-compatible with 3.0; codes from future formats are
   recognised (see [protocol](protocol.md)).
 - Role conflicts can't happen; failed half-finished attempts recover by themselves.

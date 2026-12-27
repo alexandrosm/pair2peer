@@ -26,7 +26,7 @@ import { bytesToFp, decode } from './codec/sdp-codec-v3.js';
 import { MAX_MESSAGE_BYTES, encodeMessage, utf8ByteLength } from './net/protocol.js';
 import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
 import { RELAY, TROUBLE } from './net/advice.js';
-import { cleanRelay, hostOf, iceServersFor, letIn, relayInWords, relayed, tryRelay } from './net/relay.js';
+import { COMMON_RELAY, abroad, cleanRelay, hostOf, iceServersFor, letIn, reachable, relayFor, relayInWords, tryRelay } from './net/relay.js';
 import { aboutDevice, askForLocalNetwork, describeDevice, keptOff, localNetworkPermission, needsNearbyDevices } from './net/trouble.js';
 import { APPS, cleanApps } from './apps/index.js';
 import { inCall, mountCalls } from './apps/call.js';
@@ -99,7 +99,7 @@ try { via = sessionStorage.getItem(VIA_KEY); } catch { /* not available */ }
 function linkBase() {
   const lan = document.querySelector('meta[name="pair2peer-lan"]')?.content;
   const here = location.origin + location.pathname;
-  return lanBase(via) ?? (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? lanBase(lan) : null) ?? here;
+  return outside ? here : lanBase(via) ?? (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? lanBase(lan) : null) ?? here;
 }
 
 function showVia(offered = null) {
@@ -164,7 +164,7 @@ function setStatus(text, tone = 'info', holdMs = 0) {
   $('status').dataset.tone = $('todo').dataset.tone = tone;
   const start = !holdMs && session?.phase === 'offering' && !knocked && !connected();
   const here = start ? friendsHere().filter(p => !p.code) : [];
-  $('hint').textContent = !start ? '' : here.length ? KNOWN_HINT(here.length > 1 ? 'A device you know' : `Your other device (${here[0].name})`) : settings.relay ? FAR_HINT : HINT;
+  $('hint').textContent = !start ? '' : here.length ? KNOWN_HINT(here.length > 1 ? 'A device you know' : `Your other device (${here[0].name})`) : settings.relay || outside ? FAR_HINT : HINT;
   $('hint').hidden = !start;
   $('again').hidden = !start || !weLeft.size || settings.bothScan;
   $('again').textContent = `Reconnect to ${[...weLeft.values()].at(-1)}`;
@@ -256,6 +256,7 @@ function drawCode(bytes, kind) {
   $('qr').setAttribute('aria-label', kind === 'offer' ? 'Your pairing code' : 'Your answer code');
   $('send-link-part').hidden = !link;
   $('my-code-text').value = codeToText(bytes);
+  drawLinkPart();
   $('code-info').textContent = `Showing ${kind}: ${bytes.length} bytes${link ? ' as a link' : ''}, QR version ${version} (${modules}×${modules} modules)`;
   console.log(`Showing ${kind} code: ${bytes.length} bytes, QR v${version}`);
 }
@@ -334,7 +335,7 @@ async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
   s.addEventListener('trouble', e => {
     if (s !== session) return;
     if (screens.depth) startPairing();   // they have gone on to something else
-    else showTrouble(e.detail);
+    else showTrouble(outside && ['networks', 'apart', 'unknown', 'hidden'].includes(e.detail.kind) ? { ...e.detail, kind: 'outside', inside: e.detail.kind } : e.detail);
   });
   try {
     const outcome = await s.start(offer);
@@ -428,9 +429,22 @@ function answerDoor() {
   s.start().catch(err => console.warn('Nobody can call now:', err));
 }
 
+// Someone here wants to connect over the internet, from now on until the page is closed. So a server out there has to tell
+// us our address, and if there's a relay, it's used where that isn't enough. Nobody is asked anything before that.
+let outside = false, outsideSince = 0;
+const NO_ANSWER_MS = 5000;
+function goOutside(on) {
+  outside = on;
+  outsideSince = performance.now();
+  if (on) setTimeout(drawLinkPart, NO_ANSWER_MS + 100);
+  drawLinkPart();
+  if (pairing) startPairing('', { tone: 'info' });
+}
+
 // Those from our settings. And if someone here can't be reached directly, those that got us connected all the same.
-const serversFor = links => {
-  const all = [...iceServersFor(settings), ...links.filter(l => l.way?.relayed && l.pc).flatMap(l => l.pc.getConfiguration().iceServers ?? [])];
+// And for someone who is somewhere else, or may be (`far`), what it takes to find each other over the internet.
+const serversFor = (links, far = false) => {
+  const all = [...iceServersFor(settings, outside || far || links.some(l => l.way?.outside)), ...links.filter(l => l.way?.relayed && l.pc).flatMap(l => l.pc.getConfiguration().iceServers ?? [])];
   return [...new Map(all.map(s => [[s.urls].flat().join(), s])).values()];
 };
 const newSession = options => new PairingSession({
@@ -529,6 +543,9 @@ async function acceptCode(scanned) {
 
 // ---------- when both codes were scanned and it still didn't connect ----------
 
+const OUTSIDE_TEXT = () => (COMMON_RELAY ? `Then a server of Google's tells each device its address on the internet. If they can't reach each other directly even so, ${hostOf(COMMON_RELAY)} passes on what they send. It can't read any of it.`
+  : 'Then a server of Google\'s tells each device its address on the internet, so that they can find each other. It learns nothing else.');
+
 let troubleWith = null;
 
 function showTrouble(trouble) {
@@ -537,7 +554,7 @@ function showTrouble(trouble) {
   const { title, text, steps, allow } = TROUBLE[trouble.kind](trouble);
   $('trouble-title').textContent = title;
   $('trouble-text').textContent = text;
-  const step = textContent => Object.assign(document.createElement('li'), { textContent }), relay = cleanRelay(settings.relay);
+  const step = textContent => Object.assign(document.createElement('li'), { textContent }), relay = relayFor(settings, outside);
   $('trouble-steps').replaceChildren(...steps.filter(text => !relay || text !== RELAY).map(step));
   // That should have helped. So what about it?
   if (relay && !trouble.early) {
@@ -552,6 +569,10 @@ function showTrouble(trouble) {
   $('trouble-again').textContent = trouble.early ? 'Not now' : 'Try again';
   $('trouble-again').classList.toggle('secondary', !$('trouble-allow').hidden);
   $('trouble-test').hidden = !!trouble.early;
+  // Behind the same router a detour over the internet rarely works, unless there's a relay out there.
+  const detour = !trouble.early && !outside && !relay && (trouble.kind === 'networks' || !!COMMON_RELAY);
+  $('trouble-outside').hidden = $('trouble-outside-text').hidden = !detour;
+  if (detour) $('trouble-outside-text').textContent = OUTSIDE_TEXT();
   if ($('trouble').open) return;
   $('trouble').showModal();
   if (trouble.kind === 'android' && trouble.kept) waitUntilAllowed(trouble);
@@ -569,9 +590,10 @@ $('trouble-allow').addEventListener('click', async () => {
   else $('trouble').close();
 });
 $('trouble-again').addEventListener('click', () => $('trouble').close());
+$('trouble-outside').addEventListener('click', () => { outside = true; outsideSince = performance.now(); $('trouble').close(); });
 $('trouble').addEventListener('close', () => {
   linkCode = troubleWith.link ?? linkCode;   // it was in vain so far, but it's still good
-  if (!testing) startPairing();
+  if (!testing) startPairing(outside && troubleWith.kind !== 'outside' ? 'Once more, over the internet: let each phone scan the other one\'s code.' : '', { tone: 'info' });
 });
 $('trouble-test').addEventListener('click', () => openReport());
 
@@ -731,7 +753,7 @@ function newGroup() {
     enabled: !!known.certificate,
     without: weLeft.keys(),
     // Someone a member introduces, or a hub: no camera involved, so no guessing or getting ready.
-    connect: ({ knock, direct }) => newSession({ knock: knock && !settings.bothScan, scanning: false, patient: true, ...(direct && { iceServers: [] }) }),
+    connect: ({ knock, direct, far }) => newSession({ knock: knock && !settings.bothScan, scanning: false, patient: true, iceServers: direct ? [] : serversFor(group?.links ?? [], far) }),
   });
   g.certificate = known.certificate;
   const mine = fn => e => { if (g === group) fn(e.detail); };
@@ -857,8 +879,8 @@ function onHello(link, hello) {
 async function rememberPeer(link) {
   const { fp, name, hello, pc, session: s } = link;
   if (hello?.keeps !== true || !known.kept) return;
-  // Through a relay it may be anywhere, even if its address looks like one from here.
-  const far = await (async () => relayed(await pc.getStats()))().catch(() => null);
+  // Over the internet it may be anywhere, even if its address looks like one from here.
+  const far = await (async () => abroad(await pc.getStats(), !!s?.code && reachable(decode(s.code).cands)))().catch(() => null);
   const ours = s?.addresses ?? [], isNew = !known.find(fp)?.places?.length;
   const place = far ? null : link.hub ? { from: ours[0] } : placeOf(hello.place, ours);
   link.placed = !!place;
@@ -878,7 +900,7 @@ async function refreshDetails() {
     ['This device', formatEndpoint(d.local)],
     ['Other device', formatEndpoint(d.remote)],
     ['Encryption', [d.dtls?.version, d.dtls?.cipher].filter(Boolean).join(', ') || 'DTLS'],
-    ['Outside servers', [settings.relay && `${hostOf(settings.relay)} (relay)`, settings.publicStun && "Google's STUN server (address discovery only)"].filter(Boolean).join(', ') || 'none'],
+    ['Outside servers', [relayFor(settings, outside) && `${hostOf(relayFor(settings, outside))} (relay)`, (settings.publicStun || outside) && "Google's STUN server (address discovery only)"].filter(Boolean).join(', ') || 'none'],
     ['Their fingerprint', `${bytesToFp(link.fp).slice(0, 23)}…`],
     ['Their app version', link.version || 'unknown'],
     ...(link.can.length ? [['They can', link.can.join(', ')]] : []),
@@ -910,11 +932,23 @@ $('switch-camera').addEventListener('click', async () => {
 $('open-settings').addEventListener('click', () => $('settings').showModal());
 $('cant-scan').addEventListener('click', () => {
   $('paste-status').hidden = true;
-  const anywhere = session?.code && decode(session.code).cands.some(c => c.kind === 'relay');
-  $('send-link-text').textContent = anywhere ? 'Send a link to the other device, wherever it is, and open it there. It gives them a link to send back: open that on this device. Keep this page open until then.'
-    : 'Send a link to the other device and open it there. Both have to be on the same Wi-Fi. Keep this page open.';
+  drawLinkPart();
   $('no-camera').showModal();
 });
+// Is the link for someone on this Wi-Fi, or for someone who is somewhere else? For them the code has to say how to get here
+// from outside, and that takes a moment.
+function drawLinkPart() {
+  const always = !!settings.relay || settings.publicStun, ready = !!session?.code && reachable(decode(session.code).cands);
+  $('elsewhere-part').hidden = always;
+  $('elsewhere').checked = outside;
+  $('elsewhere-text').hidden = always || !outside;
+  $('elsewhere-text').textContent = outside && !ready && performance.now() - outsideSince > NO_ANSWER_MS ? 'Google\'s server doesn\'t tell this device its address on the internet. Is it online?' : OUTSIDE_TEXT();
+  $('send-link-text').textContent = always || outside ? 'Send a link to the other device, wherever it is, and open it there. It gives them a link to send back: open that on this device. Keep this page open until then.'
+    : 'Send a link to the other device and open it there. Both have to be on the same Wi-Fi. Keep this page open.';
+  $('send-link').disabled = outside && !ready;
+  $('send-link').textContent = $('send-link').dataset.label = outside && !ready ? 'One moment…' : 'Send a link';
+}
+$('elsewhere').addEventListener('change', () => goOutside($('elsewhere').checked));
 for (const id of ['settings', 'no-camera']) {
   $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).close(); });   // a tap beside it
 }
