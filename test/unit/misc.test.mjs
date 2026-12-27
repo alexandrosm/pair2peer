@@ -5,6 +5,7 @@ import { codeToText, textToCode } from '../../src/codec/text.js';
 import { decodeMessage, encodeMessage } from '../../src/net/protocol.js';
 import { classifyAddress, describePath, dtlsVersionName, formatEndpoint } from '../../src/net/diagnostics.js';
 import { iceServersFor, PUBLIC_STUN } from '../../src/settings.js';
+import { isOlder } from '../../src/build-info.js';
 
 test('code text round trips with or without the prefix and stray whitespace', () => {
   for (let n = 1; n < 90; n += 7) {
@@ -51,4 +52,9 @@ test('path descriptions', () => {
 test('no ICE servers unless public STUN is switched on', () => {
   assert.deepEqual(iceServersFor({ publicStun: false }), []);
   assert.deepEqual(iceServersFor({ publicStun: true }), PUBLIC_STUN);
+});
+
+test('versions: which of two phones is behind', () => {
+  for (const [a, b] of [['3.17.4', '3.18.0'], ['3.9.0', '3.18.1'], ['2.40.0', '3.0.0']]) assert.deepEqual([isOlder(a, b), isOlder(b, a)], [true, false], `${a} and ${b}`);
+  for (const [a, b] of [['3.18.0', '3.18.7'], ['dev', '3.18.0'], ['unknown', '3.18.0'], [undefined, '3.18.0']]) assert.deepEqual([isOlder(a, b), isOlder(b, a)], [false, false], `${a} and ${b}`);
 });

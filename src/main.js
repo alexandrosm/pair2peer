@@ -541,7 +541,7 @@ const uses = new Uses({
   media: link => ({ iceServers: iceServersFor(settings), addresses: link.session?.addresses ?? [] }),
 });
 uses.addEventListener('change', () => lending.show(uses, id => uses.distrust(id)));
-const launcher = mountLauncher({ view: $('view-connected'), uses, together: { chat: $('panel-chat'), draw: $('panel-draw') } });
+const launcher = mountLauncher({ view: $('view-connected'), uses, us: ourName, together: { chat: $('panel-chat'), draw: $('panel-draw') } });
 
 const connectedTo = () => (group?.size > 1 ? `Connected to ${group.size} devices` : 'Connected');
 

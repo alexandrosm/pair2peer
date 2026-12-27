@@ -38,6 +38,7 @@ export const LONG = CREDS + FP + CHECK;
 export const DOORS = 3;
 const PARTS = 2;                // bits a socket can say with that many
 const SPARE = 12;               // more sockets than bits of a part: no solution once in 4000 times
+const TRIES = 4;                // Then as many more help. Likewise if some have no port yet, as on a busy phone
 // Sockets have a connection of their own, so that a device we know can call one and go on from there. Not
 // in Chrome once pages can't choose credentials: nobody can call them then, and it takes more of them, so
 // many share a connection, one for each media section. (Firefox can't have that: at an offer without a
@@ -305,8 +306,8 @@ export class Knocker {
   }
 
   /** Have enough sockets for a message of `length` bytes, to be said in `parts`. */
-  async open(length, parts = PARTS) {
-    const wanted = half(length, parts) * 8 + SPARE;
+  async open(length, parts = PARTS, spare = SPARE) {
+    const wanted = half(length, parts) * 8 + spare;
     if (this.#roller && !this.#set) this.#opening.push(this.#set = this.#openSet(half(LONG, PARTS) * 8 + SPARE));
     const many = !needsDoor() && (!this.names || !await roomFor(wanted - this.#count));
     for (let i = 1; !this.#closed && this.#count < wanted; i++) {
@@ -379,19 +380,24 @@ export class Knocker {
     const atDoor = splitDoors(info.cands).doors.length > 0;
     if (!targets.length || !message) return 0;
     const parts = targets.length === DOORS ? PARTS : 1;
-    await this.open(message.length, parts);
-    if (this.#closed || (atDoor && !fits(info) && !this.#named)) return 0;
-    this.#knocked = true;   // from here on, whatever happens on them is our own doing
-    const sections = [...this.#sockets.map(s => s.pc), ...this.#shared].flatMap(pc => pc.localDescription.sdp.split(/^m=/m).slice(1).map((sdp, section) => ({ pc, sdp, section })))
-      .filter(s => !/^\w+ 0 /.test(s.sdp));   // not in use: names.js makes a few more than it needs
-    const from = addressToward(sections.map(s => s.sdp), near);
-    const portOf = sdp => portToward(sdp, from ? [from] : near);
-    const sockets = sections.map(({ pc, sdp, section }) => ({ pc, section, port: portOf(sdp), says: 0 })).filter(d => d.port);
-    const main = atDoor ? null : portOf(reply.sdp);   // that one doesn't call at a door
-    if (!main && !atDoor) return 0;
-    const vectors = await Promise.all(sockets.map(d => vector(d.port)));
-    if (main) xorInto(message, await vector(main));
-    const says = chooseCalls(vectors, inParts(message, parts));
+    let sockets, main, says = null;
+    for (let i = 1, silent = 0; !says && i <= TRIES; i++) {
+      await this.open(message.length, parts, i * SPARE + silent);
+      if (this.#closed || (atDoor && !fits(info) && !this.#named)) return 0;
+      this.#knocked = true;   // from here on, whatever happens on them is our own doing
+      const sections = [...this.#sockets.map(s => s.pc), ...this.#shared].flatMap(pc => pc.localDescription.sdp.split(/^m=/m).slice(1).map((sdp, section) => ({ pc, sdp, section })))
+        .filter(s => !/^\w+ 0 /.test(s.sdp));   // not in use: names.js makes a few more than it needs
+      const from = addressToward(sections.map(s => s.sdp), near);
+      const portOf = sdp => portToward(sdp, from ? [from] : near);
+      sockets = sections.map(({ pc, sdp, section }) => ({ pc, section, port: portOf(sdp), says: 0 })).filter(d => d.port);
+      silent = sections.length - sockets.length;
+      main = atDoor ? null : portOf(reply.sdp);   // that one doesn't call at a door
+      if (!main && !atDoor) return 0;
+      const text = Uint8Array.from(message);
+      if (main) xorInto(text, await vector(main));
+      says = chooseCalls(await Promise.all(sockets.map(d => vector(d.port))), inParts(text, parts));
+      if (!says) console.log(`${sockets.length} of ${sections.length} sockets have a port, and those can't spell the reply`);
+    }
     if (!says || this.#closed) return 0;
     const addresses = targets.map(door => door.map(c => `a=candidate:1 1 udp 2130706431 ${c.addr} ${c.port} typ host\r\n`).join(''));
     const calling = sockets.filter((d, i) => { d.says = says[i]; return d.says; });   // 1, 2 or 3: which door

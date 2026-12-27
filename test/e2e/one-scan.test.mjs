@@ -56,6 +56,28 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
         await close(a, b);
       });
 
+      await t.test('on a phone where some of the sockets have no port yet, more are opened', async () => {
+        const busy = page => page.evaluateOnNewDocument(() => {
+          const { get } = Object.getOwnPropertyDescriptor(RTCPeerConnection.prototype, 'localDescription'), late = new WeakSet();
+          const create = RTCPeerConnection.prototype.createDataChannel;
+          let sockets = 0;
+          RTCPeerConnection.prototype.createDataChannel = function (name, how) {
+            if (how?.negotiated && ++sockets > 10 && sockets <= 40) late.add(this);
+            return create.call(this, name, how);
+          };
+          Object.defineProperty(RTCPeerConnection.prototype, 'localDescription', { get() {
+            const d = get.call(this);
+            return d && late.has(this) ? { type: d.type, sdp: d.sdp.replace(/^a=candidate.*\r\n/gm, '') } : d;
+          } });
+        });
+        const [a, b] = [await open(), await open('', { as: busy })], said = [];
+        b.page.on('console', m => said.push(m.text()));
+        await accept(b, await code(a));
+        await Promise.all([connected(a), connected(b)]);
+        if (!args.length) assert.ok(said.some(text => /sockets have a port/.test(text)), said.join('\n'));
+        await close(a, b);
+      });
+
       await t.test('both scan at the same moment', async () => {
         for (let i = 0; i < 5; i++) {
           const [a, b] = [await open(), await open()];

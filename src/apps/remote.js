@@ -5,7 +5,7 @@
 // show and what to do when something changes: { body, change(), data(reading), stream(stream), stop() }.
 
 import { PARTS, wordFor } from '../parts/catalogue.js';
-import { makeVideo } from '../parts/media.js';
+import { makeVideo, still } from '../parts/media.js';
 import { openMicrophone, playStream, wakeSound } from '../parts/sound.js';
 import { button, copyFrom, el, holdButton } from './dom.js';
 import { icon } from './icons.js';
@@ -30,9 +30,10 @@ function camera(use) {
   // Their phone takes it, because its camera sees far more than the video that arrives here.
   let taking = null, since = 0, awaited = 0;
   const shoot = button('', () => {
+    video.animate?.({ opacity: [0.2, 1] }, 250);
+    if (!use.can.photo) return still(video).then(showPhoto);   // version 3.17 can't take one
     since = performance.now();
     awaited++;
-    video.animate?.({ opacity: [0.2, 1] }, 250);
     shoot.disabled = true;
     shoot.dataset.taking = '';
     clearTimeout(taking);
@@ -363,6 +364,7 @@ function location(use, name) {
 // ---------- asking, and what became of it ----------
 
 const APPS = { camera, microphone, speaker, screen, flashlight, vibration, motion, location, scanner, nfc };
+const QUIET_MS = 3000;
 
 /** Why there is nothing to use, and what to do about it. */
 function reasonText(why, name, { label, thing }) {
@@ -389,6 +391,8 @@ export function openPart({ root, uses, link, part }) {
   const message = el('div', { className: 'asking' });
   const running = el('div', { className: `app app-${part}` });
 
+  // Usually they tell when someone has to be asked. If they don't say anything, that's most likely why.
+  let quiet = false, patience = null;
   const show = () => {
     away.hidden = !use.away || use.state === 'ended';
     if (use.state === 'live') {
@@ -403,12 +407,15 @@ export function openPart({ root, uses, link, part }) {
     app = null;
     message.dataset.state = use.state;
     message.replaceChildren(icon(part, 56), el('p', { role: 'status', textContent: use.state === 'ended' ? reasonText(use.why, name, about)
-      : use.asked ? `Someone has to allow it on ${name}.` : 'Just a moment…' }));
+      : use.asked || quiet ? `Someone has to allow it on ${name}.` : 'Just a moment…' }));
     if (use.state === 'ended') message.append(button('Ask again', ask));
     root.replaceChildren(away, message);
   };
   function ask() {
     if (['microphone', 'speaker'].includes(part)) wakeSound();
+    quiet = false;
+    clearTimeout(patience);
+    patience = setTimeout(() => { quiet = true; if (use.state === 'asking') show(); }, QUIET_MS);
     const mine = use = uses.ask(link(), part);
     mine.addEventListener('change', () => { if (mine === use && !closed) show(); });
     mine.addEventListener('data', e => { if (mine === use) app?.data?.(e.detail); });
@@ -420,6 +427,7 @@ export function openPart({ root, uses, link, part }) {
   return {
     close() {
       closed = true;
+      clearTimeout(patience);
       use.end();
       app?.stop?.();
       root.replaceChildren();
