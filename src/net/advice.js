@@ -1,0 +1,90 @@
+// What to tell people about a connection that doesn't work, and what they can do about it. How the app finds out is in
+// trouble.js.
+
+import { mobileDataOn } from './trouble.js';
+
+const netOf = list => [...new Set(list.filter(a => /^[\d.]+$/.test(a)).map(a => a.replace(/\d+$/, 'x')))].join(' and ');
+const SAME_WIFI = 'Check that both show the same Wi-Fi name, and not a guest network. Guest Wi-Fi often keeps phones apart.';
+const NO_VPN = 'Turn off any VPN on both phones.';
+const WIFI_ONLY = ({ ours, theirs }) => (mobileDataOn([...ours, ...theirs]) ? 'Turn off mobile data and any VPN on both phones.' : NO_VPN);
+const NEARBY = (browser = 'Chrome') => `Settings → Apps → ${browser} → Permissions → Nearby devices, and choose Allow.${browser === 'Chrome' ? '' : ' If there\'s no such setting, open pair2peer in Chrome instead.'}`;
+// Chrome doesn't ask again what someone has answered for this page. It shows a message instead.
+const HOW_TO_ALLOW = ({ browser }, permission) => (['granted', 'denied'].includes(permission) ? `${browser} asks at the top of the screen: tap Continue there, then choose Allow.` : `Two questions follow, one from ${browser} and one from Android. Choose Allow both times.`);
+const HOTSPOT = 'Still nothing? Try another Wi-Fi, or turn on one phone\'s hotspot and join it with the other.';
+/** For those who don't have one. */
+export const RELAY = 'Or enter a relay in Settings. Then they connect all the same, and find out together what\'s in the way.';
+
+/** When both codes were scanned and it still didn't connect: what to say about each kind from diagnose() in trouble.js. */
+export const TROUBLE = {
+  blocked: () => ({ title: 'The browser is blocking this', text: 'This page isn\'t allowed to reach other devices on your Wi-Fi, so the phones can\'t connect.',
+    steps: ['Tap the icon to the left of the web address, then Permissions, and allow “Local network”.', 'Do the same on the other phone, then try again.'] }),
+  networks: ({ ours, theirs }) => ({ title: 'The phones are on different networks', text: `This phone is on ${netOf(ours)}, the other one on ${netOf(theirs)}.`,
+    steps: ['Connect both to the same Wi-Fi.', NO_VPN, RELAY] }),
+  mobile: () => ({ title: 'This phone is using mobile data', text: 'It\'s on the Wi-Fi too, but Android sends everything over mobile data, so it can\'t reach the other phone. That happens when the Wi-Fi has no internet.',
+    steps: ['Turn off mobile data on this phone. If Android asks whether to stay on a Wi-Fi without internet, say yes.', 'Do the same on the other phone, then try again.'] }),
+  // `kept`: we know it does. `early`: found out before anyone scanned. `asked`: that didn't help.
+  android: ({ device, kept, early, asked, permission, ...found }) => {
+    const { browser } = device;
+    if (!device.android) return { title: `This device keeps ${browser} off your Wi-Fi`, text: 'Both codes were read, but nothing got through.',
+      steps: [`A firewall or a VPN on it may do that. Let ${browser} reach your local network there, then try again.`] };
+    if (asked) return { title: `${browser} isn't allowed yet`, text: 'You can also allow it in Android\'s settings.', allow: 'Ask again',
+      steps: [`Open ${NEARBY(browser)}`, 'Come back here. This goes away by itself.', 'Already allowed? Then turn off any VPN.'] };
+    if (early) return { title: `Let ${browser} reach the other phone`, text: `Android keeps ${browser} off your Wi-Fi until you allow it. ${HOW_TO_ALLOW(device, permission)}`, allow: 'Continue', steps: [] };
+    if (kept) return { title: `Android is blocking ${browser}`, text: `Nothing got through, because Android keeps ${browser} off your Wi-Fi until you allow it. ${HOW_TO_ALLOW(device, permission)}`, allow: 'Continue',
+      steps: ['The other phone may need the same.'] };
+    return { title: `Android may be blocking ${browser}`, text: `Both codes were read, but nothing got through. Since Android 17, ${browser} can only reach devices on your Wi-Fi if you allow it.`,
+      steps: [`On this phone, open ${NEARBY(browser)}`, 'Do the same on the other phone, then try again.', `Already allowed? ${WIFI_ONLY(found)}`, 'Still nothing? The Wi-Fi may be keeping the phones apart, as guest networks do. Try another one, or one phone\'s hotspot.'] };
+  },
+  // Before the camera is on, Safari doesn't let the page tell where this phone is.
+  camera: () => ({ title: 'The other phone doesn\'t react yet', text: 'This browser hides your phone from it until the page may use the camera. Turn it on, and pair2peer tries again.', allow: 'Turn on the camera', steps: [] }),
+  hidden: ({ ours, theirs }) => ({ title: 'Nothing comes from the other phone', text: 'Its code was read, but its browser left out where it is. So only that phone can make the connection, and nothing it sent got here.',
+    steps: ['On the other phone, tap “Turn on the camera” in pair2peer and allow it. Then let this phone scan its new code.', SAME_WIFI, WIFI_ONLY({ ours, theirs })] }),
+  theirs: () => ({ title: 'The other phone blocks its browser', text: 'The Wi-Fi is fine, because the other phone itself answers. But nothing from here gets through to its browser.',
+    steps: ['Is it an Android phone? On it, open Settings → Apps → the browser with pair2peer → Permissions → Nearby devices, and choose Allow.', 'Is it an iPhone, with another browser than Safari? On it, open Settings → Privacy & Security → Local Network, and switch that browser on.', 'Allowed already? Then turn off any VPN, firewall or ad blocker there.'] }),
+  apart: ({ kept, device, there, ...found }) => (there === false
+    ? { title: 'This Wi-Fi keeps the phones apart', text: 'Both codes were read, but the other phone doesn\'t answer at all. Scanning again won\'t help until that changes.',
+      steps: [SAME_WIFI, WIFI_ONLY(found), HOTSPOT, RELAY] }
+    : { title: 'The phones can\'t reach each other', text: `Both codes were read, but nothing got through.${kept === false && device?.android >= 17 ? ' Android lets this phone through, so check the other one first.' : ''} Scanning again won't help until that changes.`,
+      steps: [`Does the other phone have Android 17? On it, open ${NEARBY()}`, SAME_WIFI, WIFI_ONLY(found), HOTSPOT, RELAY] }),
+  unknown: () => ({ title: 'The connection didn\'t come up', text: 'Both codes were read, but the phones didn\'t manage to connect.',
+    steps: [SAME_WIFI, NO_VPN, 'If it happens again, test both phones and share the reports.', RELAY] }),
+};
+
+// ---------- connected, but only through a relay ----------
+
+const here = name => (name ? `the ${name}` : 'this device');
+const on = name => (name ? `On the ${name}, open` : 'Open');
+const upper = text => text[0].toUpperCase() + text.slice(1);
+const WAYS = {
+  android: ({ device: { browser, android }, permission, name }) => (android
+    ? { text: `Android keeps ${browser} off the Wi-Fi on ${here(name)}.`, steps: [`${on(name)} ${NEARBY(browser)}`], allow: !name && HOW_TO_ALLOW({ browser }, permission) }
+    : { text: `Something on ${here(name)} keeps ${browser} off the Wi-Fi: a firewall, or a VPN.`, steps: [`Let ${browser} reach your local network there.`] }),
+  blocked: ({ name, device: { browser }, permission }) => ({ text: `${upper(here(name))} doesn't let this page reach the Wi-Fi.`, allow: !name && permission === 'prompt' && `${browser} asks next. Choose Allow.`,
+    steps: [`${name ? `On the ${name}, tap` : 'Tap'} the icon to the left of the web address, then Permissions, and allow “Local network”.`] }),
+  mobile: ({ name }) => ({ text: `${upper(here(name))} sends everything over mobile data, although it's on the Wi-Fi. That happens when the Wi-Fi has no internet.`,
+    steps: [`Turn off mobile data on ${here(name)}. If Android asks whether to stay on a Wi-Fi without internet, say yes.`] }),
+  mute: ({ name, other }) => ({ text: `Nothing that ${here(name)} sends gets to ${here(other)}, though it's fine the other way round.`,
+    steps: [`Is ${here(name)} an Android phone? ${on(name)} ${NEARBY()}`, `Is it an iPhone, with another browser than Safari? ${on(name)} Settings → Privacy & Security → Local Network, and switch that browser on.`, `Otherwise turn off any VPN or firewall on ${here(name)}.`] }),
+  deaf: ({ name, other }) => ({ text: `The Wi-Fi is fine, because ${here(name)} itself answers ${here(other)}. But nothing gets through to its browser.`,
+    steps: [`Is ${here(name)} an Android phone? ${on(name)} ${NEARBY()}`, `Is it an iPhone, with another browser than Safari? ${on(name)} Settings → Privacy & Security → Local Network, and switch that browser on.`, `Otherwise turn off any VPN, firewall or ad blocker on ${here(name)}.`] }),
+  hidden: ({ name }) => ({ text: `The browser on ${here(name)} hides where it is on the Wi-Fi until this page may use the camera.`, steps: [`On ${here(name)}, go back to the first screen and tap “Turn on the camera”.`] }),
+};
+const BETWEEN = {
+  networks: ({ ours, theirs, name }) => {
+    const [here, there] = [ours, theirs].map(netOf), told = here && there && here !== there;
+    return { text: `They aren't on the same network${told ? `: this device is on ${here}, the ${name} on ${there}` : ''}. If they aren't in the same place, that's as it should be.`,
+      steps: ['Otherwise connect both to the same Wi-Fi.', NO_VPN] };
+  },
+  apart: ({ ours, theirs }) => ({ text: 'Both are on the same Wi-Fi, but it keeps them apart: neither hears anything from the other.', steps: [SAME_WIFI, WIFI_ONLY({ ours, theirs }), HOTSPOT] }),
+  unknown: () => ({ text: 'Something gets through both ways, but not enough for a connection.', steps: [NO_VPN, 'Move closer to the Wi-Fi router.'] }),
+};
+
+/**
+ * Why there is no direct way to the device called `name`, going by compare() in trouble.js and what each of them saw.
+ * Returns { text, steps, allow }; `allow`: this device can ask for what's missing, and what to expect then.
+ */
+export function wayInWords({ kind, at }, here, there, name) {
+  if (at === 'between') return { allow: null, ...BETWEEN[kind]({ ours: here.ours, theirs: there.ours, name }) };
+  const parts = [...(at !== 'there' ? [WAYS[kind]({ ...here, name: null, other: name })] : []), ...(at !== 'here' ? [WAYS[kind]({ ...there, name, other: null })] : [])];
+  return { text: parts.map(p => p.text).join(' '), steps: parts.flatMap(p => p.steps), allow: parts.map(p => p.allow).find(Boolean) ?? null };
+}

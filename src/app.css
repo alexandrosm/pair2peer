@@ -9,6 +9,7 @@
   --muted: #55607d;
   --accent: #2456e6;
   --ok: #0b7f4f;
+  --ok-soft: #c9f0dd;
   --warn: #9a5b00;
   --error: #c62f2f;
   --ink: #101b3b;
@@ -27,6 +28,7 @@
     --muted: #b3bddb;
     --accent: #4a78ff;
     --ok: #43d694;
+    --ok-soft: #17513f;
     --warn: #ffc83d;
     --error: #ff8a8a;
     --their-phone: #080e22;
@@ -93,7 +95,7 @@ h3 { font-size: 1rem; margin: 10px 0 0; }
 .todo .status { margin: 0; font-size: 1.3rem; line-height: 1.25; font-weight: 700; text-wrap: balance; }
 .todo[data-tone="warn"] .status, .todo[data-tone="error"] .status { font-size: 1.05rem; }
 .hint { margin: 4px 0 0; font-size: .95rem; text-wrap: balance; }
-.hint + button { margin-top: 8px; }
+.todo > button { margin-top: 8px; }
 
 .their-half { flex: 1 1 11rem; min-height: 11rem; position: relative; background: #000; }
 .camera { position: absolute; inset: 0; overflow: hidden; color: #fff; }
@@ -511,6 +513,21 @@ video.mirrored { transform: scaleX(-1); }
   touch-action: none;
   cursor: crosshair;
 }
+
+.stack { display: grid; gap: 8px; margin-top: 10px; }
+.panel > .notice { margin-top: 10px; }
+.notice[data-tone="ok"] { background: var(--ok-soft); color: var(--text); }
+.notice[data-tone="info"] { background: var(--panel-2); color: var(--text); }
+
+/* --- why there's no direct way --- */
+
+.line[data-tone="warn"] { background: var(--amber); color: var(--ink); }
+.line[data-tone="warn"] small, .line[data-tone="warn"] > svg { color: inherit; }
+.way { flex: 1; display: flex; flex-direction: column; gap: 12px; }
+.way > p { margin: 0; }
+.way-text { padding: 12px 14px; border-radius: 14px; background: var(--amber); color: var(--ink); font-size: 1.05rem; }
+.way-text[data-tone="ok"] { background: var(--ok-soft); color: var(--text); }
+.way .steps { margin: 0; }
 
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 4px 0 10px; font-size: .85rem; }
 .facts dt { color: var(--muted); }

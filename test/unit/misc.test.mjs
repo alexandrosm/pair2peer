@@ -4,7 +4,8 @@ import { randomBytes } from 'node:crypto';
 import { codeToText, textToCode } from '../../src/codec/text.js';
 import { decodeMessage, encodeMessage } from '../../src/net/protocol.js';
 import { classifyAddress, describePath, dtlsVersionName, formatEndpoint } from '../../src/net/diagnostics.js';
-import { iceServersFor, PUBLIC_STUN } from '../../src/settings.js';
+import { iceServersFor } from '../../src/net/relay.js';
+import { PUBLIC_STUN } from '../../src/settings.js';
 import { isOlder } from '../../src/build-info.js';
 
 test('code text round trips with or without the prefix and stray whitespace', () => {

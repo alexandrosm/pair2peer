@@ -3,6 +3,9 @@
 //
 //   npm run build && node lab/network/phones.mjs [scenario…]      SWAP=6000 between scans, SCANS=6, V=1 for logs
 //
+// In the scenarios with a relay there is a router with internet behind it, and out there a TURN server
+// (lab/relay/turn.mjs, or RELAY=coturn for that one, if it's installed).
+//
 // CAMERA=1: once connected, each watches the other one's camera (src/parts/).
 // AGAIN=10: once connected, one of them closes the app and opens it again, ten times. Then they should
 // find each other without a scan (src/pairing/meet.js). KILL=5: the same, but its browser is killed
@@ -36,6 +39,10 @@ if (process.argv[2] === 'serve') {   // inside a phone: the app on its own local
   const android = version => p => p.setUserAgent({ userAgent: `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36`,
     userAgentMetadata: { platform: 'Android', platformVersion: `${version}.0.0`, architecture: '', model: 'Pixel', mobile: true, brands: [], fullVersionList: [{ brand: 'Google Chrome', version: '159.0.8154.112' }] } });
   // The Wi-Fi has no internet, so Android sends everything over mobile data.
+  // This one isn't on the Wi-Fi at all, but on a mobile network, behind a router of its operator.
+  const away = n => `ip -n ${n} link del wlan0; ip netns add cell; ip -n cell link set lo up; ip -n cell link add rmnet1 type veth peer name rmnet0 netns ${n}; ip -n cell addr add 10.91.7.1/30 dev rmnet1; ip -n cell link set rmnet1 up; ip -n ${n} addr add 10.91.7.2/30 dev rmnet0; ip -n ${n} link set rmnet0 up; ip -n ${n} route add default via 10.91.7.1;
+ip -n cell link add wan0 type veth peer name eth1 netns net; ip -n cell addr add 198.51.100.1/24 dev wan0; ip -n cell link set wan0 up; ip -n cell route add default via 198.51.100.2; ip -n net addr add 198.51.100.2/24 dev eth1; ip -n net link set eth1 up; ip netns exec cell sysctl -qw net.ipv4.ip_forward=1; ip netns exec cell iptables -t nat -A POSTROUTING -o wan0 -j MASQUERADE --random`;
+  const apart = 'ip netns exec ap bridge link set dev vpa isolated on; ip netns exec ap bridge link set dev vpb isolated on', together = apart.replaceAll(' on', ' off');
   const elsewhere = n => `ip -n ${n} route del 192.168.1.0/24 dev wlan0; ip -n ${n} route replace default dev rmnet0; ip -n ${n} route add 192.168.1.0/24 dev rmnet0`;
   const lossy = p => ['pa', 'pb'].map(n => `ip netns exec ${n} iptables -A INPUT -i wlan0 -m statistic --mode random --probability ${p} -j DROP`).join('; ');
   const v6 = 'for n in pa pb; do ip netns exec $n sysctl -qw net.ipv6.conf.all.disable_ipv6=0; done; ip -n pa addr add fd00::20/64 dev wlan0 nodad; ip -n pb addr add fd00::31/64 dev wlan0 nodad; ip -n pa addr add 2001:db8::20/64 dev wlan0 nodad; ip -n pb addr add 2001:db8::31/64 dev wlan0 nodad';
@@ -75,10 +82,30 @@ if (process.argv[2] === 'serve') {   // inside a phone: the app on its own local
     'mobile data on, strays, and Android keeps Chrome off the network': { net: `${mobile('pa', '21.255.18.240', true)}; ${mobile('pb', '33.113.186.186', true)}; ${offline('pa')}; ${offline('pb')}` },
     'Wi-Fi without internet, so both send everything over mobile data': { via: 'cellular', net: `${mobile('pa', '21.255.18.240')}; ${mobile('pb', '33.113.186.186')}; ${elsewhere('pa')}; ${elsewhere('pb')}` },
     'different networks': { net: 'ip -n pb addr flush dev wlan0; ip -n pb addr add 192.168.50.31/24 dev wlan0' },
+    // `relay`: which of the phones have one in their settings.
+    'relay, not needed': { relay: ['pa'] },
+    'relay that doesn\'t answer, not needed': { relay: ['pa', 'pb'], gone: true },
+    'relay, on both, not needed': { relay: ['pa', 'pb'] },
+    'relay, Wi-Fi keeps phones apart': { relay: ['pa'], net: apart, heal: together },
+    'relay, Wi-Fi keeps phones apart, only the one that scans has it': { relay: ['pb'], net: apart },
+    'relay, Wi-Fi keeps phones apart, both have it': { relay: ['pa', 'pb'], net: apart },
+    'relay, Android keeps Chrome off the network, on the phone that shows': { relay: ['pa'], net: offline('pa'), heal: online('pa') },
+    'relay, Android keeps Chrome off the network, on the phone that scans': { relay: ['pa'], net: offline('pb'), heal: online('pb') },
+    'relay, the other one on mobile data': { relay: ['pa'], net: away('pb') },
+    'relay, both have it, the other one on mobile data': { relay: ['pa', 'pb'], net: away('pb') },
   };
-  const SETUP = `for n in pa pb ap; do ip netns del $n 2>/dev/null; done; set -e; for n in pa pb ap; do ip netns add $n; ip -n $n link set lo up; done
+  const SETUP = `for n in pa pb ap net cell; do ip netns del $n 2>/dev/null; done; set -e; for n in pa pb ap; do ip netns add $n; ip -n $n link set lo up; done
 ip -n ap link add br0 type bridge; ip -n ap link set br0 up; ip -n ap addr add 192.168.1.1/24 dev br0
-i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netns ap; ip -n ap link set v$n master br0 up; ip -n $n addr add 192.168.1.$i/24 dev wlan0; ip -n $n link set wlan0 up; ip -n $n route add default via 192.168.1.1; i=$((i+11)); done`;
+i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netns ap; ip -n ap link set v$n master br0 up; ip -n $n addr add 192.168.1.$i/24 dev wlan0; ip -n $n link set wlan0 up; ip -n $n route add default via 192.168.1.1; i=$((i+11)); done
+ip netns add net; ip -n net link set lo up; ip -n ap link add wan0 type veth peer name eth0 netns net; ip -n ap addr add 203.0.113.1/24 dev wan0; ip -n ap link set wan0 up; ip -n net addr add 203.0.113.2/24 dev eth0; ip -n net link set eth0 up
+ip -n net link add nowhere type veth peer name nobody; ip -n net link set nowhere arp off up; ip -n net link set nobody up; ip -n net route add default dev nowhere    # as on the internet, what is for a private address gets lost
+ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t nat -A POSTROUTING -o wan0 -j MASQUERADE`;
+  const RELAY = { urls: ['turn:203.0.113.2:3478'], username: 'pair', credential: 'let-me-through' };
+  const relayServer = () => {
+    const args = process.env.RELAY === 'coturn' ? ['turnserver', '-n', '--no-cli', '--no-tls', '--no-dtls', '--listening-ip=203.0.113.2', '--relay-ip=203.0.113.2', '--lt-cred-mech', `--user=${RELAY.username}:${RELAY.credential}`, '--realm=lab', '--log-file=/tmp/coturn.log', '--simple-log', ...(process.env.V ? ['--verbose'] : [])]
+      : [process.execPath, fileURLToPath(new URL('../relay/turn.mjs', import.meta.url)), '--address', '203.0.113.2', '--user', RELAY.username, '--password', RELAY.credential];
+    return spawn('ip', ['netns', 'exec', 'net', ...args], { stdio: 'ignore' });
+  };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const SWAP = Number(process.env.SWAP) || 6000, SCANS = Number(process.env.SCANS) || 6;
   const wanted = process.argv.slice(2);
@@ -86,6 +113,7 @@ i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netn
     if (wanted.length && !wanted.some(w => name.includes(w))) continue;
     sh(SETUP); try { if (s.net) sh(s.net); } catch (e) { console.log(`skip ${name}: this machine can't simulate it (${String(e.stderr).trim().split('\n')[0]})`); continue; }
     const servers = ['pa', 'pb'].map(n => spawn('ip', ['netns', 'exec', n, process.execPath, here, 'serve', path.resolve(process.env.DIST || 'dist')], { stdio: 'ignore' }));
+    if (s.relay && !s.gone) servers.push(relayServer());
     await sleep(500);
     const browsers = [], profiles = fs.mkdtempSync('/tmp/phones-');
     try {
@@ -100,6 +128,7 @@ i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netn
         if (s.grant) { const cdp = await b.target().createCDPSession(); for (const n of ['local-network-access', 'local-network', 'loopback-network']) await cdp.send('Browser.setPermission', { permission: { name: n }, setting: s.grant, origin: `http://localhost:${PORT}` }).catch(() => {}); }
         const p = await b.newPage(); p.log = [];
         if (s.as) await s.as(p);
+        if (s.relay?.includes(n)) await p.evaluateOnNewDocument(relay => { localStorage['pair2peer.settings'] ??= JSON.stringify({ relay }); }, RELAY);
         // Fetching something from the Wi-Fi makes Chrome ask, and then Android. They choose Allow.
         if (s.asks) {
           await p.exposeFunction('allow', async () => { await sleep(1500); sh(online(n)); });
@@ -136,7 +165,8 @@ i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netn
       }
       const why = (await Promise.all(phones.map(p => p.evaluate(() => (document.querySelector('#trouble')?.open ? document.querySelector('#trouble-title').textContent : ''))))).filter(Boolean).join(', ');
       const size = await a.evaluate(() => document.querySelector('#code-info').textContent).catch(() => '');
-      console.log(`${done ? 'ok  ' : 'LOOP'} ${name}: ${done ? `connected ${((Date.now() - T0) / 1000).toFixed(1)} s after the first scan, ${story.length} scan${story.length > 1 ? 's' : ''}` : `${story.length} scans and no connection`}${why ? `. The app says: ${why}` : ''}\n       ${story.join(' | ')}\n       A says “${await a.evaluate(() => document.querySelector('#status').textContent)}”, B says “${await b.evaluate(() => document.querySelector('#status').textContent)}” ${size}`);
+      const way = done && s.relay ? `, ${await a.evaluate(() => pair2peer.diagnostics().then(d => d.path))}` : '';
+      console.log(`${done ? 'ok  ' : 'LOOP'} ${name}: ${done ? `connected ${((Date.now() - T0) / 1000).toFixed(1)} s after the first scan, ${story.length} scan${story.length > 1 ? 's' : ''}${way}` : `${story.length} scans and no connection`}${why ? `. The app says: ${why}` : ''}\n       ${story.join(' | ')}\n       A says “${await a.evaluate(() => document.querySelector('#status').textContent)}”, B says “${await b.evaluate(() => document.querySelector('#status').textContent)}” ${size}`);
       // They introduce themselves first. Where packets get lost that takes a moment.
       const known = done && await Promise.all(phones.map(p => p.waitForFunction(() => pair2peer.peers.length > 0, { timeout: 15000 }))).then(() => true, () => console.log('       they did not get to know each other'));
       if (known && process.env.CAMERA) {
@@ -193,13 +223,26 @@ i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netn
         }
         console.log(`       killed and started again: connected after ${took.join(', ')} ms without a scan`);
       }
+      // Through a relay: what do they make of it? And if the obstacle goes away, do they notice?
+      if (known && s.relay && await a.waitForFunction(() => pair2peer.members[0]?.relayed != null).then(() => a.evaluate(() => pair2peer.members[0].relayed))) {
+        const said = await Promise.all(phones.map(p => p.waitForFunction(() => / No direct way: (.*)/.exec(pair2peer.ways)?.[1], { timeout: 40000 }).then(h => h.jsonValue(), () => 'they can\'t tell')));
+        console.log(`       A says: ${said[0]}. B says: ${said[1]}`);
+        for (const p of phones) { await enter({ page: p }, null); console.log(`       “${await p.$eval('#room-way small', el => el.textContent).catch(() => '')}”`); }
+        if (process.env.V) console.log(await a.evaluate(() => pair2peer.ways));
+        if (s.heal) {
+          sh(s.heal);
+          const t = Date.now(), direct = await Promise.all(phones.map(p => p.waitForFunction(() => pair2peer.members[0]?.relayed === false, { timeout: 90000 }).then(() => Date.now() - t, () => null)));
+          console.log(`       the obstacle goes away: ${direct.every(Boolean) ? `direct after ${direct.join(' and ')} ms` : 'STILL THROUGH THE RELAY'}`);
+          await b.evaluate(() => pair2peer.send('after that')); await hears({ page: a }, 'after that');
+        }
+      }
       if (process.env.V) console.log(phones.flatMap(p => p.log).filter(l => !/version|Service/.test(l)).sort((x, y) => parseFloat(x) - parseFloat(y)).join('\n'));
     } catch (e) { console.log('FAIL', name, e.message.slice(0, 200)); }
     for (const b of browsers) await Promise.race([b.close().catch(() => {}), sleep(3000)]);
     for (const p of servers) p.kill();
     fs.rmSync(profiles, { recursive: true, force: true });
   }
-  sh('for n in pa pb ap; do ip netns del $n 2>/dev/null; done; true');
+  sh('for n in pa pb ap net cell; do ip netns del $n 2>/dev/null; done; true');
   process.exit();
 }
 

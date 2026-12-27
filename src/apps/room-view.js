@@ -3,6 +3,7 @@
 import { listed } from '../rooms/rooms.js';
 import { APPS } from './index.js';
 import { button, el } from './dom.js';
+import { openWay, wayOf, wayRow } from './relay.js';
 import { fill, row } from './rows.js';
 
 /**
@@ -13,16 +14,18 @@ export function openRoom({ room, screens, tools, onDisconnect, onClose = () => {
   const check = el('strong', { id: 'check-code', className: 'check-code' });
   const checkLine = el('p', { id: 'check-line', className: 'fine' }, 'Both screens should show ', check);
   const members = el('ul', { id: 'members', className: 'peers', 'aria-label': 'Who is here' });
-  const list = el('div', { id: 'room-apps', className: 'lines' }), note = el('p', { id: 'room-note', className: 'fine' });
+  const way = el('div', { id: 'room-way', className: 'lines' }), list = el('div', { id: 'room-apps', className: 'lines' }), note = el('p', { id: 'room-note', className: 'fine' });
   const leave = button('Disconnect', () => onDisconnect(room.links), { id: 'disconnect', className: 'secondary wide' });
-  const node = el('div', { className: 'room' }, checkLine, members, list, note, leave);
+  const node = el('div', { className: 'room' }, checkLine, members, way, list, note, leave);
 
   function draw() {
     const { links } = room, one = room.kind === 'one';
     checkLine.hidden = !one || !links.length;
     check.textContent = links[0]?.check ?? (globalThis.crypto?.subtle ? '…' : 'needs https');
     members.hidden = one;
-    members.replaceChildren(...links.map(l => el('li', {}, el('span', { textContent: l.name }), el('span', { className: 'check-code', textContent: l.check ?? '' }))));
+    members.replaceChildren(...links.map(l => el('li', {}, el('span', { textContent: [l.name, wayOf(l)].filter(Boolean).join(', ') }), el('span', { className: 'check-code', textContent: l.check ?? '' }))));
+    fill(way, one && links.length ? wayRow(links[0], () => openWay({ link: links[0], ...tools })) : []);
+    way.hidden = !way.childElementCount;
     const behind = new Set();
     fill(list, Object.entries(APPS).map(([name, app]) => {
       const able = links.filter(l => l.apps?.includes(name));

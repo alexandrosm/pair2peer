@@ -44,11 +44,12 @@ export class MediaLink {
 
   /**
    * `signal` sends a message to the other side, whose receive() has to get it. `onStream` gets their
-   * MediaStream, `onState` what RTCPeerConnection.connectionState says.
+   * MediaStream, `onState` what RTCPeerConnection.connectionState says. `prepare(pc)`: something to do with it first.
    */
-  constructor({ signal, iceServers = [], addresses = [], onStream = () => {}, onState = () => {} }) {
+  constructor({ signal, iceServers = [], addresses = [], prepare = () => {}, onStream = () => {}, onState = () => {} }) {
     this.#signal = signal;
     const pc = this.#pc = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' });
+    prepare(pc);
     pc.addEventListener('icecandidate', ({ candidate }) => {
       if (candidate?.candidate) for (const ice of plain(candidate.toJSON(), addresses)) signal({ ice });
     });

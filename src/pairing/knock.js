@@ -253,9 +253,12 @@ export const deskId = info => deskOf(info)[0]?.[0].port ?? null;
 
 /** Where to knock at an offer: a list of addresses for each door. Empty if knocking can't work there. */
 export function knockTargets(info) {
-  // With addresses outside the network in play, checks could arrive from ports we don't know.
-  if (!info.cands.length || info.cands.some(c => c.kind !== 'host' || !isV4(c.addr))) return [];
-  const { main, doors } = splitDoors(info.cands);
+  const home = info.cands.filter(c => c.kind === 'host');
+  if (!home.length || home.some(c => !isV4(c.addr))) return [];
+  const { main, doors } = splitDoors(home);
+  // Without a door the offer itself listens. If it can be reached from outside as well, calls could arrive from ports we
+  // don't know.
+  if (!doors.length && home.length < info.cands.length) return [];
   return doors.length >= DOORS ? doors.slice(0, DOORS) : [doors[0] ?? main];
 }
 

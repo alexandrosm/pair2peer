@@ -13,9 +13,9 @@ One phone shows a code; whoever scans it shows a reply; the first phone gets tha
 that have met before often need none (1.4).
 
 1. Every unpaired device keeps one **offer** connection open: an `RTCPeerConnection` with no ICE
-   servers (unless the user enabled public STUN) and a data channel. It waits up to 2.5 s for ICE
-   gathering and shows the encoded offer as a QR code. All of a device's connections use the same
-   ECDSA P-256 certificate, so its DTLS fingerprint is always the same.
+   servers (unless the user has entered a relay or enabled public STUN) and a data channel. It waits up to 2.5 s for its
+   own addresses and shows the encoded offer as a QR code. What a server finds out is added to the code when it comes. All
+   of a device's connections use the same ECDSA P-256 certificate, so its DTLS fingerprint is always the same.
 2. A device that scans an offer answers it on a **second** connection and shows the encoded reply.
    Its own offer connection stays open behind it.
 3. A device that scans a reply sets it as the remote description of its offer connection. ICE, the
@@ -141,8 +141,9 @@ connectivity checks to a door, through `getStats()`; the address is hidden. So:
    offer always uses the browser's random password, never a derived one.
 
 If nothing usable arrives within 2 seconds, the second scan is still there and works the same. If both
-scan at once, only the one with the larger fingerprint listens. Knocking is skipped when STUN is on
-or the code has anything but IPv4 host addresses, since checks could then come from unexpected ports.
+scan at once, only the one with the larger fingerprint listens. Knocking goes to IPv4 host addresses only. It is
+skipped when the code has none, and where the offer itself listens but can also be reached from outside, since checks
+could then come from unexpected ports.
 
 A long message only reads the browser's credentials, so knocking also works with Chrome's announced
 ban on changing them (field trial `WebRTC-NoSdpMangleUfrag`); devices switch to it by themselves. Under that ban codes grow to about 61 bytes (2.2) and
@@ -270,7 +271,7 @@ browser, no changed credentials; and DTLS checks the certificate as usual, so no
 ### 1.4 Meeting again: no scan
 
 Since 3.14, two devices that have paired connect by themselves when both have the app open where they
-met. (Not with *Both phones must scan* or STUN on, or without *Remember devices I pair with*.) A
+met. (Not with *Both phones must scan* on, or without *Remember devices I pair with*.) A
 fingerprint is all it takes to recognise the other one, and both have that. What they lack is where the
 other one is now. At home its address rarely changes, but its port is new every time.
 
@@ -338,7 +339,59 @@ Measured between two Chromes on one computer, from the code on screen to connect
 the other one was waiting, 3 to 4 s with processors six times slower. See [lab/meet](../lab/meet/README.md)
 and [lab/network](../lab/network/README.md). Not yet measured on phones.
 
-### 1.5 Earlier: one scan each
+### 1.5 Through a relay
+
+Since 4.3, for devices that can't reach each other directly, or aren't in the same place. Nothing here happens unless
+someone has entered a TURN server (*Settings → Relay*), and only one of the two needs it. All of it is in
+[`src/net/relay.js`](../src/net/relay.js), and [lab/relay](../lab/relay/README.md) has a small server to try it with.
+
+**In the code.** The offer then has two more addresses: where its device is seen from outside (srflx), and where the relay
+takes calls for it (relay). That's 14 bytes. It says nothing about the relay's name or password. The code is first
+shown without them, so pairing at home is as quick as ever: one scan, by the same knocks to the same host addresses.
+
+**Being let in.** A relay passes on only what comes from addresses that its user has named (RFC 8656, permissions), and
+the offer's side doesn't know who is going to call. There are three ways to that:
+
+- The reply says where the other one is seen from. It asks a STUN server for that, which a device does only when a code
+  has addresses outside its network: the relay itself at port 3478, or else Google's. So this takes the second scan, and works from any
+  network: the ports may change, only the address counts.
+- Both are behind the same router. Then both are seen from the same address, so the device with the relay names its own. It
+  does that by adding a remote candidate at that address, at port 65535, where nobody answers.
+- Both use the same relay: likewise with the relay's own address.
+
+The last two also let the relay be on the side that scans.
+
+**Somewhere else.** *Can't scan?* sends the offer as a link, as always, and whoever opens it gets their reply as a link
+to send back. Opened on the first device, it is passed on to the tab with the offer (a `BroadcastChannel`). In between may
+lie many minutes, but browsers give up on a connection after 5 to 15 seconds. So the replying side adds the relay's
+address to it again every 2 seconds, for up to 20 minutes. That has the browser go on calling, on the same connection with
+the same credentials, and lets it come back from `failed`. (Tried in Chrome 159, Firefox and WebKit: connected within 0.12 s
+after 40 s of silence.)
+
+**Finding a direct way.** Two devices that are connected through a relay look for a direct way as well: right away,
+then after 6, 12, 25 and 50 seconds and every two minutes from then on, and whenever someone returns to the app or asks for it.
+The one with the larger fingerprint sends a `signal` with `direct: true` over the link they have, and both use a connection without
+ICE servers for it.
+
+- If it opens, the link moves there. Each side sends `moved` as its last message the old way, and holds back what arrives the
+  new way until it has seen the other's. So nothing gets lost and nothing overtakes anything. The old connection is closed 2
+  seconds later.
+- If it doesn't within 8 seconds, each tells the other what it saw: `way { saw }`, with its addresses, how many of its checks
+  went out and were answered, how many it heard, whether its system or browser keeps the page off the network, and
+  whether the other device itself answers. From both together `compare()` in
+  [`src/net/trouble.js`](../src/net/trouble.js) concludes where it fails, which neither could tell alone:
+
+| what they saw | |
+|---|---|
+| one is kept off the network by its system, its browser, or because it sends everything over mobile data | that device |
+| one hears the other, and nothing the other way | the one that isn't heard can't send |
+| neither hears anything, but one device's system answers | its browser is blocked there |
+| neither hears anything, on different networks | the networks |
+| neither hears anything, on the same network, and nothing answers | the Wi-Fi keeps them apart |
+
+Both show the same conclusion, each from its own side, with what to do about it.
+
+### 1.6 Earlier: one scan each
 
 3.4 had a separate mode in which each phone wrote the other's answer from its offer. It took the
 same two scans, and needed its own credentials, DTLS role, timeouts and fallback. The rule above
@@ -497,6 +550,7 @@ JSON object with a string `type`:
 | `hello` | `app: "pair2peer"`, `version`, `device` | both sides, on open |
 | | `keeps` | it will have the same certificate next time, so it can be remembered |
 | | `place: { at, ports }` | where it can be called next time (1.4) |
+| | `relay` | does it have a relay in its settings? Then nobody needs to offer it one |
 | | `rolls: true` | a Chrome that can't choose its connections' names any more (1.3, *Rolling names*) |
 | | `kind: "browser"` or `"hub"`, `can`, `code` | what it can do; a hub's code |
 | | `has` | the parts others can ask to use (5.3); missing from versions before 3.17 |
@@ -504,6 +558,9 @@ JSON object with a string `type`:
 | `bye` | `closing`, `only` | goodbye; `closing: true` if only the page is closing, `only: true` if it's for you alone: then neither calls the other when a third one mentions it |
 | `meet`, `knock-proof` | | about how they connected (1.4, 1.3) |
 | `members`, `signal` | | how a group forms (`src/group/group.js`) |
+| `moved` | | the last message over this connection; the rest comes over a direct one (1.5) |
+| `way` | `ask`, `saw` | look for a direct way now; what this device saw when there was none (1.5) |
+| `relay`, `has-relay` | `relay: { urls, username, credential }` | someone offers their relay to this device; it has one now |
 | `room` | `id`, `members` | some of us have a room now (5.4) |
 | `use`, `use-…` | `id`, … | using each other's parts (5.3) |
 | `chat` | `text` | rendered as text, never HTML |
@@ -665,12 +722,15 @@ admit members.
   someone who saw the code can start a connection to it. With derived credentials (2.2) the password follows from the fingerprint, which isn't secret (DTLS 1.2 sends the certificate in
   the clear), so a check proves less. DTLS still authenticates both ends.
 - **Proximity.** A QR code can be photographed and shown somewhere else. With default settings the
-  copy is only usable from the same network, because pairing is LAN-only; with public STUN on, it
-  works from wherever NAT allows. FIDO's cross-device sign-in adds a Bluetooth proximity check for
+  copy is only usable from the same network, because pairing is LAN-only. With a relay or public STUN there are ways in
+  from elsewhere, but none that takes a single scan: the device that showed the code has to scan or open the reply, too.
+  FIDO's cross-device sign-in adds a Bluetooth proximity check for
   this reason; pair2peer relies on the network boundary and the check code.
 - **Network exposure.** With default settings no ICE servers are configured: the browser contacts
   nothing but the other device. With public STUN enabled, Google's STUN server learns each device's
-  public IP address.
+  public IP address. With a relay (1.5), whoever runs it learns the addresses of both, when they are connected through it and
+  how much they send. It can't read or change any of that: DTLS goes from one device to the other. Its name and password stay on
+  the device where they were entered, unless someone there offers them to a connected device and someone here accepts.
 - **Not covered yet.** Someone who photographs both screens
   learns fingerprints and ICE credentials, but cannot complete DTLS without the private keys, which
   never leave the browser.

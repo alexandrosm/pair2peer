@@ -15,10 +15,15 @@
 // The class doesn't know about browsers. A link is { fp, channel, close() } plus what we learn about
 // it; `connect` makes sessions for new links, and a hub that only introduces others leaves it out.
 //
-// Messages: members { members: [{ fp, name, hub, code }] }, signal { to, from, id, code | gone },
+// A link can also move to a better connection (goDirect): the two introduce themselves to each other over the one they
+// have, and carry on over the new one. Nothing gets lost, and nothing overtakes anything.
+//
+// Messages: members { members: [{ fp, name, hub, code }] }, signal { to, from, id, code | gone, direct },
+// moved {}: the last one over this connection, the rest comes over the new one
 // bye { closing, only }: goodbye, on purpose or only because the page is closing; to you only, or to everyone
 //
-// Events: join { link }, leave { link, reason, bye }, state { link }, message { link, msg }
+// Events: join { link }, leave { link, reason, bye }, state { link }, message { link, msg }, moved { link },
+// missed { link, session, reason }: there was no direct way. Look at `session` right then, before it's closed
 
 import { decode } from '../codec/sdp-codec-v3.js';
 import { codeToText, textToCode } from '../codec/text.js';
@@ -26,6 +31,9 @@ import { decodeMessage, encodeMessage } from '../net/protocol.js';
 
 export const MAX_MEMBERS = 8;      // everyone links to everyone, so links grow with the square
 const CALL_MS = 12000;             // how long an introduction may take
+const DIRECT_MS = 8000;            // and how long to look for a direct way
+const MOVING_MS = 3000;            // when to stop waiting for what may still come the old way
+const MOVED_MS = 2000;             // how long our own last words may take
 const RETRY_MS = 1500;             // doubled every time
 const MAX_TRIES = 5;
 const LEFT_MS = 4000;              // someone said goodbye: others may list them a little longer
@@ -62,7 +70,7 @@ export class Group extends EventTarget {
    * @param {Uint8Array} o.fp     our fingerprint
    * @param {boolean} [o.enabled] false: plain links, nobody is told about anybody
    * @param {Iterable<string>} [o.without]  ids of those we don't want to be introduced to
-   * @param {(o: { knock: boolean }) => PairingSession} [o.connect]
+   * @param {(o: { knock: boolean, direct: boolean }) => PairingSession} [o.connect]  `direct`: without a relay
    */
   constructor({ fp, enabled = true, without = [], connect = null }) {
     super();
@@ -104,9 +112,18 @@ export class Group extends EventTarget {
   addSession(session, { channel, pc, early }, { via = null } = {}) {
     const byCode = !via && !session.met && session.role === 'answerer';
     const link = this.add({ fp: session.peerFingerprint, channel, pc, session, early, via, byCode, close: () => session.close() });
-    session.addEventListener('closed', e => this.remove(link, e.detail.reason));
-    session.addEventListener('phase', () => { if (this.#links.get(link.id) === link) this.#emit('state', { link }); });
+    this.#follow(link, session);
     return link;
+  }
+
+  /** Look for a connection to `link` that needs no relay. It ends in 'moved' or 'missed'. */
+  async goDirect(link) {
+    const { id } = link;
+    if (this.#closed || !this.#connect || this.#links.get(id) !== link || this.#calls.has(id)) return;
+    const call = this.#expect(id, link, { direct: true, ms: DIRECT_MS });
+    call.nonce = Math.random().toString(36).slice(2);
+    await call.session.start();
+    if (this.#calls.get(id) === call) this.send({ type: 'signal', to: id, from: this.id, id: call.nonce, direct: true, code: codeToText(call.session.code) }, [link]);
   }
 
   /** What we've learnt about a member. Others hear about it from us. */
@@ -121,6 +138,7 @@ export class Group extends EventTarget {
   remove(link, reason = 'gone', bye = false) {
     if (this.#links.get(link.id) !== link) return;
     this.#links.delete(link.id);
+    if (this.#calls.get(link.id)?.direct) this.#cancel(link.id);
     link.close();
     this.#emit('leave', { link, reason, bye });
     this.#tell();
@@ -162,6 +180,36 @@ export class Group extends EventTarget {
 
   #emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
+  // (It may have moved on to another one.)
+  #follow(link, session) {
+    session.addEventListener('closed', e => { if (link.session === session) this.remove(link, e.detail.reason); });
+    session.addEventListener('phase', () => { if (link.session === session && this.#links.get(link.id) === link) this.#emit('state', { link }); });
+  }
+
+  // The other side does the same at about the same time. What it sent the old way comes first, up to its "moved".
+  #move(link, session, { channel, pc, early }) {
+    this.#cancel(link.id, session);
+    const old = { channel: link.channel, close: link.close }, waiting = [...early];
+    let here = false;
+    const arrive = () => {
+      if (here) return;
+      here = true;
+      clearTimeout(timer);
+      Object.assign(link, { arrive: null, last: false });
+      for (const data of waiting) this.#receive(link, data);
+      setTimeout(old.close, MOVED_MS);
+    };
+    const timer = setTimeout(arrive, MOVING_MS);
+    link.arrive = arrive;
+    channel.addEventListener('message', e => { if (here) this.#receive(link, e.data); else waiting.push(e.data); });
+    old.channel.addEventListener('close', arrive);
+    this.send({ type: 'moved' }, [link]);
+    Object.assign(link, { channel, pc, session, close: () => session.close() });
+    this.#follow(link, session);
+    this.#emit('moved', { link });
+    if (link.last) arrive();       // they were quicker, and have said it already
+  }
+
   #tell() {
     if (!this.#enabled || this.#closed) return;
     // Not before they've said hello: whether someone is a hub decides how to reach it. And there are some that can't be
@@ -174,7 +222,8 @@ export class Group extends EventTarget {
     if (this.#closed || this.#links.get(link.id) !== link) return;
     const msg = decodeMessage(data);
     if (!msg) return;
-    if (this.#enabled && msg.type === 'members') this.#onMembers(link, msg);
+    if (msg.type === 'moved') { link.last = true; link.arrive?.(); }
+    else if (this.#enabled && msg.type === 'members') this.#onMembers(link, msg);
     else if (this.#enabled && msg.type === 'signal') this.#onSignal(link, msg).catch(err => console.warn('Introduction failed:', err));
     else if (msg.type === 'bye') {
       this.#left.set(link.id, msg.only === true ? Infinity : Date.now() + LEFT_MS);
@@ -198,7 +247,7 @@ export class Group extends EventTarget {
     let next = Infinity;
     const heard = new Map();
     for (const link of this.links) for (const m of link.members) heard.set(m.id, [...heard.get(m.id) ?? [], { link, code: m.code }]);
-    for (const id of this.#calls.keys()) if (!heard.has(id)) this.#cancel(id);
+    for (const [id, { direct }] of this.#calls) if (!direct && !heard.has(id)) this.#cancel(id);
     for (const [id, from] of heard) {
       if (this.#links.has(id) || this.#calls.has(id) || this.full) continue;
       const { count = 0, after = 0 } = this.#tries.get(id) ?? {};
@@ -222,40 +271,47 @@ export class Group extends EventTarget {
     if (call.session !== except) call.session.close();
   }
 
-  // A session for a link to `id`, kept until it connects or time is up.
-  #expect(id, via, knock) {
+  // A session for a link to `id`, kept until it connects or time is up. `direct`: we have a link, but one through a relay.
+  #expect(id, via, { knock = false, direct = false, ms = CALL_MS } = {}) {
     this.#cancel(id);
-    const session = this.#connect({ knock });
-    const call = { session, nonce: null, timer: setTimeout(() => failed('it took too long'), CALL_MS) };
-    const failed = reason => {
+    const session = this.#connect({ knock, direct });
+    const call = { session, direct, nonce: null, timer: setTimeout(() => call.failed('it took too long'), ms) };
+    call.failed = reason => {
       if (this.#calls.get(id) !== call) return;
-      console.log(`No link to a member yet: ${reason}`);
+      console.log(direct ? `No direct way: ${reason}` : `No link to a member yet: ${reason}`);
+      const link = this.#links.get(id);
+      if (direct && link) {
+        this.send({ type: 'signal', to: id, from: this.id, id: call.nonce, direct, gone: true }, [link]);
+        this.#emit('missed', { link, session, reason });
+      }
       this.#cancel(id);
-      this.#later();
+      if (!direct) this.#later();
     };
     this.#calls.set(id, call);
-    session.addEventListener('retry', e => failed(e.detail.reason));
+    session.addEventListener('retry', e => call.failed(e.detail.reason));
     session.addEventListener('open', e => {
       if (this.#calls.get(id) !== call || toHex(session.peerFingerprint) !== id) return session.close();
-      this.addSession(session, e.detail, { via });
+      const link = direct && this.#links.get(id);
+      if (link) this.#move(link, session, e.detail);
+      else this.addSession(session, e.detail, { via });
     });
     return call;
   }
 
   async #call(id, via, code) {
     if (code) {   // a hub: its code always works
-      const { session } = this.#expect(id, null, true);
+      const { session } = this.#expect(id, null, { knock: true });
       const { result, error } = await session.start(code);
       if (result !== 'answered') throw error ?? new Error(result);
       return;
     }
-    const call = this.#expect(id, via, false);
+    const call = this.#expect(id, via);
     call.nonce = Math.random().toString(36).slice(2);
     await call.session.start();
     if (this.#calls.get(id) === call) this.send({ type: 'signal', to: id, from: this.id, id: call.nonce, code: codeToText(call.session.code) }, [via]);
   }
 
-  async #onSignal(link, { to, from, id: nonce, code, gone }) {
+  async #onSignal(link, { to, from, id: nonce, code, gone, direct }) {
     if (!isId(to) || !isId(from) || typeof nonce !== 'string' || nonce.length > 40) return;
     if (to !== this.id) {
       // Pass it on, but only for the one who sent it.
@@ -266,9 +322,12 @@ export class Group extends EventTarget {
       return;
     }
     const call = this.#calls.get(from);
+    direct = direct === true && from === link.id;
     if (gone) {
-      if (call?.nonce === nonce) { this.#cancel(from); this.#later(); }
-      return;
+      if (call?.nonce !== nonce) return;
+      if (direct) return call.failed('they found none');
+      this.#cancel(from);
+      return this.#later();
     }
     const bytes = codeOf(code, from);
     if (!bytes) return;
@@ -280,10 +339,11 @@ export class Group extends EventTarget {
     }
     // They call only if they have no link to us. If we think we have one, it's a dead one.
     if (this.full && !this.#links.has(from)) return refuse();
-    const mine = this.#expect(from, link, false);
+    const mine = this.#expect(from, link, { direct });
+    if (direct) mine.nonce = nonce;
     const { result } = await mine.session.start(bytes);
     if (result === 'answered' && this.#calls.get(from) === mine) {
-      this.send({ type: 'signal', to: from, from: this.id, id: nonce, code: codeToText(mine.session.code) }, [link]);
+      this.send({ type: 'signal', to: from, from: this.id, id: nonce, code: codeToText(mine.session.code), ...(direct && { direct }) }, [link]);
     }
   }
 }

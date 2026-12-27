@@ -60,6 +60,10 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 - Devices that have paired connect again without a scan, about a second after the app is open on both.
 - Ready for a change that Chrome plans: pages will no longer choose their connection's name and password. One scan goes on
   working, and to Firefox it takes [another way](lab/names/README.md) that turns itself on when it's needed.
+- Where two devices can't reach each other, or aren't in the same place, a relay (a TURN server you enter in Settings) can
+  pass everything on, unread. Only one of them needs it. The two then find out together what's in the way, say so, and
+  change to a direct connection as soon as there is one ([protocol
+  1.5](docs/protocol.md#15-through-a-relay)). From afar it takes a link there and one back.
 - With no internet at all, a computer can hand the app to phones: `npm run serve`.
 - The connection is encrypted with DTLS, keyed to the fingerprints exchanged in the codes. Both
   screens show a check code derived from those fingerprints.
@@ -68,8 +72,9 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 
 Limits, for now:
 
-- **Same network.** Guest Wi-Fi and other networks with client isolation keep devices apart.
-  *Settings → Allow pairing across networks* adds Google's public STUN server, which sometimes
+- **Same network**, unless you have a relay. Guest Wi-Fi and other networks with client isolation keep devices apart.
+  *Settings → Relay* takes the address, name and password of any TURN server, such as your own coturn or one from a provider.
+  *Allow pairing across networks* adds Google's public STUN server, which sometimes
   connects devices on different networks (it learns their public IP addresses).
 - **Android 17 and later.** Chrome may only reach other devices once *Nearby devices* is allowed, for Chrome as
   a whole. The app has Chrome and Android ask for it, which hasn't been verified on a phone yet; it's also
@@ -99,7 +104,7 @@ src/
   codec/               QR payload format v3, text form for copy/paste
   pairing/             the code-and-reply session, meeting again, remembered devices, check code
   qr/                  QR rendering (lean-qr) and camera scanning (ZXing-C++, as WebAssembly)
-  net/                 data channel messages, connection diagnostics
+  net/                 data channel messages, the relay, finding out why a connection fails and what to say about it
   parts/               lending a phone's camera and the like: what there is, asking, sound and picture
   apps/                the screens: devices, what to do with them, and the apps (index.js lists them)
   rooms/               whom an app is open with: one device, some or everyone
@@ -116,6 +121,8 @@ lab/v3-codec/          browser experiments behind the codec's design
 src/group/             groups: links between everyone, and who can do what
 lab/super-hub/         a hub on a computer, joined with a permanent code
 lab/knock/             replying through the ports of connectivity checks
+lab/network/           two phones on simulated networks: guest Wi-Fi, mobile data, Android's permission, a relay
+lab/relay/             a small TURN server, for tests and to try the relay at home
 lab/rediscovery/       finding the hub again after DHCP moves it: stand-in hub, search, phone page
 docs/                  protocol, design, roadmap, prior art
 ```

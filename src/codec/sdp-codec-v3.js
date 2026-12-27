@@ -303,8 +303,12 @@ export const offerId = info => info.cands[0]?.port ?? 0;
 
 // ---------- rebuild SDP (a minimal data-channel template browsers accept) ----------
 
+const PRIORITY = { host: 2122260223, srflx: 1686052607, relay: 41885439 };
+/** An address from a code as browsers write it, the `i`th of them. */
+export const candidateLine = (c, i = 0) =>
+  `candidate:${i + 1} 1 udp ${c.prio ?? PRIORITY[c.kind] - i} ${c.addr} ${c.port} typ ${c.kind}${c.kind === 'host' ? '' : ' raddr 0.0.0.0 rport 0'} generation 0`;
+
 export function toSDP({ type, ufrag, pwd, fpAlg, fp, cands, setup }) {
-  const prio = { host: 2122260223, srflx: 1686052607, relay: 41885439 };
   const lines = [
     'v=0', `o=- ${Date.now()} 2 IN IP4 127.0.0.1`, 's=-', 't=0 0',
     'a=group:BUNDLE 0', 'a=extmap-allow-mixed', 'a=msid-semantic: WMS',
@@ -314,10 +318,7 @@ export function toSDP({ type, ufrag, pwd, fpAlg, fp, cands, setup }) {
     `a=setup:${setup || (type === 'answer' ? 'active' : 'actpass')}`,
     'a=mid:0', 'a=sctp-port:5000', 'a=max-message-size:262144',
   ];
-  cands.forEach((c, i) => {
-    const extra = c.kind === 'host' ? '' : ' raddr 0.0.0.0 rport 0';
-    lines.push(`a=candidate:${i + 1} 1 udp ${c.prio ?? prio[c.kind] - i} ${c.addr} ${c.port} typ ${c.kind}${extra} generation 0`);
-  });
+  lines.push(...cands.map((c, i) => `a=${candidateLine(c, i)}`));
   return lines.join('\r\n') + '\r\n';
 }
 

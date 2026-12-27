@@ -58,10 +58,26 @@ After a kill it takes the other phone about 5 s to notice that its link is dead.
 
 | | A watches B | B watches A |
 |---|---|---|
-| plain Wi-Fi | 0.3 s | 0.3 s |
+| plain Wi-Fi | 0.2 s | 0.2 s |
 | mobile data on as well, or strays | 0.3 s | 0.4 s |
-| Wi-Fi that loses 20% | 0.7 s | 2.0 s |
-| B came by a link and never allowed the camera, so its addresses are hidden | | 0.4 s |
+| Wi-Fi that loses 20% | 1.2 s | 0.5 s |
+| slow Wi-Fi, 1 Mbit/s | 0.2 s | 0.2 s |
+| B came by a link and never allowed the camera, so its addresses are hidden | | 0.3 s |
+| through a relay | 0.3 to 0.4 s | 0.3 s |
+
+In the scenarios called "relay" there's a router with internet behind it, a mobile network, and a TURN server out there: the
+one from [lab/relay](../relay/README.md), or coturn with `RELAY=coturn`. In each, one phone or both have it in their settings
+([protocol 1.5](../../docs/protocol.md#15-through-a-relay)). December 2026, the same with both servers:
+
+| | scans | then they say |
+|---|---|---|
+| plain Wi-Fi, with a relay, or with one that doesn't answer | 1, direct, 0.2 to 0.3 s | |
+| the Wi-Fi keeps them apart, and either of them has the relay, or both | 2 | the Wi-Fi keeps them apart |
+| Android keeps Chrome off the network, on either of them | 2 | which one it is |
+| one of them is on mobile data only | 2 | they aren't on the same network |
+
+After the second scan it takes them 0.1 to 0.5 s to connect. When the obstacle goes away, they find the direct way by
+themselves: at the next try, after 6 seconds at first and less and less often.
 
 Chrome's local network rule is in Chrome 159 and 162 but off (December 2026). When it blocks a connection, the
 connection doesn't fail: it sends nothing and stays as it is.

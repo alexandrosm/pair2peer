@@ -193,3 +193,68 @@ test('a hub is joined with its own code, by everyone who hears of it', async () 
   assert.equal(X.hub, la);
   assert.equal(M.hub, null);
 });
+
+// ---------- from a relay to a direct connection ----------
+
+const said = (link, n) => ({ type: 'chat', text: `${n} from ${link.id.slice(0, 2)}` });
+const listen = g => { const heard = []; g.addEventListener('message', e => heard.push(e.detail.msg.text)); return heard; };
+
+test('a link moves to a direct connection: it stays the same link, and nothing is lost or overtaken', async () => {
+  for (const [x, y] of [[1, 2], [2, 1]]) {
+    const [A, B] = [member(x), member(y)], { la, lb, ca, cb } = wire(A, B), events = [];
+    for (const g of [A, B]) for (const type of ['join', 'leave', 'moved', 'missed']) g.addEventListener(type, () => events.push(`${g.fp[0]} ${type}`));
+    // The old way is slow: what goes over it arrives after what is sent over the new one later on.
+    for (const c of [ca, cb]) c.send = function (data) { this.sent.push(JSON.parse(data)); setTimeout(() => this.other.dispatchEvent(Object.assign(new Event('message'), { data })), 30); };
+    const heard = [listen(A), listen(B)];
+    const from = x > y ? A : B, link = x > y ? la : lb, back = x > y ? lb : la;
+    from.goDirect(link);
+    for (let i = 0; i < 12; i++) { A.send(said(la, i)); B.send(said(lb, i)); await tick(10); }
+    await tick(100);
+    assert.deepEqual(events.sort(), [`${x} moved`, `${y} moved`].sort());
+    assert.ok(A.links[0] === la && B.links[0] === lb && la.channel !== ca && lb.channel !== cb);
+    assert.deepEqual(heard[0], Array.from({ length: 12 }, (_, i) => said(lb, i).text));
+    assert.deepEqual(heard[1], Array.from({ length: 12 }, (_, i) => said(la, i).text));
+    assert.ok(back.session && link.session && link.session !== back.session);
+    // And it can move again, or end.
+    from.goDirect(link);
+    await tick(150);
+    assert.equal(events.length, 4);
+    A.drop(la);
+    await tick(60);
+    assert.deepEqual([linkedTo(A), linkedTo(B)], [[], []]);
+  }
+});
+
+test('no direct way: both hear of it, and stay as they were', async () => {
+  const deaf = n => ({ direct }) => Object.assign(new EventTarget(), { n, direct, attempt: { ours: [], theirs: [], seen: null }, code: null, async start(link) { this.code = code(n, link ? 'answer' : 'offer'); return { result: 'answered' }; }, async accept() { setTimeout(() => this.dispatchEvent(new CustomEvent('retry', { detail: { reason: 'no way through' } }))); return { result: 'connecting' }; }, close() { this.closed = true; } });
+  const [X, Y] = [member(1, { connect: deaf(1) }), member(2, { connect: deaf(2) })], { la, lb } = wire(X, Y), missed = [];
+  for (const g of [X, Y]) g.addEventListener('missed', ({ detail: { link, session, reason } }) => missed.push([link === la || link === lb, session.direct, session.closed ?? false, typeof reason]));
+  Y.goDirect(lb);
+  await tick(60);
+  assert.deepEqual(missed, [[true, true, false, 'string'], [true, true, false, 'string']]);
+  assert.deepEqual([linkedTo(X), linkedTo(Y)], [[2], [1]]);
+  // Someone disconnects in the middle of it: then it's over.
+  const [P, Q] = [member(3), member(4)], { lb: link } = wire(P, Q);
+  Q.goDirect(link);
+  await tick(1);
+  Q.drop(link);
+  await tick(60);
+  assert.deepEqual([linkedTo(P), linkedTo(Q)], [[], []]);
+});
+
+test('a device with an older version replaces the link instead, and that works too', async () => {
+  const [A, B] = [member(2), member(1)], { la, lb, ca, cb } = wire(A, B), events = [];
+  A.addEventListener('moved', () => events.push('moved'));
+  B.addEventListener('join', () => events.push('joined again'));
+  // It doesn't know what `direct` means.
+  ca.send = function (data) { const { direct, ...msg } = JSON.parse(data); this.sent.push(msg); setTimeout(() => this.other.dispatchEvent(Object.assign(new Event('message'), { data: JSON.stringify(msg) }))); };
+  lb.close = () => setTimeout(() => { for (const c of [ca, cb]) c.dispatchEvent(new Event('close')); });
+  const heard = [listen(A), listen(B)];
+  A.goDirect(la);
+  await tick(60);
+  assert.deepEqual(events.sort(), ['joined again', 'moved']);
+  A.send(said(la, 1));
+  B.send(said(B.links[0], 2));
+  await tick(30);
+  assert.deepEqual(heard.map(h => h.length), [1, 1]);
+});

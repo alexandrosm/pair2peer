@@ -1,6 +1,7 @@
 // Every pair of browser engines, both ways round, with one scan. If that isn't enough it counts as a
 // failure, and a second scan follows after 8 seconds, as people do it. And each engine with the hub.
-// Then without a scan: whoever has met the hub, or has met Chrome, only opens the app again.
+// Then without a scan: whoever has met the hub, or has met Chrome, only opens the app again. And through a relay, with two
+// scans, when there's no direct way.
 //
 //   (cd test/browsers && npm install && npm run install-browsers) && (cd lab/super-hub && npm install)
 //   npm run build && npm run test:browsers
@@ -11,6 +12,7 @@
 import { firefox, webkit } from 'playwright-core';
 import { startServer, launchBrowser, openApp, sleep } from '../e2e/helpers.mjs';
 import { startHub, lanAddress } from '../../lab/super-hub/hub.mjs';
+import { startRelay } from '../../lab/relay/turn.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,8 +30,15 @@ const strict = await launchBrowser(['--force-fieldtrials=WebRTC-NoSdpMangleUfrag
 const errors = [];
 // A star means: with the switch on for what gives the strict one and Firefox one scan (src/pairing/names.js). The strict one
 // turns that on by itself.
-const open = async starred => {
+// `relay`: it has this one in its settings, and gets nowhere without it until window.walled is false.
+const wall = relay => {
+  localStorage['pair2peer.settings'] ??= JSON.stringify({ relay });
+  window.walled = true;
+  window.RTCPeerConnection = class extends RTCPeerConnection { constructor(config) { super({ ...config, ...(window.walled && { iceTransportPolicy: 'relay' }) }); } };
+};
+const open = async (starred, { relay = null } = {}) => {
   const [name, star] = starred.split(/(?=\*)/), url = server.url + (star ? '?flags=names' : '');
+  if (name === 'chrome' && relay) return (await openApp(chrome, url, { as: page => page.evaluateOnNewDocument(wall, relay) })).page;
   if (name === 'chrome') return (await openApp(chrome, url)).page;
   if (name === 'strict') return (await openApp(strict, url)).page;
   const page = await (await others[name].newContext()).newPage();
@@ -41,6 +50,7 @@ const open = async starred => {
       return d && { type: d.type, sdp: d.sdp.replace(/\S+\.local/g, ip) };
     } });
   }, lanAddress());
+  if (relay) await page.addInitScript(wall, relay);
   page.on('pageerror', e => errors.push(`${name}: ${e.message}`));
   await page.goto(url);
   for (let i = 0; i < 100 && !await page.evaluate(() => window.pair2peer?.code?.length > 0); i++) await sleep(100);
@@ -190,6 +200,26 @@ try {
     await a.close();
     await b.close();
   }
+  // No direct way for the first one, which has a relay. Where they meet, and then on their own once the way is clear.
+  const relay = await startRelay({ address: lanAddress() });
+  for (const shows of names) for (const scans of names) {
+    const [a, b] = [await open(shows, { relay: { urls: [relay.url], username: relay.user, credential: relay.password } }), await open(scans)];
+    await sleep(1000);
+    await accept(b, await code(a));
+    await sleep(1000);
+    const t = Date.now(), result = await accept(a, await code(b)), ms = await within(8000, a, b);
+    let direct = null;
+    if (ms !== null) {
+      while (Date.now() - t < 12000 && !await a.evaluate(() => pair2peer.members[0]?.relayed)) await sleep(50);
+      await a.evaluate(() => { window.walled = false; });
+      for (const since = Date.now(); Date.now() - since < 60000 && direct === null; await sleep(100)) if ((await Promise.all([a, b].map(p => p.evaluate(() => pair2peer.members[0]?.relayed)))).every(r => r === false)) direct = Date.now() - since;
+    }
+    if (ms === null || direct === null) failed++;
+    console.log(`${shows.padEnd(8)} ~~ ${scans.padEnd(8)} through a relay: ${ms === null ? `${result}, NO CONNECTION` : `${ms} ms after the second scan`}${ms === null ? '' : `, ${direct === null ? 'NEVER DIRECT' : `direct ${(direct / 1000).toFixed(1)} s after there's a way`}`}`);
+    await a.close();
+    await b.close();
+  }
+  relay.close();
   // The browser report's own check, which people run on their phones.
   for (const name of ['firefox', 'webkit']) {
     const p = await open(name);
