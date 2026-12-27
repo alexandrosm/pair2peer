@@ -7,7 +7,7 @@ import { fill, row } from './rows.js';
 
 /**
  * Opens `room`. `screens`: see screens.js. `tools`: what apps get besides the room. `onDisconnect(links)`: someone has had
- * enough of these. Returns { start(app) }.
+ * enough of these. Returns { start(app, at) }: open an app, and maybe something in it.
  */
 export function openRoom({ room, screens, tools, onDisconnect, onClose = () => {} }) {
   const check = el('strong', { id: 'check-code', className: 'check-code' });
@@ -35,11 +35,12 @@ export function openRoom({ room, screens, tools, onDisconnect, onClose = () => {
     screen.title(room.title);
   }
 
-  function start(name) {
+  function start(name, at = null) {
     const app = APPS[name].open(room, tools);
     room.showing = name;
     room.seen(name);
     screens.open({ name, title: APPS[name].label, node: app.node, dark: name === 'parts', onClose() { room.showing = null; app.close(); } });
+    if (at) app.go?.(at);
   }
 
   const screen = screens.open({ name: 'room', title: room.title, node, onClose() {

@@ -26,30 +26,44 @@ export class Room extends EventTarget {
   showing = null;
   #links;
   #send;
+  #me;
+  #names;
+  #members;
 
-  /** `kind`: 'one', 'all' or 'some'. `links()`: the devices in it that are connected. */
-  constructor({ id, kind, links, send }) {
+  /**
+   * `kind`: 'one', 'all' or 'some'. `links()`: the devices in it that are connected. `members()`: the ids of all others in
+   * it, unless it's for everyone. `names`: of all we have met.
+   */
+  constructor({ id, kind, links, send, me, names, members }) {
     super();
     this.id = id;
     this.kind = kind;
+    this.#members = members;
     this.#links = links;
     this.#send = send;
+    this.#me = me;
+    this.#names = names;
   }
 
   get links() { return this.#links(); }
-  /** Who else is in it, as a title. */
-  get title() { return this.kind === 'all' ? 'Everyone' : listed(this.links.map(l => l.name)) || 'Nobody'; }
+  /** Our own id, as the others have it. */
+  get me() { return this.#me(); }
+  nameOf(id) { return id === this.me ? 'You' : this.links.find(l => l.id === id)?.name ?? this.#names.get(id) ?? 'Someone'; }
+  /** Who else is in it, as a title. It stays the same while one of them is gone. */
+  get title() { return this.kind === 'all' ? 'Everyone' : listed(this.#members().map(id => this.nameOf(id))); }
+  /** Those it's meant for that aren't connected now, by name. */
+  get missing() { return this.kind === 'all' ? [] : this.#members().filter(id => !this.links.some(l => l.id === id)).map(id => this.nameOf(id)); }
   /** Send `msg` to all in it, or to one of them. Returns whether it went to anyone. */
   send(msg, link = null) {
     return this.#send(this.kind === 'one' ? msg : { ...msg, room: this.id }, link ? [link] : this.links) > 0;
   }
 
-  /** Something new for `app`, from `link`. `text`: what, to show it where the app isn't open. */
-  news(app, link, text = '') {
+  /** Something new for `app`, from `link`. `text`: what, to show it where the app isn't open. `at`: where in the app. */
+  news(app, link, text = '', at = null) {
     if (this.showing === app) return;
     this.unread[app] = (this.unread[app] ?? 0) + 1;
     if (text) this.latest = this.kind === 'one' ? text : `${link.name}: ${text}`;
-    this.dispatchEvent(new CustomEvent('news', { detail: { app, link, text } }));
+    this.dispatchEvent(new CustomEvent('news', { detail: { app, link, text, at } }));
   }
   seen(app) {
     if (!this.unread[app]) return;
@@ -70,6 +84,7 @@ export class Rooms extends EventTarget {
   #me;
   #rooms = new Map();            // id -> Room. A device's id is its link's
   #members = new Map();          // id of a room of some -> ids of the links in it
+  #names = new Map();            // id -> what it was called last
   #announced = new Set();        // those of some that the others know. They hear of it once there is something to say
 
   /** `links()`: who is connected. `send(msg, links)`: returns to how many it went. `me()`: our own id, as others have it. */
@@ -81,7 +96,7 @@ export class Rooms extends EventTarget {
   }
 
   #add(id, kind, links) {
-    const room = new Room({ id, kind, links, send: (msg, to) => {
+    const room = new Room({ id, kind, links, me: this.#me, names: this.#names, members: () => [...this.#members.get(id) ?? [id]], send: (msg, to) => {
       if (kind === 'some' && !this.#announced.has(id)) this.#announce(room);
       return this.#send(msg, to);
     } });
@@ -90,7 +105,7 @@ export class Rooms extends EventTarget {
     return room;
   }
 
-  /** The room with just this device. It stays the same if they go and come back. */
+  /** The room with just this device. Its id is the device's. It stays the same if they go and come back. */
   with({ id }) { return this.#rooms.get(id) ?? this.#add(id, 'one', () => this.#links().filter(l => l.id === id)); }
   get all() { return this.#rooms.get(ALL) ?? this.#add(ALL, 'all', this.#links); }
 
@@ -156,6 +171,7 @@ export class Rooms extends EventTarget {
 
   /** Others are connected, or what we know of them has changed. */
   changed() {
+    for (const { id, name } of this.#links()) this.#names.set(id, name);
     for (const room of this.#rooms.values()) room.dispatchEvent(new CustomEvent('change'));
     this.dispatchEvent(new CustomEvent('change'));
   }
