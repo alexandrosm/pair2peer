@@ -18,6 +18,8 @@ after(async () => { await browser?.close(); await server?.close(); fs.rmSync(dir
 
 const waitFor = (d, fn, arg, timeout = 10000) => d.page.waitForFunction(fn, { timeout, polling: 50 }, arg);
 const text = (d, selector) => d.page.$eval(selector, el => el.textContent.trim());
+// What it says while someone has to allow it. That takes a moment, since they tell each other how far they are.
+const asks = (d, words) => waitFor(d, words => document.querySelector('.asking')?.textContent.includes(words), words);
 const lending = d => d.page.evaluate(() => pair2peer.lending);
 const loud = (d, ms = 1200) => d.page.evaluate(ms => window.loud(ms), ms);
 const did = d => d.page.evaluate(() => did.filter(what => !/^vibrate (40|60)/.test(what)));   // not what the app does by itself
@@ -78,11 +80,11 @@ test('the camera: a live picture, its light, the other camera, a photo', async (
   const [a, b] = await pair();
   await start(b, 'camera');
   await a.page.waitForSelector('#lend[open]');
-  assert.equal(await text(a, '#lend-title'), 'Let the Samsung phone use this phone\'s camera?');
-  assert.match(await text(b, '.asking'), /allow it on the Pixel 9/);
-  assert.equal(await a.page.evaluate(() => tracks.filter(t => t.readyState === 'live').length), 0, 'nothing runs before someone allows it');
   await a.page.click('#lend-yes');
   assert.ok(await a.page.$('#lend[open]'), 'a tap that comes too soon doesn\'t count');
+  assert.equal(await text(a, '#lend-title'), 'Let the Samsung phone use this phone\'s camera?');
+  await asks(b, 'allow it on the Pixel 9');
+  assert.equal(await a.page.evaluate(() => tracks.filter(t => t.readyState === 'live').length), 0, 'nothing runs before someone allows it');
   await a.allow();
 
   const green = () => { const v = document.querySelector('.app-camera video'); if (!v?.videoWidth) return false;
@@ -352,7 +354,7 @@ test('no is an answer, and after three of them nobody is asked for a while', asy
   }
   await sleep(500);
   assert.equal(await a.page.$('#lend[open]'), null);
-  assert.match(await text(b, '.asking'), /Not now/);
+  await asks(b, 'Not now');
 
   // The other way round it still goes. And allowed once is allowed until they disconnect.
   await start(a, 'vibration');
@@ -442,7 +444,7 @@ test('a question goes away with whoever asked, and everything ends with the conn
   }
   await waitFor(a, () => /microphone/.test(document.querySelector('#lend-title').textContent));
   await sleep(300);
-  assert.match(await text(b, '.asking'), /allow it on the Pixel 9/);
+  await asks(b, 'allow it on the Pixel 9');
   await a.allow();
   await b.page.waitForSelector('.app-microphone');
   await home(b);
