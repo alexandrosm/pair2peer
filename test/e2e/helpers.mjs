@@ -87,13 +87,13 @@ export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // A phone with Android 17, at home. `keeps`: does it keep Chrome off the Wi-Fi? Then it refuses to send
 // anything there, and Chrome closes the socket. `allows`: does the person choose Allow when asked? The page can change
-// both, in window.android. `via`: what the phone sends everything over.
-export const android17 = ({ keeps = false, allows = true, via = 'wifi' } = {}) => async page => {
+// both, in window.android. `via`: what the phone sends everything over. `there`: the address of another phone that answers.
+export const android17 = ({ keeps = false, allows = true, via = 'wifi', there = null } = {}) => async page => {
   await page.setUserAgent({
     userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36',
     userAgentMetadata: { platform: 'Android', platformVersion: '17.0.0', architecture: '', model: 'Pixel 9', mobile: true, brands: [], fullVersionList: [{ brand: 'Google Chrome', version: '159.0.8154.112' }] },
   });
-  await page.evaluateOnNewDocument((keeps, allows, via) => {
+  await page.evaluateOnNewDocument((keeps, allows, via, there) => {
     window.android = { keeps, allows, asked: 0 };
     Object.defineProperty(navigator.connection, 'type', { value: via });
     const Real = window.RTCPeerConnection;
@@ -111,7 +111,7 @@ export const android17 = ({ keeps = false, allows = true, via = 'wifi' } = {}) =
       }
       get iceGatheringState() { return this.#tries.length ? (this.#over ? 'complete' : 'gathering') : super.iceGatheringState; }
       setLocalDescription(description) {
-        if (this.#tries.length && window.android.keeps) setTimeout(() => {
+        if (this.#tries.length && (window.android.keeps || this.#tries.every(({ urls }) => urls.startsWith(`turn:${there}:`)))) setTimeout(() => {
           for (const { urls } of this.#tries) {
             const errorText = /^stun/.test(urls) ? 'UDP socket was closed.' : 'Failed to establish connection';
             this.dispatchEvent(Object.assign(new Event('icecandidateerror'), { url: urls, errorCode: 701, errorText }));
@@ -128,7 +128,7 @@ export const android17 = ({ keeps = false, allows = true, via = 'wifi' } = {}) =
       if (window.android.allows) window.android.keeps = false;
       reject(new TypeError('Failed to fetch'));
     }, 300)) : real(url, options));
-  }, keeps, allows, via);
+  }, keeps, allows, via, there);
 };
 
 // A phone with everything that others can use. What it was told to do ends up in window.did, since headless Chrome has

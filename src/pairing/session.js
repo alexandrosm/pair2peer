@@ -31,7 +31,7 @@
 import { encodeSDP, encodeInfo, decode, parseSDP, toSDP, deriveCreds, withIceCreds, hexToBytes, bytesToFp, offerId } from '../codec/sdp-codec-v3.js';
 import { compareBytes, sameBytes } from './bytes.js';
 import { HUB_UFRAG, whisper } from './whisper.js';
-import { aboutDevice, diagnose, keptOff, localNetworkPermission, sendsVia, traffic } from '../net/trouble.js';
+import { aboutDevice, answers, diagnose, keptOff, localNetworkPermission, near, sendsVia, traffic } from '../net/trouble.js';
 import { Meeting, placeFrom, portRange, portsOf, waitingCreds } from './meet.js';
 import { DOORS, Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, deskId, deskOf, expectsNames, fits, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
 import { Reception, Roller } from './names.js';
@@ -883,8 +883,9 @@ export class PairingSession extends EventTarget {
   async #explain({ pc, reply, seen = null }) {
     const ours = [...new Set(pc.localDescription ? parseSDP(pc.localDescription.sdp).cands.filter(c => c.kind === 'host').map(c => c.addr) : [])];
     const theirs = [...new Set(reply.info.cands.map(c => c.addr))];
-    const [permission, kept, device] = await Promise.all([localNetworkPermission(), keptOff(ours, theirs), aboutDevice()]);
-    const trouble = diagnose({ ours, theirs, seen, permission, kept, device, via: sendsVia() });
+    const at = near(ours, theirs);
+    const [permission, kept, there, device] = await Promise.all([localNetworkPermission(), keptOff(ours, theirs), at && answers(at), aboutDevice()]);
+    const trouble = diagnose({ ours, theirs, seen, permission, kept, device, via: sendsVia(), there });
     if (!this.#closed) this.#emit('trouble', trouble);
   }
 }

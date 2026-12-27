@@ -29,7 +29,8 @@ if (process.argv[2] === 'serve') {   // inside a phone: the app on its own local
   // A phone sends what comes from its mobile address out over the mobile network, not the Wi-Fi.
   const mobile = (n, ip, strays = false) => `ip -n ${n} link add rmnet0 type veth peer name rmnet1; ip -n ${n} link set rmnet1 up; ip -n ${n} addr add ${ip}/30 dev rmnet0; ip -n ${n} link set rmnet0 up${strays ? '' : `; ip netns exec ${n} iptables -A OUTPUT -s ${ip} -o wlan0 -j DROP`}`;
   // Android 17, as long as Chrome may not use nearby devices: packets to and from the home network go nowhere, and sending or connecting says so at once.
-  const offline = n => `ip netns exec ${n} iptables -A OUTPUT -o wlan0 -d 192.168.0.0/16 -p tcp -j REJECT --reject-with icmp-admin-prohibited; ip netns exec ${n} iptables -A OUTPUT -o wlan0 -d 192.168.0.0/16 -j DROP; ip netns exec ${n} iptables -A INPUT -i wlan0 -s 192.168.0.0/16 -j DROP`;
+  // It is about apps, so where nobody listens, the phone itself still refuses.
+  const offline = n => `ip netns exec ${n} iptables -A OUTPUT -o wlan0 -d 192.168.0.0/16 -p tcp --tcp-flags RST RST -j ACCEPT; ip netns exec ${n} iptables -A INPUT -i wlan0 -s 192.168.0.0/16 -p tcp --syn -j ACCEPT; ip netns exec ${n} iptables -A OUTPUT -o wlan0 -d 192.168.0.0/16 -p tcp -j REJECT --reject-with icmp-admin-prohibited; ip netns exec ${n} iptables -A OUTPUT -o wlan0 -d 192.168.0.0/16 -j DROP; ip netns exec ${n} iptables -A INPUT -i wlan0 -s 192.168.0.0/16 -j DROP`;
   const online = n => `ip netns exec ${n} iptables -F OUTPUT; ip netns exec ${n} iptables -F INPUT`;
   const android = version => p => p.setUserAgent({ userAgent: `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36`,
     userAgentMetadata: { platform: 'Android', platformVersion: `${version}.0.0`, architecture: '', model: 'Pixel', mobile: true, brands: [], fullVersionList: [{ brand: 'Google Chrome', version: '159.0.8154.112' }] } });
@@ -57,6 +58,7 @@ if (process.argv[2] === 'serve') {   // inside a phone: the app on its own local
     'two scans needed both ways': { net: ['pa', 'pb'].map(n => `ip netns exec ${n} iptables -A INPUT -i wlan0 -p udp -m conntrack --ctstate NEW -j DROP`).join('; ') },
     'Android keeps Chrome off the network, on both phones': { net: `${offline('pa')}; ${offline('pb')}` },
     'Android keeps Chrome off the network, on one phone': { net: offline('pa') },
+    'Android keeps Chrome off the network, on the phone that scans': { net: offline('pb') },
     'opened by link': { link: true },
     'opened by link, mobile data on as well': { link: true, net: `${mobile('pa', '21.255.18.240')}; ${mobile('pb', '33.113.186.186')}` },
     'opened by link, mobile data on, strays': { link: true, net: `${mobile('pa', '21.255.18.240', true)}; ${mobile('pb', '33.113.186.186', true)}` },

@@ -285,7 +285,7 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
     console.warn('Pairing attempt failed:', e.detail.reason);
     knocked = false;
     if (e.detail.both) useCamera = true;   // a link's code is used up: the next one is scanned here
-    if (e.detail.both) return void setStatus('It didn\'t connect. Looking for the reason…', 'warn', 3000);   // then 'trouble'
+    if (e.detail.both) return void setStatus('It didn\'t connect. Looking for the reason…', 'warn', 6000);   // then 'trouble'
     const hint = e.detail.failures >= 2 ? ' Are both devices on the same Wi-Fi?' : '';
     if (!useCamera && navigator.mediaDevices?.getUserMedia) turnOnCamera();   // the link's code is used up: scan the new one here
     setStatus(`That attempt didn't connect, so here is a fresh code.${hint}`, 'warn', 6000);
@@ -447,8 +447,13 @@ const TROUBLE = {
     return { title: `Android may be blocking ${browser}`, text: `Both codes were read, but nothing got through. Since Android 17, ${browser} can only reach devices on your Wi-Fi if you allow it.`,
       steps: [`On this phone, open ${NEARBY(browser)}`, 'Do the same on the other phone, then try again.', `Already allowed? ${WIFI_ONLY(found)}`, 'Still nothing? The Wi-Fi may be keeping the phones apart, as guest networks do. Try another one, or one phone\'s hotspot.'] };
   },
-  apart: ({ kept, device, ...found }) => ({ title: 'The phones can\'t reach each other', text: `Both codes were read, but nothing got through.${kept === false && device?.android >= 17 ? ' Android lets this phone through, so check the other one first.' : ''} Scanning again won't help until that changes.`,
-    steps: [`Does the other phone have Android 17? On it, open ${NEARBY()}`, SAME_WIFI, WIFI_ONLY(found), HOTSPOT] }),
+  theirs: () => ({ title: 'The other phone blocks its browser', text: 'The Wi-Fi is fine, because the other phone itself answers. But nothing from here gets through to its browser. Android keeps browsers off the Wi-Fi until someone allows it.',
+    steps: ['On the other phone, open Settings → Apps → the browser with pair2peer → Permissions → Nearby devices, and choose Allow.', 'Allowed already, or no such setting? Then turn off any VPN, firewall or ad blocker there.'] }),
+  apart: ({ kept, device, there, ...found }) => (there === false
+    ? { title: 'This Wi-Fi keeps the phones apart', text: 'Both codes were read, but the other phone doesn\'t answer at all. Scanning again won\'t help until that changes.',
+      steps: [SAME_WIFI, WIFI_ONLY(found), HOTSPOT] }
+    : { title: 'The phones can\'t reach each other', text: `Both codes were read, but nothing got through.${kept === false && device?.android >= 17 ? ' Android lets this phone through, so check the other one first.' : ''} Scanning again won't help until that changes.`,
+      steps: [`Does the other phone have Android 17? On it, open ${NEARBY()}`, SAME_WIFI, WIFI_ONLY(found), HOTSPOT] }),
   unknown: () => ({ title: 'The connection didn\'t come up', text: 'Both codes were read, but the phones didn\'t manage to connect.',
     steps: [SAME_WIFI, NO_VPN, 'If it happens again, test both phones and share the reports.'] }),
 };
@@ -896,6 +901,8 @@ const showReport = text => {
 
 // What happened before the test is what someone wants to know about, so it goes in too.
 let before = '';
+/** Where the last device was that we couldn't reach. */
+const missed = () => { try { return JSON.parse([...before.matchAll(/ Why it failed: (\{.*\})$/gm)].at(-1)[1]).theirs; } catch { return []; } };
 
 function openReport() {
   before = logAsText();
@@ -957,7 +964,7 @@ async function startReport() {
   const { runReport } = await import('./debug/report.js');
   const t0 = performance.now();
   reportStatus('Running the checks…');
-  const result = await runReport({ flags, onProgress: (text, step, progress) => {
+  const result = await runReport({ flags, missed: missed(), onProgress: (text, step, progress) => {
     if (run !== reportRun) return;
     showReport(text);
     showProgress(step, progress);

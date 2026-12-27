@@ -403,7 +403,8 @@ test('refused, it says where the setting is, and notices when that has changed',
 
 for (const [name, phone, title, step] of [
   ['someone who won\'t allow it now can go on, and hears it again when nothing gets through', { keeps: true }, 'Android is blocking Chrome', /The other phone may need the same/],
-  ['if this phone may, look at the other one', {}, 'The phones can\'t reach each other', /Does the other phone have Android 17\?.*Nearby devices/],
+  ['if this phone may, and the other one answers, the browser there may not', { there: '192.168.77.105' }, 'The other phone blocks its browser', /^On the other phone, open Settings → Apps → the browser with pair2peer → Permissions → Nearby devices/],
+  ['if the other phone doesn\'t answer at all, it\'s the Wi-Fi', {}, 'This Wi-Fi keeps the phones apart', /same Wi-Fi name.*hotspot/],
   ['it says so if Android sends everything over mobile data', { via: 'cellular' }, 'This phone is using mobile data', /Turn off mobile data on this phone/],
 ]) {
   test(`on Android 17: ${name}`, async () => {
@@ -423,7 +424,7 @@ for (const [name, phone, title, step] of [
     await troubleOpen(a, true, 40000);
     assert.equal(await troubleTitle(a), title);
     assert.match(await troubleSteps(a), step);
-    await shot(a, `android-${phone.via ?? (phone.keeps ? 'late' : 'fine')}`);
+    await shot(a, `android-${phone.via ?? (phone.keeps ? 'late' : phone.there ? 'theirs' : 'apart')}`);
     await a.context.close();
   });
 }

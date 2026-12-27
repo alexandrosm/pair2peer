@@ -15,7 +15,7 @@ import { goesQuiet } from '../pairing/knock.js';
 import { deriveCreds, bytesToFp, parseSDP } from '../codec/sdp-codec-v3.js';
 import { describeFlags } from '../flags.js';
 import { findHub, searchOrder, LAB_HUB_FINGERPRINT, LAB_HUB_PORT } from '../net/find-hub.js';
-import { aboutDevice, describeDevice, needsNearbyDevices, sendsVia, tryNetwork } from '../net/trouble.js';
+import { aboutDevice, answers, describeDevice, homeNetworks, near, needsNearbyDevices, sendsVia, tryNetwork } from '../net/trouble.js';
 import { PARTS, partsHere } from '../parts/catalogue.js';
 import { findLight } from '../parts/drivers.js';
 
@@ -239,8 +239,11 @@ const SECTIONS = 9;            // how many checks there are, for the progress ba
 const SECTION_MS = 45000;
 const ASK_MS = 5000;           // for a question the browser should answer at once
 
-/** `onProgress(text, step, { done, total, until })`: `until` is when this check is given up, in performance.now() time. */
-export async function runReport({ flags = new Set(), onProgress = () => {} } = {}) {
+/**
+ * `onProgress(text, step, { done, total, until })`: `until` is when this check is given up, in performance.now() time.
+ * `missed`: the addresses of a device that we couldn't reach.
+ */
+export async function runReport({ flags = new Set(), missed = [], onProgress = () => {} } = {}) {
   const device = await aboutDevice();
   const lines = header(flags, device);
   const facts = {};
@@ -351,6 +354,10 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
       const { failed, over, ms } = tried[what];
       add('info', `Nobody there: ${what}`, `${failed.length} refused${over ? ', all done' : ''} after ${ms} ms${failed.length ? ` (${[...new Set(failed)].join(', ')})` : ''}`);
     }
+    const router = homeNetworks(ours).map(n => `${n}.1`)[0], other = near(ours, missed);
+    const [routerThere, otherThere] = kept ? [] : await Promise.all([router, other].map(a => (a ? answers(a) : null)));
+    if (typeof routerThere === 'boolean') add('info', `The router, ${router}`, routerThere ? 'answers' : 'doesn\'t answer, which some don\'t');
+    if (typeof otherThere === 'boolean') add('info', `The one that didn't connect, ${other}`, otherThere ? 'answers now. If pair2peer still can\'t reach it, its browser is blocked there' : 'doesn\'t answer: it\'s off, on another Wi-Fi, or the Wi-Fi keeps the two apart');
     if (kept !== false && needsNearbyDevices(device)) add('info', 'To allow it', `Settings → Apps → ${device.browser} → Permissions → Nearby devices`);
   });
 
