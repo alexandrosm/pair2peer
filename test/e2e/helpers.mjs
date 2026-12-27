@@ -62,7 +62,8 @@ export async function openApp(browser, url, { context: existing = null, as = nul
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto(url, { waitUntil: 'load' });
-  await page.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
+  // (Whoever opens a link may be connected by now, and then there is no code any more.)
+  await page.waitForFunction(() => window.pair2peer?.code?.length > 0 || window.pair2peer?.connected, { timeout: 15000 });
   return { page, context, requests, errors };
 }
 

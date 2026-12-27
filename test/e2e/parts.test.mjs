@@ -106,14 +106,20 @@ test('the camera: a live picture, its light, the other camera, a photo', async (
 
   // Taken over there, by the camera itself if it can, else from its video before that is squeezed through the air.
   // (The make-believe camera has photos no larger than its video, but tells them apart by the format.)
-  await b.page.evaluate(() => { HTMLAnchorElement.prototype.click = async function () { const image = await createImageBitmap(await (await fetch(this.href)).blob()); window.saved = `${this.download} ${image.width}x${image.height}`; }; });
+  await b.page.evaluate(() => { navigator.canShare = () => true; navigator.share = async ({ files: [file] }) => { window.shared = `${file.name} ${file.type}`; }; });
   await a.page.evaluate(() => { const { takePhoto } = ImageCapture.prototype; ImageCapture.prototype.takePhoto = function (how) { did.push(`photo ${JSON.stringify(how)}`); return takePhoto.call(this, how); }; });
   for (const [kind, before] of [['png', () => {}], ['jpg', () => { ImageCapture.prototype.takePhoto = () => Promise.reject(new DOMException('it would rather not', 'UnknownError')); }]]) {
     await a.page.evaluate(before);
     await b.page.waitForSelector('[aria-label="Take a photo"]:not([disabled])');
     await b.page.click('[aria-label="Take a photo"]');
-    await waitFor(b, () => window.saved);
-    assert.match(await b.page.evaluate(() => { const s = window.saved; window.saved = null; return s; }), new RegExp(`^photo-\\d{14}\\.${kind} 1280x720$`));
+    await waitFor(b, () => document.querySelector('.photo[open] img')?.naturalWidth);
+    const shown = await b.page.$eval('.photo', photo => { const img = photo.querySelector('img'), save = photo.querySelector('a'); return [save.download, save.href === img.src, img.naturalWidth, img.naturalHeight]; });
+    assert.match(shown[0], new RegExp(`^photo-\\d{14}\\.${kind}$`));
+    assert.deepEqual(shown.slice(1), [true, 1280, 720]);
+    await b.page.click('.photo .keys button');
+    assert.equal(await b.page.evaluate(() => window.shared), `${shown[0]} image/${kind === 'jpg' ? 'jpeg' : kind}`);
+    if (kind === 'png') await b.page.click('[aria-label="Back to the camera"]'); else await b.page.keyboard.press('Escape');   // like the phone's Back button
+    await waitFor(b, () => !document.querySelector('.photo') && document.querySelector('.app-camera'));
   }
   assert.equal((await did(a)).at(-1), 'photo {"imageWidth":1920,"imageHeight":1080}', 'as large as that camera can');
 
