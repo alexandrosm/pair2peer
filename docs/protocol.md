@@ -376,8 +376,9 @@ Chrome and Safari stopped calling after 15 seconds, so a reply had to come back 
 *Can't scan?* has a choice, *They're somewhere else*, and after a failure on different networks there is *Try over the
 internet*. From then on, until the page is closed, connections ask Google's STUN server where they are seen from. The offer then
 has one more address (srflx), and the reply comes back as above. When it arrives, both have called the other one's address, so
-both routers let them in. That fails where a router or a mobile network uses another port for every address it sends to. Then
-it takes a relay.
+both routers let them in. That fails where a router or a mobile network uses another port for every address it sends to.
+But many of those have IPv6, which knows no such routers. So the code then names a device's IPv6 addresses as well (19 bytes
+each, two at most), and where both have one that is enough. Otherwise it takes a relay.
 
 Such devices are marked `far` in `members`, so that others in the group are introduced to them the same way.
 
@@ -442,8 +443,8 @@ of bytes. Every field is a prefix code; nothing is byte-aligned except the end.
 ### 2.1 What the encoder sends
 
 - UDP candidates only. TCP candidates (Chrome's `tcptype active` port 9 placeholders) add nothing.
-- IPv4 and mDNS candidates; IPv6 only on request (`includeIPv6`). A real IPv4 host candidate makes
-  any mDNS candidate redundant, so mDNS names (16 bytes each) are dropped when one exists.
+- IPv4 and mDNS candidates. IPv6 only in codes that are to work from outside (1.5): up to two global addresses, as srflx. A
+  real IPv4 host candidate makes any mDNS candidate redundant, so mDNS names (16 bytes each) are dropped when one exists.
 - Hosts first, then srflx, then relay.
 - Candidate policies: `all` (default), `lan` (hosts only), `none` (no candidates: valid only when the
   other side sends candidates and both are on one network; the peer then shows up as

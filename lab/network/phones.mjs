@@ -14,6 +14,7 @@
 // find each other without a scan (src/pairing/meet.js). KILL=5: the same, but its browser is killed
 // without a goodbye, and started again 2 seconds later.
 //
+import dgram from 'node:dgram';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -21,6 +22,7 @@ import { execSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { enter, hears } from '../../test/e2e/helpers.mjs';
+import { build, parse } from '../relay/turn.mjs';
 
 const here = fileURLToPath(import.meta.url);
 const PORT = 8123;
@@ -29,6 +31,18 @@ if (process.argv[2] === 'serve') {   // inside a phone: the app on its own local
   const dir = process.argv[3], types = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', png: 'image/png' };
   http.createServer((q, r) => { let f = path.join(dir, new URL(q.url, 'http://x').pathname.replace(/^\/pair2peer/, '')); if (f.endsWith('/')) f += 'index.html';
     if (!fs.existsSync(f)) return r.writeHead(404).end(); r.writeHead(200, { 'Content-Type': types[f.split('.').pop()] ?? 'text/plain' }); fs.createReadStream(f).pipe(r); }).listen(PORT, '127.0.0.1');
+} else if (process.argv[2] === 'stun6') {   // out there: tells those who ask by IPv6 what their address is, on port 3478
+  const main = dgram.createSocket('udp6');
+  main.on('message', (msg, { address, port }) => {
+    const m = parse(msg);
+    if (m?.method !== 0x001) return;
+    const [front, back = []] = address.split('::').map(half => (half ? half.split(':') : [])), groups = [...front, ...Array(8 - front.length - back.length).fill('0'), ...back];
+    const said = Buffer.concat([Buffer.from([0, 2, 0, 0]), Buffer.from(groups.map(g => g.padStart(4, '0')).join(''), 'hex')]), mask = Buffer.concat([Buffer.from('2112a442', 'hex'), m.id]);
+    said.writeUInt16BE(port ^ 0x2112, 2);
+    for (let i = 0; i < 16; i++) said[4 + i] ^= mask[i];
+    main.send(build(0x101, m.id, [[0x0020, said]]), port, address);
+  });
+  main.bind(3478, process.argv[3]);
 } else {
   const sh = c => execSync(c, { stdio: ['ignore', 'pipe', 'pipe'], shell: '/bin/bash' }).toString();
   const chrome = process.env.CHROME_PATH || '/usr/bin/google-chrome';
@@ -49,6 +63,11 @@ ip -n cell link add wan0 type veth peer name eth1 netns net; ip -n cell addr add
   const atHome = n => away(n).replaceAll('10.91.7.1/30', '192.168.1.1/24').replaceAll('10.91.7.2/30', '192.168.1.31/24').replaceAll('10.91.7.1', '192.168.1.1').replaceAll('rmnet0', 'wlan0').replaceAll('rmnet1', 'br0').replace(' --random', '');
   // Both routers know the way to each other, and like real ones they drop what nobody inside has asked for.
   const internet = 'ip -n ap route add default via 203.0.113.2; ip netns exec net sysctl -qw net.ipv4.ip_forward=1; for n in ap cell; do ip netns exec $n iptables -A INPUT -i wan0 -m conntrack --ctstate NEW -j DROP 2>/dev/null || true; done';
+  // All the way with IPv6 as well: no router changes an address there, but they let in only what answers someone inside.
+  const all6 = `for n in pa pb ap cell net; do ip netns exec $n sysctl -qw net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.default.disable_ipv6=0 net.ipv6.conf.all.forwarding=$([ $n = pa -o $n = pb ] && echo 0 || echo 1); done
+add6() { ip -n $1 addr add $2/64 dev $3 nodad; }; add6 ap 2001:db8:a::1 br0; add6 pa 2001:db8:a::20 wlan0; add6 ap 2001:db8:f1::1 wan0; add6 net 2001:db8:f1::2 eth0; add6 net 2001:db8:f2::2 eth1; add6 cell 2001:db8:f2::1 wan0; add6 cell 2001:db8:b::1 rmnet1; add6 pb 2001:db8:b::2 rmnet0
+ip -n pa route add default via 2001:db8:a::1; ip -n pb route add default via 2001:db8:b::1; ip -n ap route add default via 2001:db8:f1::2; ip -n cell route add default via 2001:db8:f2::2; ip -n net route add 2001:db8:a::/64 via 2001:db8:f1::1; ip -n net route add 2001:db8:b::/64 via 2001:db8:f2::1
+for n in ap cell; do for chain in INPUT FORWARD; do ip netns exec $n ip6tables -A $chain -i wan0 -p udp -m conntrack --ctstate NEW -j DROP; done; done`;
   const apart = 'ip netns exec ap bridge link set dev vpa isolated on; ip netns exec ap bridge link set dev vpb isolated on', together = apart.replaceAll(' on', ' off');
   const elsewhere = n => `ip -n ${n} route del 192.168.1.0/24 dev wlan0; ip -n ${n} route replace default dev rmnet0; ip -n ${n} route add 192.168.1.0/24 dev rmnet0`;
   const lossy = p => ['pa', 'pb'].map(n => `ip netns exec ${n} iptables -A INPUT -i wlan0 -m statistic --mode random --probability ${p} -j DROP`).join('; ');
@@ -104,6 +123,7 @@ ip -n cell link add wan0 type veth peer name eth1 netns net; ip -n cell addr add
     'link to someone on mobile data': { links: true, net: `${away('pb')}; ${internet}` },
     'link to someone in another home, whose router picks ports at random': { links: true, net: `${atHome('pb').replace('-j MASQUERADE', '-j MASQUERADE --random')}; ${internet}` },
     'link to someone on the same Wi-Fi after all': { links: true, net: internet },
+    'link to someone on mobile data, both with IPv6': { links: true, v6: true, net: `${away('pb')}; ${internet}; ${all6}` },
     'link to someone on mobile data, with a relay': { links: true, relay: ['pa'], net: `${away('pb')}; ${internet}` },
   };
   const SETUP = `for n in pa pb ap net cell; do ip netns del $n 2>/dev/null; done; set -e; for n in pa pb ap; do ip netns add $n; ip -n $n link set lo up; done
@@ -126,6 +146,7 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
     sh(SETUP); try { if (s.net) sh(s.net); } catch (e) { console.log(`skip ${name}: this machine can't simulate it (${String(e.stderr).trim().split('\n')[0]})`); continue; }
     const servers = ['pa', 'pb'].map(n => spawn('ip', ['netns', 'exec', n, process.execPath, here, 'serve', path.resolve(process.env.DIST || 'dist')], { stdio: 'ignore' }));
     if ((s.relay || s.links) && !s.gone) servers.push(relayServer());
+    if (s.v6) servers.push(spawn('ip', ['netns', 'exec', 'net', process.execPath, here, 'stun6', '2001:db8:f1::2'], { stdio: 'ignore' }));
     await sleep(500);
     const browsers = [], profiles = fs.mkdtempSync('/tmp/phones-');
     try {
@@ -141,8 +162,8 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
         const p = await b.newPage(); p.log = [];
         if (s.as) await s.as(p);
         if (s.links) await p.evaluateOnNewDocument(stun => {
-          window.RTCPeerConnection = class extends RTCPeerConnection { constructor(c) { super({ ...c, iceServers: (c?.iceServers ?? []).map(o => ({ ...o, urls: [o.urls].flat().map(u => u.replace(/^stun:stun\.l\.google\.com:\d+$/, stun)) })) }); } };
-        }, 'stun:203.0.113.2:3478');
+          window.RTCPeerConnection = class extends RTCPeerConnection { constructor(c) { super({ ...c, iceServers: (c?.iceServers ?? []).map(o => ({ ...o, urls: [o.urls].flat().flatMap(u => (/^stun:stun\.l\.google\.com:\d+$/.test(u) ? stun : u)) })) }); } };
+        }, ['stun:203.0.113.2:3478', ...(s.v6 ? ['stun:[2001:db8:f1::2]:3478'] : [])]);
         if (s.relay?.includes(n)) await p.evaluateOnNewDocument(relay => { localStorage['pair2peer.settings'] ??= JSON.stringify({ relay }); }, RELAY);
         // Fetching something from the Wi-Fi makes Chrome ask, and then Android. They choose Allow.
         if (s.asks) {

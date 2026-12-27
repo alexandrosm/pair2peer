@@ -78,7 +78,7 @@ test('relay: which way a connection goes', () => {
 });
 
 test('relay: over the internet, or on a network that both are on', () => {
-  const stats = (local, remote, address) => new Map([['P', { type: 'candidate-pair', selected: true, localCandidateId: 'L', remoteCandidateId: 'R' }], ['L', { candidateType: local, address: '192.168.1.20' }], ['R', { candidateType: remote, address }]]);
+  const stats = (local, remote, address, ours = '192.168.1.20') => new Map([['P', { type: 'candidate-pair', selected: true, localCandidateId: 'L', remoteCandidateId: 'R' }], ['L', { candidateType: local, address: ours }], ['R', { candidateType: remote, address }]]);
   for (const [local, remote, address, is] of [
     ['host', 'host', '192.168.1.31', false], ['host', 'host', 'a1b2.local', false], ['host', 'prflx', '192.168.1.31', false],
     ['host', 'srflx', '203.0.113.7', true], ['srflx', 'host', '192.168.1.31', true], ['host', 'relay', '203.0.113.7', true], ['host', 'prflx', '203.0.113.7', true],
@@ -87,6 +87,9 @@ test('relay: over the internet, or on a network that both are on', () => {
   assert.equal(abroad(stats('host', 'prflx'), true), true, 'hidden, and the code would have worked from anywhere');
   assert.equal(abroad(stats('host', 'host', '192.168.1.31'), true), false);
   assert.equal(abroad(new Map()), null);
+  // A code that is to work from outside names an IPv6 address like one that a server has told.
+  assert.equal(abroad(stats('host', 'srflx', '2001:db8:a::31', '2001:db8:a:0:9c1:22ff:fe33:4455')), false, 'the same home');
+  assert.equal(abroad(stats('host', 'srflx', '2001:db8:b::31', '2001:db8:a::20')), true);
 });
 
 test('relay: over the internet, for those who have set up nothing', () => {

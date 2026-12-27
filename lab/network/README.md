@@ -87,6 +87,7 @@ only have a STUN server. The routers forget a way in after 30 to 120 seconds wit
 |---|---|---|---|
 | in another home | connected within 0.2 s | 0.2 s | never |
 | on mobile data, where the router uses a random port for every address | never, and says so | never | never |
+| the same, both with IPv6 (on a machine of GitHub's) | 0.3 s | | |
 | the same, with a relay | 0.4 s | 0.2 s | never |
 | on the same Wi-Fi after all | 0.1 s | | |
 

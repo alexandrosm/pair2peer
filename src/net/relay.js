@@ -10,7 +10,7 @@
 //   Both are behind the same router. Then their address out there is the same, so we name our own (letIn).
 //   Both use the same relay. Then it's the relay's own address, and we name that.
 
-import { candidateLine } from '../codec/sdp-codec-v3.js';
+import { candidateLine, ipv6ToBig } from '../codec/sdp-codec-v3.js';
 import { PUBLIC_STUN } from '../settings.js';
 import { classifyAddress } from './diagnostics.js';
 
@@ -90,6 +90,7 @@ function endsOf(stats) {
   const pair = (used && stats.get(used)) ?? all.find(s => s.type === 'candidate-pair' && (s.selected || (s.nominated && s.state === 'succeeded')));
   return pair ? [pair.localCandidateId, pair.remoteCandidateId].map(id => stats.get(id) ?? {}) : null;
 }
+const sameHomeV6 = (...addresses) => new Set(addresses.map(a => (ipv6ToBig(a) ?? 0n) >> 64n)).size === 1;
 /** Does this connection go through a relay? Null if it isn't up yet. */
 export const relayed = stats => endsOf(stats)?.some(end => end.candidateType === 'relay') ?? null;
 /**
@@ -99,7 +100,9 @@ export const relayed = stats => endsOf(stats)?.some(end => end.candidateType ===
 export function abroad(stats, maybe = false) {
   const ends = endsOf(stats);
   if (!ends) return null;
-  const [, { candidateType, address }] = ends;
+  const [{ address: ours }, { candidateType, address }] = ends;
+  // With IPv6 the addresses are the same from outside as at home. But those of one home begin alike.
+  if ([ours, address].every(a => a?.includes(':')) && sameHomeV6(ours, address)) return false;
   return ends.some(end => ['srflx', 'relay'].includes(end.candidateType)) || (candidateType === 'prflx' && (address ? classifyAddress(address) === 'public' : maybe));
 }
 

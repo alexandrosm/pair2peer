@@ -173,7 +173,8 @@ function writeAddr(w, addr) {
   }
 }
 
-function ipv6ToBig(raw) {
+/** An IPv6 address as a number, or null if it isn't one. */
+export function ipv6ToBig(raw) {
   if (typeof raw !== 'string' || !raw.includes(':')) return null;
   const a = raw.split('%')[0];   // strip optional zone index (e.g. fe80::1%eth0)
   const parts = a.split('::');

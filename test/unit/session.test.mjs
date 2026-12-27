@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { encodeSDP, encodeInfo, decode, parseSDP, toSDP, deriveCreds, bytesToFp } from '../../src/codec/sdp-codec-v3.js';
-import { PairingSession, setLocalDerived, expectedReply } from '../../src/pairing/session.js';
+import { PairingSession, setLocalDerived, expectedReply, placesToCall } from '../../src/pairing/session.js';
 
 const golden = JSON.parse(readFileSync(new URL('../fixtures/v3-golden.json', import.meta.url), 'utf8')).vectors;
 const sdpOf = name => golden.find(v => v.name.startsWith(name)).sdp;
@@ -176,4 +176,14 @@ test('a new address found while the offer is on screen updates the code, keeping
     found('a=candidate:3 1 udp 2122260223 10.0.0.6 40001 typ host generation 0');
     assert.equal(codes.length, 2);
   });
+});
+
+test('where to call us: IPv6 only for someone who may be anywhere, and then as an address seen from outside', () => {
+  const at = (kind, addr, port) => ({ kind, addr, port });
+  const wifi = at('host', '192.168.1.20', 50000), out = at('srflx', '203.0.113.7', 50000), relay = at('relay', '198.51.100.7', 60000);
+  const v6 = [at('host', 'fe80::1', 50001), at('host', 'fd12:3456::20', 50002), at('host', '2001:db8:a::20', 50003), at('srflx', '2001:db8:a::20', 50003), at('host', '2a01:79c::5', 50004), at('host', '2600:1:2::9', 50005)];
+  assert.deepEqual(placesToCall([wifi, ...v6], false), [wifi]);
+  assert.deepEqual(placesToCall([wifi, v6[2]], true), [wifi], 'no server has answered yet');
+  assert.deepEqual(placesToCall([wifi, ...v6, out, relay], true), [wifi, out, relay, at('srflx', '2001:db8:a::20', 50003), at('srflx', '2a01:79c::5', 50004)], 'two at most, each once');
+  assert.deepEqual(placesToCall([at('relay', '2001:db8:f::1', 60000), wifi], true), [wifi]);
 });

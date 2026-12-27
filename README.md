@@ -67,7 +67,8 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
   change to a direct connection as soon as there is one ([protocol
   1.5](docs/protocol.md#15-through-a-relay-and-over-the-internet)). From afar it takes a link there and one back.
 - Someone in another home can be reached with nothing set up: *Can't scan? → They're somewhere else* makes a link that works
-  from there. Google's STUN server then tells each device its own address, and they connect directly.
+  from there. Google's STUN server then tells each device its own address, and they connect directly. On mobile data that
+  mostly takes IPv6 on both sides.
 - With no internet at all, a computer can hand the app to phones: `npm run serve`.
 - The connection is encrypted with DTLS, keyed to the fingerprints exchanged in the codes. Both
   screens show a check code derived from those fingerprints.
@@ -76,7 +77,7 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 
 Limits, for now:
 
-- **Same network**, or two ordinary homes, unless you have a relay. Many mobile networks let nobody in, and guest Wi-Fi and other networks with client isolation keep devices apart.
+- **Same network**, or two ordinary homes, unless you have a relay. Many mobile networks let nobody in without IPv6, and guest Wi-Fi and other networks with client isolation keep devices apart.
   *Settings → Relay* takes the address, name and password of any TURN server, such as your own coturn or one from a provider.
   *Allow pairing across networks* adds Google's public STUN server, which sometimes
   connects devices on different networks (it learns their public IP addresses).
