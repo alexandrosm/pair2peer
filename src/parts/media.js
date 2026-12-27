@@ -134,3 +134,10 @@ export function makeVideo() {
   video.addEventListener('playing', () => { video.controls = false; });
   return video;
 }
+
+/** What a video shows right now, as a JPEG. */
+export function still(video) {
+  const canvas = Object.assign(document.createElement('canvas'), { width: video.videoWidth, height: video.videoHeight });
+  canvas.getContext('2d').drawImage(video, 0, 0);
+  return new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.92));
+}

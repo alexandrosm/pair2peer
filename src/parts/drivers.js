@@ -14,7 +14,7 @@
 //   stop()
 
 import { Scanner } from '../qr/scanner.js';
-import { makeVideo } from './media.js';
+import { makeVideo, still } from './media.js';
 import { beHeard, openMicrophone, playStream, ring, wakeSound } from './sound.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -59,9 +59,7 @@ async function takePhoto(track, view) {
     const taker = new ImageCapture(track), { imageWidth, imageHeight } = await taker.getPhotoCapabilities();
     return await Promise.race([taker.takePhoto({ imageWidth: imageWidth.max, imageHeight: imageHeight.max }), sleep(PHOTO_MS).then(() => { throw problem('TimeoutError', 'no photo'); })]);
   } catch (err) { console.log('A photo from the video, because:', err?.name, err?.message); }
-  const still = Object.assign(document.createElement('canvas'), { width: view.videoWidth, height: view.videoHeight });
-  still.getContext('2d').drawImage(view, 0, 0);
-  return new Promise(done => still.toBlob(done, 'image/jpeg', 0.92));
+  return still(view);
 }
 
 async function camera({ data, hand, replace }) {
