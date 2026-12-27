@@ -346,7 +346,18 @@ export function getReady() {
 }
 
 /** The drivers for these parts. `reader`: a function that resolves to a QRReader. */
-export function makeDrivers(parts, { reader }) {
-  const all = { camera, microphone, speaker, screen, flashlight, vibration, motion, location, scanner, nfc };
-  return Object.fromEntries(parts.map(part => [part, io => all[part](io, { reader })]));
+// ---------- the browser itself ----------
+
+async function report({ data, hand }, { test }) {
+  test(data).then(async text => { if (!text || !await hand(new Blob([text]), { report: true })) data({ report: false }); }, () => data({ report: false }));
+  return { stop() {} };
+}
+
+/**
+ * `reader`: for QR codes, see ../qr/scanner.js. `test(onStep)`: test this phone, and resolve to the report, or to null if
+ * somebody here stopped it. onStep gets { step, done, total }.
+ */
+export function makeDrivers(parts, { reader, test }) {
+  const all = { camera, microphone, speaker, screen, flashlight, vibration, motion, location, scanner, nfc, report };
+  return Object.fromEntries(parts.map(part => [part, io => all[part](io, { reader, test })]));
 }

@@ -485,3 +485,36 @@ test('the other side hears why nothing happens', async () => {
   await waitFor(b, () => [...document.querySelectorAll('#app-body .notice')].every(n => n.hidden));
   await leave(a, b);
 });
+
+test('the report of the other phone comes along with ours, once someone allows it there', async () => {
+  const [a, b] = await pair();
+  await a.page.evaluate(() => console.warn('a clue on the other phone'));
+  const others = () => text(b, '#report-others');
+  await b.page.click('#open-settings');
+  await b.page.click('#open-report');
+  await a.page.waitForSelector('#lend[open]');
+  assert.equal(await text(a, '#lend-title'), 'Let the Samsung phone have this phone\'s test report?');
+  assert.match(await others(), /^Pixel 9: someone has to allow it there/);
+  await a.page.click('#lend-no');
+  await waitFor(b, () => /they said “Not now” there/.test(document.querySelector('#report-others').textContent));
+  assert.match(await b.page.evaluate(() => pair2peer.report.text), /= Pixel 9 =+\s+No report: they said “Not now” there/);
+
+  await b.page.click('#report-others button');
+  await a.allow();
+  await waitFor(b, () => /testing itself, step \d of 9/.test(document.querySelector('#report-others').textContent), null, 20000);
+  assert.equal(await a.page.$eval('#view-report', el => el.hidden), false, 'whoever holds it sees what it does');
+  assert.match(await text(a, '#lending'), /The Samsung phone gets this phone's test report/);
+  await waitFor(b, () => /its report is in here, too/.test(document.querySelector('#report-others').textContent), null, 90000);
+  await waitFor(b, () => pair2peer.report.done, null, 60000);
+  const [ours, theirs] = (await b.page.evaluate(() => pair2peer.report.text)).split('========== Pixel 9 ==========');
+  assert.match(ours, /^pair2peer browser report[\s\S]*ok {3}Connection to itself[\s\S]*What happened before the test/);
+  assert.match(theirs, /^\s+pair2peer browser report[\s\S]*ok {3}Connection to itself[\s\S]*What happened before the test[\s\S]*a clue on the other phone/);
+  assert.match(await text(b, '#report-status'), /Copy or share it all at once/);
+
+  // Both are where they were, and still connected.
+  await waitFor(a, () => document.querySelector('#view-report').hidden && !document.querySelector('#view-connected').hidden && document.querySelector('#lending').hidden);
+  await b.page.click('#report-back');
+  await waitFor(b, () => !document.querySelector('#view-connected').hidden && document.querySelector('#report-others').hidden);
+  assert.deepEqual([await a.page.evaluate(() => pair2peer.connected), await b.page.evaluate(() => pair2peer.connected)], [true, true]);
+  await leave(a, b);
+});

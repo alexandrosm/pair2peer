@@ -29,7 +29,7 @@ export function mountLending({ bar, sheet, here }) {
       return new Promise(resolve => {
         const yes = $('lend-yes'), no = $('lend-no'), all = $('lend-all');
         $('lend-icon').replaceChildren(icon(part, 32));
-        $('lend-title').textContent = `Let the ${link.name} use ${thing(part)}?`;
+        $('lend-title').textContent = `Let the ${link.name} ${PARTS[part].get ? 'have' : 'use'} ${thing(part)}?`;
         $('lend-means').textContent = mine(PARTS[part].means);
         all.checked = false;
         all.onchange = () => { $('lend-all-means').hidden = !all.checked; };
@@ -64,7 +64,7 @@ export function mountLending({ bar, sheet, here }) {
       for (const [what, node] of rows) if (![...lent, ...idle].includes(what)) { node.remove(); rows.delete(what); }
       for (const use of lent) {
         if (rows.has(use)) continue;
-        const node = row(use, use.part, `The ${use.link.name} uses ${thing(use.part)}`, () => use.end('stopped'));
+        const node = row(use, use.part, `The ${use.link.name} ${PARTS[use.part].get ? 'gets' : 'uses'} ${thing(use.part)}`, () => use.end('stopped'));
         if (use.driver.view) node.append(use.driver.view);
       }
       for (const link of idle) if (!rows.has(link)) row(link, 'open', `The ${link.name} may use everything here`, () => distrust(link.id)).classList.add('idle');

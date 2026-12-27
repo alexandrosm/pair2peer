@@ -26,6 +26,7 @@ import { mountChat } from './apps/chat.js';
 import { mountCanvas } from './apps/canvas.js';
 import { mountLauncher } from './apps/launcher.js';
 import { mountLending } from './apps/lending.js';
+import { askForReports } from './apps/reports.js';
 import { cleanParts, partsFound, partsHere } from './parts/catalogue.js';
 import { makeDrivers } from './parts/drivers.js';
 import { Uses } from './parts/uses.js';
@@ -542,7 +543,7 @@ const lending = mountLending({ bar: $('lending'), sheet: $('lend'), here: device
 const uses = new Uses({
   send,
   confirm: lending.confirm,
-  drivers: makeDrivers(ourParts, { reader: qrReader }),
+  drivers: makeDrivers(ourParts, { reader: qrReader, test: tell => reportFor(tell) }),
   media: link => ({ iceServers: iceServersFor(settings), addresses: link.session?.addresses ?? [] }),
 });
 uses.addEventListener('change', () => lending.show(uses, id => uses.distrust(id)));
@@ -891,11 +892,18 @@ $('experiments').hidden = !Object.keys(EXPERIMENTS).length;
 
 // ---------- the report (Settings, or ?test) ----------
 
-const report = { done: false, text: '' };
+// `own`: about this phone. `text`: that and what the others sent.
+const report = { done: false, own: '', text: '' };
+let others = null;       // whom we've asked for their reports, see apps/reports.js
+let making = null;       // the test that's running, or was the last one: a promise of `own`, or of null if someone left it
 const reportStatus = (text, tone = 'info') => { $('report-status').textContent = text; $('report-status').dataset.tone = tone; };
 // What there is so far, ready to copy at any time: a check that never ends must not keep the rest from you.
 const showReport = text => {
-  report.text = `${text}${report.done ? '' : '\n\n(The test was still running.)'}${before ? `\n\nWhat happened before the test\n${before}` : ''}`;
+  report.own = `${text}${report.done ? '' : '\n\n(The test was still running.)'}${before ? `\n\nWhat happened before the test\n${before}` : ''}`;
+  showReports();
+};
+const showReports = () => {
+  report.text = report.own + (others?.text ?? '');
   $('report-text').textContent = report.text;
 };
 
@@ -904,27 +912,46 @@ let before = '';
 /** Where the last device was that we couldn't reach. */
 const missed = () => { try { return JSON.parse([...before.matchAll(/ Why it failed: (\{.*\})$/gm)].at(-1)[1]).theirs; } catch { return []; } };
 
-function openReport() {
+// `alone`: another phone wants this report, so there's no need to ask anyone for theirs.
+function openReport({ alone = false } = {}) {
   before = logAsText();
   testing = true;
+  others?.stop();
+  others = null;
   for (const id of ['settings', 'trouble', 'no-camera']) $(id).close();
   generation++;   // in case pairing was still starting. It would get in the way of the test, and is over
   session?.close();
   session = null;
   scanner?.stop();
   showView();
-  return startReport().catch(err => {
+  making = startReport().catch(err => {
     console.error('Report failed:', err);
     clearInterval(reportTimer);
     $('report-wait').hidden = true;
     reportStatus(`The test stopped: ${err?.message || err}`, 'error');
     $('report-again').disabled = false;
+    return null;
   });
+  if (!alone && connected()) others = askForReports({ uses, links: () => group.links.filter(l => !l.hub), list: $('report-others'), onChange() { showReports(); if (report.done) tellDone(); } });
+  return making;
+}
+
+// Another phone wants our report, and someone here has allowed it. They see the test, and then what was there before.
+let toldSteps = null;
+async function reportFor(tell) {
+  if (testing) return report.done ? report.own : making;
+  toldSteps = tell;
+  const own = await openReport({ alone: true });
+  toldSteps = null;
+  if (own !== null) closeReport();
+  return own;
 }
 
 function closeReport() {
   if (testMode) return void location.assign('./');
   reportRun++;
+  others?.stop();
+  others = null;
   clearInterval(reportTimer);
   testing = false;
   adding = false;
@@ -941,6 +968,7 @@ function showProgress(step, { done, total, until }) {
   $('report-progress').max = total;
   $('report-progress').value = done;
   if (done < total) reportStatus(`Step ${done + 1} of ${total}: ${step}…`);
+  toldSteps?.({ done, total });
   const since = performance.now();
   clearInterval(reportTimer);
   $('report-wait').hidden = true;
@@ -969,14 +997,19 @@ async function startReport() {
     showReport(text);
     showProgress(step, progress);
   } });
-  if (run !== reportRun) return;
+  if (run !== reportRun) return null;
   report.done = true;
   showReport(result.text);
+  const took = ((performance.now() - t0) / 1000).toFixed(1);
   // The next report shows what this one found.
   console.log(`Test done, ${result.failures} failed:`, result.text.split('\n').filter(l => /^ +(no|FAIL) /.test(l)).map(l => l.trim()).join('; ') || 'everything works');
-  reportStatus(`Done in ${((performance.now() - t0) / 1000).toFixed(1)} s. Copy or share the report.`, result.failures ? 'warn' : 'ok');
+  tellDone = () => reportStatus(others?.waiting ? 'This phone is done. Wait for the other one, or copy what there is.'
+    : others?.count ? 'Done. Copy or share it all at once.' : `Done in ${took} s. Copy or share the report.`, result.failures ? 'warn' : 'ok');
+  tellDone();
   $('report-again').disabled = false;
+  return report.own;
 }
+let tellDone = () => {};
 
 async function searchHub() {
   const address = $('report-hub-address').value.trim();
