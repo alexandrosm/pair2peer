@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { android17, startServer, launchBrowser, openApp, sleep, BROWSERS, DIST } from './helpers.mjs';
 import { decode, encodeInfo, offerId } from '../../src/codec/sdp-codec-v3.js';
+import { codeToLink } from '../../src/codec/link.js';
 
 const PAIRS = [['chrome', 'chrome'], ['iphone', 'chrome'], ['iphone', 'iphone'], ['strict', 'strict'], ['strict', 'chrome']];
 const openPair = ([x, y], bothScan = true) => Promise.all([x, y].map(b => openApp(browser, server.url, { as: BROWSERS[b], bothScan })));
@@ -398,6 +399,24 @@ test('refused, it says where the setting is, and notices when that has changed',
   await shot(a, 'android-refused');
   await a.page.evaluate(() => { window.android.keeps = false; });
   await troubleOpen(a, false, 8000);
+  await a.context.close();
+});
+
+// They point the camera app at the code, and open the link. The page hasn't had the camera yet, so Chrome hides our
+// addresses from it, and with them all that could tell whether Android lets it onto the Wi-Fi.
+test('on Android 17, someone who came by a link is asked once the other phone doesn\'t react', async () => {
+  const offer = encodeInfo({ type: 'offer', ufrag: 'abcd', pwd: 'abcdefghijklmnopqrstuvwx', fpAlg: 'sha-256', fp: stranger, cands: [{ kind: 'host', addr: '192.168.77.105', port: 40000 }] }, 'offer');
+  const a = await openApp(browser, codeToLink(offer, server.url), { as: android17({ keeps: true }) });
+  await a.page.waitForFunction(() => pair2peer.phase === 'answered', { timeout: 10000 });
+  assert.equal(await a.page.$eval('#trouble', el => el.open), false, 'it may work, so there is no need to ask yet');
+  await troubleOpen(a, true, 10000);
+  assert.equal(await troubleTitle(a), 'Let Chrome reach the other phone');
+  await a.page.click('#trouble-allow');
+  await troubleOpen(a, false);
+  assert.equal(await a.page.evaluate(() => window.android.asked), 1);
+  await a.page.waitForFunction(() => pair2peer.phase === 'answered', { timeout: 10000 });   // the link still counts
+  await sleep(5000);
+  assert.equal(await a.page.$eval('#trouble', el => el.open), false, 'once is enough');
   await a.context.close();
 });
 

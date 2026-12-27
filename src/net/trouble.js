@@ -87,7 +87,7 @@ export function homeNetworks(addresses) {
 }
 
 const TRIES = 3;
-const AT_ONCE_MS = 1200;
+const AT_ONCE_MS = 1200, SOON_MS = 500;
 
 // Name these as STUN or TURN servers, so that the browser contacts them. That's something a page can do without
 // anyone being asked or shown anything. Resolves to what it says about it, soon if there's nothing more to come.
@@ -119,6 +119,13 @@ function nobodys(networks, known) {
   return networks.flatMap(n => [...hosts].map(host => `${n}.${host}`)).filter(a => !known.includes(a));
 }
 
+// The same by fetching, for pages that may use the local network. (Others would make the browser ask.)
+async function fetchRefused(addresses) {
+  const refused = await Promise.all(addresses.map(a => fetch(`http://${a}/`, { mode: 'no-cors', targetAddressSpace: 'local', cache: 'no-store', signal: AbortSignal.timeout(SOON_MS) })
+    .then(() => false, err => err.name !== 'TimeoutError')));
+  return refused.every(Boolean);
+}
+
 /**
  * Does this device let the browser onto the local network? Android 17 may not, and then it refuses at once
  * whatever we try:
@@ -129,6 +136,8 @@ function nobodys(networks, known) {
  *                refuse as well, but hardly at several of them. On several networks at once, it tries all of
  *                them on each, and it isn't over until all have failed. Without camera permission it says nothing.
  *
+ * Ours are hidden as long as nobody has allowed the camera. Then neither says anything, and only fetching does.
+ *
  * `ours` and `theirs`: addresses in the two codes. Theirs count only if ours are hidden. Resolves to
  * { refused, sending, connecting }, or null if we don't know where to try, or this isn't Chrome.
  */
@@ -136,6 +145,7 @@ export async function tryNetwork(ours, theirs = []) {
   const visible = ours.some(isV4), networks = homeNetworks(visible ? ours : theirs);
   if (!networks.length || !/Chrom(e|ium)\//.test(navigator.userAgent)) return null;
   const nobody = nobodys(networks, ours);
+  const fetching = !visible && /Android/.test(navigator.userAgent) && await localNetworkPermission() === 'granted' ? await fetchRefused(nobody) : null;
   const [sending, connecting] = await Promise.all([
     contact(nobody.map(a => `stun:${a}:3478`)),
     contact(nobody.map(door), 'relay'),
@@ -144,7 +154,7 @@ export async function tryNetwork(ours, theirs = []) {
   // On mobile data, it's someone else out there who refuses.
   const refused = (sendsVia() !== 'cellular' && connecting.over && connecting.failed.length === nobody.length)
     || (closed(sending) && !closed(await contact(['stun:127.0.0.1:3478'])));
-  return { refused: refused || (visible ? false : null), sending, connecting };
+  return { refused: refused || (visible ? false : fetching), sending, connecting };
 }
 
 /** The same in one word: true if it doesn't let us, false if it does, null if there's no telling. */

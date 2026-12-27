@@ -277,6 +277,7 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
     if (!useCamera && navigator.mediaDevices?.getUserMedia) turnOnCamera();
     showPhase();
   });
+  s.addEventListener('silence', e => { if (s === session) askToReach(s, e.detail.code, true).catch(err => console.warn('Could not tell whether we may reach others:', err)); });
   s.addEventListener('slow', () => {
     if (s !== session) return;
     setStatus('Still connecting… Both devices need to be on the same network; guest Wi-Fi often keeps devices apart.', 'warn', 10000);
@@ -496,17 +497,18 @@ $('trouble').addEventListener('close', () => {
 $('trouble-test').addEventListener('click', () => openReport());
 
 // Android 17 keeps browsers off the Wi-Fi until someone allows it, and until then all scanning is in vain.
-// So look into that as soon as we have a code to show, once. `link`: the code that a link brought.
+// So look into that as soon as we have a code to show, once. `link`: the code that a link brought. Before anyone has
+// allowed the camera there's no telling. But if `silent`, the other phone doesn't react to us, that's the likely reason.
 let lookedInto = false;
-async function askToReach(s, link) {
+async function askToReach(s, link, silent = false) {
   const device = await aboutDevice();
   if (lookedInto || !needsNearbyDevices(device)) return;
   const [ours, theirs] = [s.code, link].map(code => (code ? decode(code).cands.map(c => c.addr) : []));
   const kept = await keptOff(ours, theirs);
   console.log(`Android ${kept ? 'keeps us off' : kept === false ? 'lets us onto' : 'may or may not let us onto'} the Wi-Fi`);
-  if (kept === null || s !== session || $('trouble').open) return;
+  if ((kept === null && !silent) || s !== session || $('trouble').open) return;
   lookedInto = true;
-  if (kept) showTrouble({ kind: 'android', early: true, kept, ours, theirs, link, device, permission: await localNetworkPermission() });
+  if (kept !== false) showTrouble({ kind: 'android', early: true, kept, ours, theirs, link, device, permission: await localNetworkPermission() });
 }
 
 // They may also allow it in Android's settings, and come back. Look less and less often, but at once when they do.

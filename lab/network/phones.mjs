@@ -66,6 +66,7 @@ if (process.argv[2] === 'serve') {   // inside a phone: the app on its own local
     'Android 17 asks, mobile data on, strays': { as: android(17), asks: true, net: `${mobile('pa', '21.255.18.240', true)}; ${mobile('pb', '33.113.186.186', true)}; ${offline('pa')}; ${offline('pb')}` },
     // It has allowed the camera before. Without that Chrome can only tell where there is IPv6, which this may not have.
     'Android 17 asks the one that opened a link': { as: android(17), asks: true, link: true, camera: true, net: offline('pb') },
+    'Android 17 asks the one that opened a link, before it has allowed the camera': { as: android(17), asks: true, link: true, net: offline('pb') },
     'Android 17 has been allowed before': { as: android(17) },
     'Wi-Fi keeps phones apart': { net: 'ip netns exec ap bridge link set dev vpa isolated on; ip netns exec ap bridge link set dev vpb isolated on' },
     'mobile data on, and Wi-Fi that keeps phones apart': { net: `${mobile('pa', '21.255.18.240')}; ${mobile('pb', '33.113.186.186')}; ip netns exec ap bridge link set dev vpa isolated on; ip netns exec ap bridge link set dev vpb isolated on` },
@@ -113,7 +114,7 @@ i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netn
         return p;
       };
       const allowed = async p => {   // someone taps Continue, and what follows
-        if (!await p.waitForFunction(() => document.querySelector('#trouble').open, { timeout: 5000 }).catch(() => null)) return;
+        if (!await p.waitForFunction(() => document.querySelector('#trouble').open, { timeout: 8000 }).catch(() => null)) return;
         await p.click('#trouble-allow');
         await p.waitForFunction(() => !document.querySelector('#trouble').open && pair2peer.code?.length > 0, { timeout: 20000 });
       };

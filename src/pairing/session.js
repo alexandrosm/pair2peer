@@ -25,6 +25,7 @@
 //   knock  {}                someone we don't know has scanned our offer: scan their reply
 //   open   { channel, pc, early }   the data channel is open; early: messages that already arrived
 //   slow   {}                a reply was applied a while ago and there is still no connection
+//   silence { code }  we have sent our reply to this code by knocking, and nobody there reacts
 //   retry  { reason, failures }  an attempt failed before connecting; our offer is on screen again
 //   closed { reason }        an established connection ended
 
@@ -677,7 +678,11 @@ export class PairingSession extends EventTarget {
     const count = await knocker.knock(info, { ufrag, pwd, sha1, sdp }, bytesToFp(info.fp));
     if (count) {
       console.log(`Knocking from ${count} ports`);
-      setTimeout(() => { if (reply === this.#reply) console.log(`${knocker.answered} of the knocks were answered`); }, NOTE_AFTER_MS);
+      setTimeout(() => {
+        if (reply !== this.#reply) return;
+        console.log(`${knocker.answered} of the knocks were answered`);
+        if (!knocker.answered) this.#emit('silence', { code: reply.to });
+      }, NOTE_AFTER_MS);
       if (reply.call) setTimeout(() => { if (reply === this.#reply) reply.call(); }, CALL_AFTER_MS);   // they know who we are by now
     } else reply.knocks = false;
   }
