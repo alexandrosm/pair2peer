@@ -674,7 +674,7 @@ function onMessage(link, msg) {
   if (['knock-proof', 'meet'].includes(msg.type)) return;   // about how to connect, and we have
   if (uses.receive(link, msg)) return;
   if (chat.receive(msg, group.size > 1 ? link.name : null)) return launcher.news('chat');
-  if (board.receive(msg, answer => send(answer, link))) return;
+  if (board.receive(msg, answer => send(answer, link), link.id)) return;
   console.log('Ignoring message of type', msg.type);
 }
 

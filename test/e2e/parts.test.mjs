@@ -393,7 +393,7 @@ test('an iPhone wants a tap for its motion sensors, so someone is asked even if 
     await phone({ nfc: false })(page);
     await page.evaluateOnNewDocument(() => {
       let inTap = false, granted = false;
-      addEventListener('click', () => { inTap = true; setTimeout(() => { inTap = false; }, 50); }, true);
+      addEventListener('click', () => { inTap = true; setTimeout(() => { inTap = false; }); }, true);
       DeviceOrientationEvent.requestPermission = async () => {
         if (!granted && !inTap) throw new DOMException('Requesting device orientation access requires a user gesture to prompt', 'NotAllowedError');
         granted = true;

@@ -501,7 +501,8 @@ JSON object with a string `type`:
 | `members`, `signal` | | how a group forms (`src/group/group.js`) |
 | `use`, `use-…` | `id`, … | using each other's parts (5.3) |
 | `chat` | `text` | rendered as text, never HTML |
-| `add-stroke` | `stroke: { color: "#rrggbb", points: [{x, y}] }` | canvas coordinates are 400×300 whatever the screen size |
+| `stroke-part` | `number`, `color`, `points` | what someone has drawn since the last one, while they still draw; from 3.18 on |
+| `add-stroke` | `stroke: { color: "#rrggbb", points: [{x, y}] }`, `number` | a whole stroke. The canvas is 400 wide and 540 high whatever the screen size; 300 high before 3.18 |
 | `clear-canvas` | | |
 | `request-state` | | sent on open by the answerer; when two meet again, by whoever has no drawing |
 | `state-sync` | `state: { canvas: { strokes } }` | reply to `request-state` |

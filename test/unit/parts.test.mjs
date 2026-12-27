@@ -175,9 +175,10 @@ test('parts: whoever asks can take it back, and then the question goes away', as
   use.end();
   await settle();
   assert.ok(gone);
-  t.a.ask(t.toA, 'camera');
+  const again = t.a.ask(t.toA, 'camera');
   await settle();
   assert.equal(t.questions.length, 2, 'that wasn\'t a no');
+  again.end();
 
   // But not again and again, or whoever holds the phone could do nothing else.
   for (let i = 0; i < 20; i++) { t.a.ask(t.toA, 'camera').end(); await settle(); }

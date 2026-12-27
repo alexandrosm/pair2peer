@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Group, MAX_MEMBERS, toHex } from '../../src/group/group.js';
 import { believe } from '../../src/group/capabilities.js';
@@ -54,7 +54,13 @@ function fakeConnect(n) {
     return s;
   };
 }
-const member = (n, options = {}) => Object.assign(new Group({ fp: fpOf(n), connect: fakeConnect(n), ...options }), { fp: fpOf(n) });
+const everyone = [];
+after(() => everyone.forEach(g => g.leave()));   // or they go on trying for a minute
+const member = (n, options = {}) => {
+  const g = Object.assign(new Group({ fp: fpOf(n), connect: fakeConnect(n), ...options }), { fp: fpOf(n) });
+  everyone.push(g);
+  return g;
+};
 const linkedTo = g => g.links.map(l => l.fp[0]).sort();
 
 test('one scan links a newcomer to everyone, whoever has the larger fingerprint', async () => {

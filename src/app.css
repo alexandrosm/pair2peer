@@ -364,6 +364,7 @@ video.mirrored { transform: scaleX(-1); }
 }
 .msg.mine { align-self: flex-end; background: #2456e6; color: #fff; }
 .msg.theirs { align-self: flex-start; background: var(--panel-2); }
+.msg a { color: inherit; }
 .msg.note { align-self: center; background: none; color: var(--muted); font-size: .8rem; }
 
 .palette { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
@@ -377,9 +378,10 @@ video.mirrored { transform: scaleX(-1); }
 .palette #clear-canvas { margin-left: auto; }
 
 .board {
-  width: 100%;
-  aspect-ratio: 4 / 3;
+  width: min(100%, max(15rem, calc((100dvh - 150px) * 400 / 540)));
+  aspect-ratio: 400 / 540;
   display: block;
+  margin: 0 auto;
   background: #fff;
   border: 1px solid var(--line);
   border-radius: 12px;

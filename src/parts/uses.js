@@ -248,7 +248,7 @@ export class Uses extends EventTarget {
     if (this.#trusted.has(link.id) || this.#allowed.has(`${link.id} ${part}`)) {
       // The browser may want a tap for this one. Then someone has to be asked after all.
       const why = await this.#start(use);
-      if (why !== 'blocked') return why && refuse(why);
+      if (why !== 'blocked' || use.state === 'ended') return why && refuse(why);
     }
     let tried = this.#tried.get(link.id);
     if (!tried || Date.now() - tried.at > PATIENCE_MS) this.#tried.set(link.id, tried = { refused: 0, asked: 0 });
