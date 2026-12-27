@@ -160,7 +160,7 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
   });
 
   await t.test('nothing was requested from anywhere but the app itself', () => {
-    for (const url of [...a.requests, ...b.requests]) assert.equal(new URL(url).host, `localhost:${server.port}`, url);
+    for (const url of [...a.requests, ...b.requests]) if (!url.startsWith('data:')) assert.equal(new URL(url).host, `localhost:${server.port}`, url);
     assert.deepEqual([...a.errors, ...b.errors], []);
   });
 
