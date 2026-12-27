@@ -84,6 +84,48 @@ test('with a relay a direct way still takes one scan, and nothing goes through i
   await Promise.all([a, b].map(d => d.context.close()));
 });
 
+test('a large file goes on without a gap when the connection moves from the relay to a direct one', async () => {
+  const a = await open('Pixel 9', { has: true, walled: true }), b = await open('moto g84 5G');
+  await until(a, () => pair2peer.code?.length > 0);
+  await sleep(500);
+  await accept(b, await code(a));
+  await sleep(500);
+  await accept(a, await reply(b));
+  for (const d of [a, b]) await relayed(d, true);
+  await until(b, () => / No direct way: /.test(pair2peer.ways), null, 40000);
+  for (const d of [a, b]) await enter(d, 'files');
+  assert.match(await b.page.$$eval('.files > .hint:not([hidden])', all => all.map(p => p.textContent).join()), /connected through a relay/);
+  const hash = await b.page.evaluate(async () => {
+    const bytes = new Uint8Array(80e6), data = new DataTransfer();
+    for (let i = 0; i < bytes.length; i += 65536) crypto.getRandomValues(bytes.subarray(i, i + 65536));
+    data.items.add(new File([bytes], 'film.mkv'));
+    dispatchEvent(new DragEvent('drop', { dataTransfer: data, cancelable: true }));
+    // So that it takes a while, for now.
+    const { arrayBuffer } = Blob.prototype;
+    window.slow = 600;
+    Blob.prototype.arrayBuffer = async function () { await new Promise(r => setTimeout(r, window.slow)); return arrayBuffer.call(this); };
+    return String(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+  });
+  const film = () => a.page.evaluate(() => pair2peer.rooms[0].files[0]);
+  await until(a, () => pair2peer.rooms[0].files.length === 1);
+  await press(a, 'Get');
+  await until(a, () => pair2peer.rooms[0].files[0].done > 5e6);
+  await a.page.evaluate(() => { window.walled = false; });
+  for (const d of [a, b]) await relayed(d, false);
+  const { done, state } = await film();
+  assert.ok(done < 80e6 && state === 'coming', `${done} bytes, ${state}`);
+  await b.page.evaluate(() => { window.slow = 0; });
+  await until(a, () => pair2peer.rooms[0].files[0].state === 'here', null, 60000);
+  assert.equal(await a.page.evaluate(async () => {
+    let url;
+    HTMLAnchorElement.prototype.click = function () { url = this.href; };
+    document.querySelector('.batches li button:last-child').click();
+    return String(new Uint8Array(await crypto.subtle.digest('SHA-256', await (await fetch(url)).arrayBuffer())));
+  }), hash);
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await Promise.all([a, b].map(d => d.context.close()));
+});
+
 test('someone far away: a link there, and one back, which finds the tab with the code by itself', async () => {
   const a = await open('Pixel 9', { has: true, walled: true });
   await until(a, () => pair2peer.code?.length > 0);

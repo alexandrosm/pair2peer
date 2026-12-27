@@ -1,4 +1,4 @@
-// The apps that use the other device's parts, between every pair of browser engines, each way round.
+// The apps that use the other device's parts, between every pair of browser engines, each way round. And a file for it.
 //
 //   npm run build && npm run test:parts
 //
@@ -68,6 +68,35 @@ const checks = {
     return until(owner, () => document.querySelector('.cover p')?.textContent === 'Dinner is ready' && parseFloat(document.querySelector('.cover p').style.fontSize) > 40);
   },
 };
+// `size` bytes, dropped on the page of one and fetched by the other. Resolves to how long that took, or null.
+async function send(from, to, size) {
+  const app = async page => {
+    for (const [on, tap] of [[0, '#devices .line'], [1, '#room-apps [data-app="files"]:not([disabled])']]) await until(page, ([on, tap]) => pair2peer.screens.length > on || document.querySelector(tap)?.click(), [on, tap]);
+    return until(page, () => !!document.querySelector('.files'));
+  };
+  await from.evaluate(() => { if (pair2peer.screens.length > 1) history.back(); });
+  await sleep(300);
+  await Promise.all([from, to].map(app));
+  const hash = await from.evaluate(async size => {
+    const bytes = new Uint8Array(size), data = new DataTransfer();
+    for (let i = 0; i < size; i += 65536) crypto.getRandomValues(bytes.subarray(i, i + 65536));
+    data.items.add(new File([bytes], 'things.bin'));
+    dispatchEvent(new DragEvent('drop', { dataTransfer: data, cancelable: true }));
+    return String(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+  }, size);
+  await until(to, () => document.querySelectorAll('.batches li[data-state="offered"] button').length === 1);
+  await to.evaluate(() => {
+    window.fetched = null;
+    const { createObjectURL } = URL;
+    URL.createObjectURL = blob => { blob.arrayBuffer().then(b => crypto.subtle.digest('SHA-256', b)).then(d => { window.fetched = String(new Uint8Array(d)); }); return createObjectURL.call(URL, blob); };
+    HTMLAnchorElement.prototype.click = () => {};
+    document.querySelector('.batches li button:last-child').click();
+  });
+  const ms = await until(to, () => !!document.querySelector('.batches li[data-state="here"]'), null, 60000);
+  await to.evaluate(() => document.querySelector('.batches li button:last-child').click());
+  return ms !== null && await until(to, hash => window.fetched === hash, hash) !== null ? ms : null;
+}
+const FILE = 20e6;
 let failed = 0;
 try {
   const names = ['chrome', 'firefox', 'webkit'].filter(n => !only.length || only.includes(n));
@@ -105,6 +134,9 @@ try {
       if (await until(owner, () => !pair2peer.lending.length) === null) { failed++; results.push(`${part} DOES NOT END`); }
       await until(user, () => pair2peer.screens.at(-1) === 'parts');
     }
+    const ms = await send(user, owner, FILE);
+    if (ms === null) failed++;
+    results.push(ms === null ? 'a file DOES NOT ARRIVE' : `a file at ${Math.round(FILE * 8 / 1e3 / ms)} Mbit/s`);
     console.log(`${uses.padEnd(8)} uses ${owns.padEnd(8)} ${results.join(', ')}`);
     await owner.close();
     await user.close();

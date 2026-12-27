@@ -562,6 +562,7 @@ JSON object with a string `type`:
 | `way` | `ask`, `saw` | look for a direct way now; what this device saw when there was none (1.5) |
 | `relay`, `has-relay` | `relay: { urls, username, credential }` | someone offers their relay to this device; it has one now |
 | `room` | `id`, `members` | some of us have a room now (5.4) |
+| `files`, `file-…` | `id`, … | files for others (5.7) |
 | `use`, `use-…` | `id`, … | using each other's parts (5.3) |
 | `chat` | `text` | rendered as text, never HTML |
 | `stroke-part` | `number`, `color`, `points` | what someone has drawn since the last one, while they still draw; from 3.18 on |
@@ -704,6 +705,28 @@ and that becomes the new zero.
   a room, 1 cm. Real speakers and microphones add to that, up to a few cm in the literature. Not yet measured on phones.
 - **The map** comes from the distances alone ([`map.js`](../src/ranging/map.js)), so it may be turned or mirrored.
 - **What leaves the phone** is the four numbers above. Nobody gets to hear what the microphone does.
+
+### 5.7 Files
+
+Whoever has files for a room says so, and each of the others fetches what it wants, when it wants it
+([`src/files/transfer.js`](../src/files/transfer.js)). Nothing goes out before that, and nothing goes anywhere else.
+
+| type | fields | |
+|---|---|---|
+| `files` | `id`, `list: [{ name, size, mime }]` | we have these for you, up to 200 of any size |
+| `file-get` | `id`, `no`, `from`, `channel` | send us that one, from this byte on, over the data channel with this number |
+| `file-got` | `id`, `no` | we have all of it |
+| `file-stop` | `id`, `no`, `why` | it isn't there any more |
+
+- **The bytes** go over a data channel of their own on the same connection, in messages of 64 KB, so that everything else goes on
+  meanwhile. Both ends create it with the number in `file-get` (`negotiated`), from 300 on; the device with the smaller
+  fingerprint uses the even ones. The receiver closes it once everything is there. At most 4 MB wait to go out.
+- **Stopping and going on.** The receiver keeps what it has. When the connection is lost or moves (1.5), or someone presses *Stop*, it asks
+  for the rest later on, `from` where it was. Whoever offers them says so again to everyone who (re)joins, with the same `id`.
+- **One after the other** from each device; from several devices at the same time.
+- **What arrives is only a file.** Its name is cleaned of paths and control characters, and unless it's an image, a video, sound, a PDF or
+  plain text, its type becomes `application/octet-stream`: nothing that someone sends can run as part of the page.
+- Between the browsers on one computer that makes 130 to 290 Mbit/s. (Two pages of the same Chrome: 70.)
 
 ## 6. Security properties
 
