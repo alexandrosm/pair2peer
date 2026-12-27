@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomInt } from 'node:crypto';
 import { chooseCalls } from '../../src/pairing/calls.js';
-import { addressToward, encodeKnock, decodeKnock, agreedCreds, vector, KnockReader, portToward, goesQuiet, inParts, knockTargets, needsDoor, opensLate, proof, proves, splitDoors, SHORT, LONG } from '../../src/pairing/knock.js';
+import { addressToward, encodeKnock, decodeKnock, agreedCreds, vector, Knocker, KnockReader, portToward, goesQuiet, inParts, knockTargets, needsDoor, opensLate, proof, proves, splitDoors, SHORT, LONG } from '../../src/pairing/knock.js';
 
 const rnd = n => new Uint8Array(randomBytes(n));
 const b64 = b => Buffer.from(b).toString('base64');
@@ -188,4 +188,31 @@ test('it tells engines apart by more than the name on the box', () => {
   assert.deepEqual(['Version/18.6', 'Version/26.0', 'Version/27.1', 'CriOS/159.0.0.0'].map(quiet), [true, true, false, true]);
   assert.equal(goesQuiet({ userAgent: `${android} Chrome/159.0.0.0 Mobile Safari/537.36` }), false);
   assert.deepEqual(kind(`${ios} FxiOS/150.0 Mobile/15E148 Safari/605.1.15`), safari);
+});
+
+test('someone who calls a socket before we are done opening it isn\'t missed', async () => {
+  // As browsers do it: a socket has a port, and answers whoever knows its password, before the page hears that it's ready.
+  const real = globalThis.RTCPeerConnection;
+  let open = 0;
+  globalThis.RTCPeerConnection = class extends EventTarget {
+    iceConnectionState = 'new';
+    signalingState = 'stable';
+    createDataChannel() { return new EventTarget(); }
+    async createOffer() { return { type: 'offer', sdp: 'a=ice-ufrag:abcd\r\na=ice-pwd:abcdefghijklmnopqrstuvwx\r\n' }; }
+    async setLocalDescription(d) {
+      this.localDescription = { ...d, sdp: `v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n${d.sdp}a=fingerprint:sha-256 ${Array(32).fill('AB').join(':')}\r\na=setup:actpass\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2122260223 192.168.1.9 ${40000 + open} typ host\r\n` };
+      if (open++ !== 3) return;
+      this.iceConnectionState = 'checking';                    // the fourth one is called right away
+      this.dispatchEvent(new Event('iceconnectionstatechange'));
+    }
+    close() { this.signalingState = 'closed'; }
+  };
+  try {
+    const called = [], knocker = new Knocker({ gathered: async () => { await new Promise(r => setTimeout(r, 5)); }, onCall: socket => called.push(socket) });
+    knocker.names = { ufrag: 'abcd', pwd: 'abcdefghijklmnopqrstuvwx' };
+    await knocker.open(SHORT);
+    assert.equal(called.length, 1);
+    assert.equal(knocker.size, open - 1, 'and it is no longer one to knock with');
+    knocker.close();
+  } finally { globalThis.RTCPeerConnection = real; }
 });

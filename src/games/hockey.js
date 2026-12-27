@@ -106,7 +106,7 @@ const COLORS = { ink: '#101b3b', line: '#42528a', puck: '#ffc83d', us: '#4a78ff'
 /** See apps/games.js. */
 export function view({ match, name, tick, changed }) {
   const canvas = el('canvas', { className: 'hockey', 'aria-label': 'Your half of the table' }), pen = canvas.getContext('2d');
-  const node = el('div', { className: 'hockey-table' }, canvas);
+  const node = el('div', { className: 'fills hockey-table' }, canvas);
   const other = 1 - match.me;
   let half = null, unit = 1, frame = null, before = 0, flash = 0, seen = -1;
   let there = false;             // do they have the table open?

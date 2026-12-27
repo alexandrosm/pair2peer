@@ -20,8 +20,8 @@ Where pair2peer is, and the order of the next steps. The why is in [design.md](d
 - Connected devices use each other's camera, microphone, speaker, screen, light, vibration, sensors, location, scanner
   and NFC reader, each once its holder has allowed it ([protocol
   5.3](protocol.md#53-using-each-others-parts)). Tried on two Android phones; iPhones still to come.
-- Experiments ship on master behind flags (now: `names`), and the browser report (`?test`)
-  checks any browser from the live site.
+- Table games ([5.5](protocol.md#55-games)) and distance by sound ([5.6](protocol.md#56-distance-by-sound)).
+- Unfinished features ship on master behind flags, and the browser report (`?test`) checks any browser from the live site.
 - Unit tests and two-device browser tests run on every pull request; master deploys only if they pass.
 
 ## Next: "tightly motivated pair2peer"

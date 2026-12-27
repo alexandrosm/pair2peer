@@ -209,6 +209,59 @@ export const android17 = ({ keeps = false, allows = true, via = 'wifi', there = 
   }, keeps, allows, via, there);
 };
 
+// Phones in a room with air in it: what one of them plays, all hear, after as long as sound takes. `phones`: each has a
+// place { x, y } in metres, which may change, and `silent` if its volume is off. Returns what to open them `as`.
+export function air(places) {
+  const pages = [];
+  return places.map((_, i) => async page => {
+    pages[i] = page;
+    await page.exposeFunction('intoTheAir', sound => {
+      const { x, y, silent } = places[i];
+      if (!silent) for (const [j, other] of pages.entries()) other.evaluate(s => window.hear?.(s), { ...sound, far: j === i ? 0.04 : Math.hypot(x - places[j].x, y - places[j].y) }).catch(() => {});
+    });
+    await page.evaluateOnNewDocument(i => {
+      const SOUND = 344, LATE_MS = 150 + 35 * i;                // until it comes out of the speaker. By then all pages have to know of it
+      const { start } = AudioBufferSourceNode.prototype;
+      let clock = NaN, ear = null;
+      const shared = () => performance.timeOrigin + performance.now();
+      // Between the computer's clock and this page's sound. It stays the same within a buffer or two, unless the sound has
+      // been standing still, as it does when another page opens.
+      const clockOf = context => {
+        const now = shared() - context.currentTime * 1000;
+        return clock = Math.abs(now - clock) < 40 ? Math.min(now, clock) : now;
+      };
+      AudioBufferSourceNode.prototype.start = function (when = 0) {
+        window.intoTheAir({ samples: Array.from(this.buffer.getChannelData(0), x => Math.round(x * 1e4) / 1e4), rate: this.buffer.sampleRate, at: clockOf(this.context) + when * 1000 + LATE_MS });
+      };
+      window.hear = ({ samples, rate, at, far }) => {
+        if (!ear) return;
+        const { context } = ear, sound = context.createBufferSource(), loud = context.createGain();
+        sound.buffer = context.createBuffer(1, samples.length, rate);
+        sound.buffer.getChannelData(0).set(samples);
+        loud.gain.value = Math.min(1, 0.05 / far);
+        sound.connect(loud).connect(ear);
+        start.call(sound, Math.max(0, (at - clockOf(context)) / 1000 + far / SOUND));
+      };
+      const { createMediaStreamSource } = AudioContext.prototype, { getUserMedia } = MediaDevices.prototype;
+      MediaDevices.prototype.getUserMedia = async function (what) {
+        if (what.video) return getUserMedia.call(this, what);
+        const stream = Object.assign(new MediaStream(), { ofTheRoom: true });
+        Object.defineProperty(stream, 'active', { value: true });
+        return stream;
+      };
+      AudioContext.prototype.createMediaStreamSource = function (stream) {
+        if (!stream.ofTheRoom) return createMediaStreamSource.call(this, stream);
+        ear = this.createGain();
+        const hum = this.createConstantSource();              // so that there is always something to record
+        hum.offset.value = 1e-6;
+        hum.connect(ear);
+        hum.start();
+        return ear;
+      };
+    }, i);
+  });
+}
+
 // A phone with everything that others can use. What it was told to do ends up in window.did, since headless Chrome has
 // neither a light nor a voice. window.pcs has its connections, and loud(ms) resolves to how loud its speaker gets.
 export const phone = ({ model = 'Pixel 9', light = true, nfc = true } = {}) => async page => {

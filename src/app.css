@@ -425,9 +425,20 @@ body:has(.screen.their-phone:not([hidden])) { background: var(--their-phone); }
 .dice .keys { align-items: center; font-size: 1.4rem; }
 .dice .keys strong { min-width: 2ch; text-align: center; }
 
-.hockey-table { flex: 1; min-height: 0; margin: 0 -16px; }
-.hockey { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
+.hockey-table { margin: 0 -16px; }
+.hockey { touch-action: none; user-select: none; -webkit-user-select: none; }
 .screen[data-screen="hockey"] { padding-bottom: 0; overscroll-behavior: none; }
+
+/* --- distance --- */
+
+.distance { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+/* The pictures fill what is left, and don't push anything: a canvas has a size of its own. */
+.fills { flex: 1 1 0; min-height: 16rem; position: relative; }
+.fills canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.far { margin: 0; font-size: 3.4rem; line-height: 1; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+.far:empty { display: none; }
+.distance .hint { margin: 0; text-align: center; }
+.distance .hint:empty { display: none; }
 
 /* On the phone that lends something: what is in use, on every screen. */
 .lending:not([hidden]) ~ .view { padding-top: 14px; }

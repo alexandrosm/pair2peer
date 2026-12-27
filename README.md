@@ -11,8 +11,9 @@ internet beyond loading the app once.
 2. A moment later both screens flash green (you'll see it on the other phone), and each lists the other one with the same
    check code (like `7KQ-M2D`).
 3. Tap it to see what you can do together. **Peripherals** has its camera, microphone, speaker, screen, flashlight,
-   vibration, motion, location, scanner and NFC reader, to use from yours once someone allows it there. Or chat and
-   draw together. Everything goes straight from one device to the other.
+   vibration, motion, location, scanner and NFC reader, to use from yours once someone allows it there. Or chat, draw
+   together, play four in a row, sea battle, dice or air hockey, and measure how far apart you are, by sound. Everything goes
+   straight from one device to the other.
 4. More devices? The code for the next one is below the list. Whoever scans it is linked to everyone. Open one device,
    everyone, or just some of them: each of these has a chat and a drawing of its own.
 
@@ -49,12 +50,16 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
   one leaves. A [super-hub](lab/super-hub/README.md) on a computer has one code that always works.
 - What you do together, you do with one device, with some or with everyone ([protocol
   5.4](docs/protocol.md#54-rooms)).
+- Games without anyone in charge: every device has all the moves ([protocol
+  5.5](docs/protocol.md#55-games)). Ships stay secret until the end, and dice can't be cheated.
+- Distance by sound: phones chirp and listen, and with three or more it's a map ([protocol
+  5.6](docs/protocol.md#56-distance-by-sound)). In a simulated room it's right to a centimetre; not yet measured on phones.
 - Connected devices can use each other's parts, from a screen that shows what the other one has. Whoever
   holds that one is asked first, for each part or for everything at once, sees what is in use and can stop it
   ([protocol 5.3](docs/protocol.md#53-using-each-others-parts)).
 - Devices that have paired connect again without a scan, about a second after the app is open on both.
-- Experiment (`?flags=names` on both): one scan from Chrome to Firefox as it will have to work once Chrome
-  no longer lets pages choose their connection's name and password ([how](lab/names/README.md)).
+- Ready for a change that Chrome plans: pages will no longer choose their connection's name and password. One scan goes on
+  working, and to Firefox it takes [another way](lab/names/README.md) that turns itself on when it's needed.
 - With no internet at all, a computer can hand the app to phones: `npm run serve`.
 - The connection is encrypted with DTLS, keyed to the fingerprints exchanged in the codes. Both
   screens show a check code derived from those fingerprints.
@@ -98,6 +103,8 @@ src/
   parts/               lending a phone's camera and the like: what there is, asking, sound and picture
   apps/                the screens: devices, what to do with them, and the apps (index.js lists them)
   rooms/               whom an app is open with: one device, some or everyone
+  games/               the rules and boards of the games, and what keeps everyone at the same move
+  ranging/             distance by sound: chirps, what the microphone hears, and the map
   debug/               log capture and the in-app self-test
   pwa.js               service worker registration and update policy
 sw.js                  service worker: precaches the build

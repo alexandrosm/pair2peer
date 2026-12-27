@@ -6,6 +6,7 @@ const DEFAULTS = Object.freeze({
   camera: 'environment', // the rear one, or 'user' for the front one. Up to 3.11 `facing`, front unless changed
   bothScan: false,       // on: whoever scans us must be scanned too, instead of getting in by knocking
   remember: true,        // keep our identity and the devices we pair with (pairing/identity.js)
+  meetsRolls: false,     // has met a Chrome that can't choose names any more (pairing/names.js). Nobody sets this by hand
 });
 
 // Opt-in only. With it on, each device asks this server for its public address, so devices on
