@@ -76,6 +76,21 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const iceUp = pc => pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
 const isHome = c => c.kind === 'host';
 const isV4 = c => /^[\d.]+$/.test(c.addr);
+// Has this one been told to ask a server where it is?
+const asks = pc => (pc.getConfiguration?.().iceServers ?? []).length > 0;
+/**
+ * An IPv6 address is good everywhere: no router puts another one in its place, or picks a port of its own. So where both have
+ * one, two devices can call each other even on mobile networks that let nobody in otherwise. At home it isn't needed, and it
+ * makes the code a good deal longer. So it's in a code only if that is to work from outside, as a place where we are seen; and
+ * not before a server has answered, since until then it's the one for those who are here.
+ */
+const GLOBAL_V6 = /^[23][0-9a-f]{3}:/i, MOST_V6 = 2;    // of the Wi-Fi and of a mobile network
+export const placesToCall = (cands, anywhere) => {
+  const rest = cands.filter(c => !c.addr.includes(':'));
+  if (!anywhere || cands.every(isHome)) return rest;
+  const v6 = cands.filter(c => c.kind !== 'relay' && GLOBAL_V6.test(c.addr));
+  return [...rest, ...v6.filter((c, i) => v6.findIndex(o => o.addr === c.addr) === i).slice(0, MOST_V6).map(c => ({ ...c, kind: 'srflx' }))];
+};
 /** With a single relay a code is short enough: they all lead to us. The first one was the quickest. */
 const oneRelay = cands => cands.filter((c, i) => c.kind !== 'relay' || cands.findIndex(o => o.kind === 'relay') === i);
 
@@ -93,7 +108,7 @@ export function waitForGathering(pc, ms = GATHER_TIMEOUT_MS, quietMs = GATHERED_
   if (pc.iceGatheringState === 'complete' || pc.signalingState === 'closed') return Promise.resolve();
   return new Promise(resolve => {
     let quiet;
-    const servers = all ? (pc.getConfiguration?.().iceServers ?? []).flatMap(s => s.urls) : [];
+    const servers = all && asks(pc) ? pc.getConfiguration().iceServers.flatMap(s => s.urls) : [];
     const last = servers.some(url => /^turn/.test(url)) ? 'relay' : servers.length ? 'srflx' : null;
     let enough = !last;
     const found = e => {
@@ -419,8 +434,8 @@ export class PairingSession extends EventTarget {
     const publish = () => {
       if (offer !== this.#offer || this.#link) return;
       const info = parseSDP(pc.localDescription.sdp);
-      info.cands = [...oneRelay(info.cands), ...doorAddresses([...offer.doors, ...offer.reception?.desk ?? []], info.cands.filter(isHome))];
-      offer.code = encodeInfo(info, 'offer', { derived: offer.derived });
+      info.cands = [...oneRelay(placesToCall(info.cands, asks(pc))), ...doorAddresses([...offer.doors, ...offer.reception?.desk ?? []], info.cands.filter(isHome))];
+      offer.code = encodeInfo(info, 'offer', { derived: offer.derived, includeIPv6: true });
       const shown = decode(offer.code);
       offer.ids.add(offerId(shown));
       if (offer.reception) offer.deskIds.add(deskId(shown));
@@ -621,7 +636,7 @@ export class PairingSession extends EventTarget {
       if (reply.hub) whisper(info, pc.localDescription.sdp).catch(err => console.warn('Whispering failed:', err));   // it names our ports
       if (this.#link) return { result: 'answered' };   // a device that knows us was that quick
       if (this.#closed || reply !== this.#reply) return { result: 'ignored' };
-      reply.code = encodeInfo({ ...answer, cands: oneRelay(answer.cands) }, 'answer', { derived, replyTo: byName ? deskId(info) : offerId(info) });
+      reply.code = encodeInfo({ ...answer, cands: oneRelay(placesToCall(answer.cands, asks(pc))) }, 'answer', { derived, includeIPv6: true, replyTo: byName ? deskId(info) : offerId(info) });
     } catch (error) {
       if (this.#link) return { result: 'answered' };
       if (reply === this.#reply) this.#withdrawReply();
