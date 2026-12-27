@@ -267,14 +267,14 @@ async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
   showCamera();
   setStatus(note || (connected() ? 'Connected' : useCamera ? 'Starting the camera…' : 'Preparing your code…'), note ? tone : connected() ? 'ok' : 'info', note ? 6000 : 0);
 
-  if (useCamera) await startCamera();
+  if (useCamera && !screens.depth) await startCamera();
   known = await identity;
   if (connected() && !offer) await new Promise(r => setTimeout(r, SETTLE_MS));
   await roomToPair();
   if (gen !== generation) return;
   knocked = false;
-  // While others are connected, those we know may call at any time.
-  const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), friends, knock: !settings.bothScan, scanning: useCamera || connected(), faceToFace, names: flags.has('names') });
+  // While others are connected, or have just gone, those we know may call at any time.
+  const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), friends, knock: !settings.bothScan, scanning: useCamera || connected() || !!screens.depth, faceToFace, names: flags.has('names') });
   s.onScreen = !screens.depth;
   answerDoor();   // this one does, so nobody else has to
   s.addEventListener('code', e => {
@@ -631,31 +631,32 @@ const notices = mountNotices($('notices'));
 mountDevices({ list: $('devices'), rooms, open: room => visit(room) });
 let here = null;         // the room that is open
 
-rooms.addEventListener('news', ({ detail: { room, app, link, text } }) => {
+rooms.addEventListener('news', ({ detail: { room, app, link, text, at } }) => {
   showWaiting();
   const key = `${room.id} ${app}`;
   if (!link) notices.clear(k => k === key);
-  else if (text && screens.depth && !testing) notices.show({ key, image: app, name: room.kind === 'one' ? link.name : room.kind === 'all' ? `${link.name} to everyone` : `${link.name} to ${room.title}`, text, onOpen: () => visit(room, app) });
+  else if (text && screens.depth && !testing) notices.show({ key, image: app, name: room.kind === 'one' ? link.name : room.kind === 'all' ? `${link.name} to everyone` : `${link.name} to ${room.title}`, text, onOpen: () => visit(room, app, at) });
 });
 rooms.addEventListener('join', ({ detail: { room, link } }) => { for (const app of Object.values(APPS)) app.catchUp?.(room, link); });
 
-/** Open this room, and maybe an app in it. */
-async function visit(room, app = null) {
+/** Open this room, and maybe an app in it, and something in that. */
+async function visit(room, app = null, at = null) {
   await screens.reset();
   if (!room.links.length) return;
   here = room;
   const view = openRoom({ room, screens, tools: { screens, uses, here: ourName }, onDisconnect: disconnect, onClose() { here = null; } });
-  if (app) view.start(app);
+  if (app) view.start(app, at);
 }
 
 // Another screen is up. The camera is only for the first one, and only until someone has moved on.
 function onScreen() {
   if (screens.depth) {
-    useCamera = false;
+    if (connected()) useCamera = false;
     scanner?.stop();
   } else {
     showCamera();
     notices.clear();
+    if (!connected() && useCamera && session) turnOnCamera();
   }
   if (session) session.onScreen = !screens.depth;
   showView();
@@ -668,9 +669,11 @@ function showWaiting() {
 }
 
 function showLinkState() {
-  const waiting = here?.links.filter(interrupted) ?? [];
-  $('link-status').hidden = !waiting.length;
-  $('link-status').textContent = `Trying to reach ${listed(waiting.map(l => `the ${l.name}`))} again…`;
+  const waiting = here?.links.filter(interrupted).map(l => l.name) ?? [], gone = here?.missing ?? [];
+  const the = names => listed(names.map(name => `the ${name}`));
+  $('link-status').hidden = !waiting.length && !gone.length && !(here && !here.links.length);
+  $('link-status').textContent = waiting.length ? `Trying to reach ${the(waiting)} again…`
+    : gone.length ? `No connection to ${the(gone)} any more. This goes on as soon as ${gone.length > 1 ? 'they are' : 'it is'} back.` : 'Nobody else is here any more.';
 }
 
 // Tell both people it worked, even though neither can see their own screen right now.
@@ -742,7 +745,8 @@ function onLeave(link, reason, bye) {
   if (bye) leftUs.add(link.id);
   uses.drop(link.id);
   note(rooms.with(link), 'Disconnected');
-  if (here?.id === link.id) screens.reset();
+  // If they left on purpose there's nothing more to do with it. Otherwise it goes on once they are back.
+  if ((bye && here?.id === link.id) || weLeft.has(link.id)) screens.reset();
   if (connected()) {
     note(rooms.all, `${link.name} left`);
     showDevices();
@@ -759,8 +763,8 @@ function endGroup() {
   group?.leave();
   group = null;
   useCamera = usedCamera;
-  screens.reset();
   rooms.changed();
+  showLinkState();
   answerDoor();
 }
 
@@ -769,6 +773,7 @@ function disconnect(links) {
   keepLeft();
   if (links.length < group.size) return links.forEach(link => group.drop(link));
   endGroup();
+  screens.reset();
   startPairing();
 }
 
@@ -1265,6 +1270,7 @@ window.addEventListener('pagehide', () => group?.send({ type: 'bye', closing: tr
 window.addEventListener('pageshow', e => {
   if (!e.persisted || testing) return;
   endGroup();
+  screens.reset();
   startPairing();
 });
 
@@ -1274,7 +1280,7 @@ document.addEventListener('visibilitychange', () => {
     keepAwake();
     lookNow();
     for (const s of [doorbell, (useCamera || connected()) && session]) if (s) s.scanning = true;
-    if (session && useCamera) startCamera().then(showPhase);
+    if (session && useCamera && !screens.depth) startCamera().then(showPhase);
   } else {
     for (const s of [doorbell, session]) if (s) s.scanning = false;
     if (session) scanner?.stop();   // the OS would cut the camera off anyway; restart cleanly on return
@@ -1294,7 +1300,7 @@ window.pair2peer = {
   get code() { return session?.code ?? null; },
   get codeText() { return session?.code ? codeToText(session.code) : null; },
   /** The rooms (rooms/rooms.js), with what has been said and drawn in them. */
-  get rooms() { return rooms.list.map(r => ({ id: r.id, kind: r.kind, title: r.title, unread: { ...r.unread }, said: (r.apps.chat?.messages ?? []).map(([, text]) => text), strokes: r.apps.draw?.strokeCount ?? 0 })); },
+  get rooms() { return rooms.list.map(r => ({ id: r.id, kind: r.kind, title: r.title, unread: { ...r.unread }, said: (r.apps.chat?.messages ?? []).map(([, text]) => text), strokes: r.apps.draw?.strokeCount ?? 0, score: r.apps.games?.matches.hockey?.state.score })); },
   get strokeCount() { return this.rooms.reduce((n, r) => n + r.strokes, 0); },
   /** Those that are open behind the first one. */
   get screens() { return screens.names; },
