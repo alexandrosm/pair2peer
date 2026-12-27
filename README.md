@@ -141,7 +141,8 @@ the choice is kept per device, and a home-screen app keeps its own. Settings →
 `…/pair2peer/?test`) runs the browser report: pairing, recognising a device, hub-search timing, whether a
 certificate can be stored, permissions, cameras. It takes a few seconds and produces text to copy
 or share, with the log of what happened before it. While two devices are connected, the one that's tested also asks the
-other one for its report, so one person can send both. Flags live in [`src/flags.js`](src/flags.js).
+other one for its report, so one person can send both. If they can't connect, *Show as codes* puts the report on the
+screen, and pair2peer's camera on the other phone reads it. Flags live in [`src/flags.js`](src/flags.js).
 
 **Releases.** Every pull request runs the unit and browser tests. A push to master that passes
 builds and deploys to GitHub Pages. The version comes from GitVersion: commit messages follow

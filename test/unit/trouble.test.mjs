@@ -37,6 +37,13 @@ test('trouble: if the other phone answers and its browser doesn\'t, it\'s blocke
   assert.equal(near(['0a1b.local'], ['192.168.1.40']), null);
 });
 
+test('trouble: an iPhone whose code has no address in it has to call us, and doesn\'t', () => {
+  assert.equal(why({ theirs: [], seen: null }), 'hidden');
+  assert.equal(why({ theirs: [], seen: seen(0, 0, 3) }), 'unknown', 'something did come');
+  assert.equal(why({ theirs: [], seen: null, kept: true, device: { android: 17, browser: 'Chrome' } }), 'android');
+  assert.equal(why({ theirs: [], seen: null, via: 'cellular' }), 'mobile');
+});
+
 test('trouble: a phone on a Wi-Fi without internet sends everything over mobile data', () => {
   assert.equal(why({ via: 'cellular' }), 'mobile');
   assert.equal(why({ via: 'cellular', device: { android: 17, browser: 'Chrome' } }), 'mobile');
@@ -72,7 +79,7 @@ test('trouble: finds out what it really runs on', async () => {
 test('trouble: different networks, unless they share one of several', () => {
   assert.equal(why({ theirs: ['10.0.0.5'] }), 'networks');
   assert.equal(why({ ours: ['10.44.1.2', '192.168.1.20'], theirs: ['10.91.7.2', '192.168.1.31'] }), 'apart');
-  assert.equal(why({ theirs: ['0a1b.local'] }), 'apart', 'a hidden address says nothing');
+  assert.equal(why({ theirs: ['0a1b.local'] }), 'hidden', 'a hidden address says nothing');
 });
 
 test('trouble: no claims about the network once something got through, or without numbers', () => {

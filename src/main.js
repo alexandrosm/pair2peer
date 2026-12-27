@@ -14,8 +14,10 @@ import { Identity, deviceName, nameOfModel, canDerive } from './pairing/identity
 import { Group, MAX_MEMBERS, cleanName, codeOf, toHex } from './group/group.js';
 import { EVERYONE, believe } from './group/capabilities.js';
 import { checkCode } from './pairing/check-code.js';
+import { opensLate } from './pairing/knock.js';
 import { Scanner } from './qr/scanner.js';
 import { qrReader } from './qr/wasm.js';
+import { FrameReader, canShowFrames, isFrame, toFrames } from './qr/frames.js';
 import { renderQR } from './qr/render.js';
 import { codeToText, textToCode } from './codec/text.js';
 import { codeToLink, linkToCode, scanToCode, lanBase, viaFromScan } from './codec/link.js';
@@ -27,7 +29,7 @@ import { mountChat } from './apps/chat.js';
 import { mountCanvas } from './apps/canvas.js';
 import { mountLauncher } from './apps/launcher.js';
 import { mountLending } from './apps/lending.js';
-import { askForReports } from './apps/reports.js';
+import { askForReports, reportOf } from './apps/reports.js';
 import { cleanParts, partsFound, partsHere } from './parts/catalogue.js';
 import { makeDrivers } from './parts/drivers.js';
 import { Uses } from './parts/uses.js';
@@ -280,7 +282,7 @@ async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
     if (!useCamera && navigator.mediaDevices?.getUserMedia) turnOnCamera();
     showPhase();
   });
-  s.addEventListener('silence', e => { if (s === session) askToReach(s, e.detail.code, true).catch(err => console.warn('Could not tell whether we may reach others:', err)); });
+  s.addEventListener('silence', e => { if (s === session) onSilence(s, e.detail.code).catch(err => console.warn('Could not tell whether we may reach others:', err)); });
   s.addEventListener('slow', () => {
     if (s !== session) return;
     setStatus('Still connecting… Both devices need to be on the same network; guest Wi-Fi often keeps devices apart.', 'warn', 10000);
@@ -407,6 +409,7 @@ window.addEventListener('hashchange', () => {
 });
 
 async function acceptCode(scanned) {
+  if (isFrame(scanned)) return readReport(scanned);
   const s = session;
   if (!s || $('trouble').open) return 'ignored';
   const viaHost = viaFromScan(scanned);
@@ -455,8 +458,12 @@ const TROUBLE = {
     return { title: `Android may be blocking ${browser}`, text: `Both codes were read, but nothing got through. Since Android 17, ${browser} can only reach devices on your Wi-Fi if you allow it.`,
       steps: [`On this phone, open ${NEARBY(browser)}`, 'Do the same on the other phone, then try again.', `Already allowed? ${WIFI_ONLY(found)}`, 'Still nothing? The Wi-Fi may be keeping the phones apart, as guest networks do. Try another one, or one phone\'s hotspot.'] };
   },
-  theirs: () => ({ title: 'The other phone blocks its browser', text: 'The Wi-Fi is fine, because the other phone itself answers. But nothing from here gets through to its browser. Android keeps browsers off the Wi-Fi until someone allows it.',
-    steps: ['On the other phone, open Settings → Apps → the browser with pair2peer → Permissions → Nearby devices, and choose Allow.', 'Allowed already, or no such setting? Then turn off any VPN, firewall or ad blocker there.'] }),
+  // Before the camera is on, Safari doesn't let the page tell where this phone is.
+  camera: () => ({ title: 'The other phone doesn\'t react yet', text: 'This browser hides your phone from it until the page may use the camera. Turn it on, and pair2peer tries again.', allow: 'Turn on the camera', steps: [] }),
+  hidden: ({ ours, theirs }) => ({ title: 'Nothing comes from the other phone', text: 'Its code was read, but its browser left out where it is. So only that phone can make the connection, and nothing it sent got here.',
+    steps: ['On the other phone, tap “Turn on the camera” in pair2peer and allow it. Then let this phone scan its new code.', SAME_WIFI, WIFI_ONLY({ ours, theirs })] }),
+  theirs: () => ({ title: 'The other phone blocks its browser', text: 'The Wi-Fi is fine, because the other phone itself answers. But nothing from here gets through to its browser.',
+    steps: ['Is it an Android phone? On it, open Settings → Apps → the browser with pair2peer → Permissions → Nearby devices, and choose Allow.', 'Is it an iPhone, with another browser than Safari? On it, open Settings → Privacy & Security → Local Network, and switch that browser on.', 'Allowed already? Then turn off any VPN, firewall or ad blocker there.'] }),
   apart: ({ kept, device, there, ...found }) => (there === false
     ? { title: 'This Wi-Fi keeps the phones apart', text: 'Both codes were read, but the other phone doesn\'t answer at all. Scanning again won\'t help until that changes.',
       steps: [SAME_WIFI, WIFI_ONLY(found), HOTSPOT] }
@@ -486,6 +493,7 @@ function showTrouble(trouble) {
 }
 $('trouble-allow').addEventListener('click', async () => {
   const { kind, ours, theirs } = troubleWith;
+  if (kind === 'camera') { useCamera = true; return $('trouble').close(); }
   $('trouble-allow').disabled = true;
   lookNow();
   const permission = await askForLocalNetwork(ours, theirs);
@@ -515,6 +523,18 @@ async function askToReach(s, link, silent = false) {
   if ((kept === null && !silent) || s !== session || $('trouble').open) return;
   lookedInto = true;
   if (kept !== false) showTrouble({ kind: 'android', early: true, kept, ours, theirs, link, device, permission: await localNetworkPermission() });
+}
+
+// We've answered the code that a link brought, and the other phone doesn't react. Safari hides a phone's address from the
+// page until it may use the camera, so the other phone can't call it either. And as long as it does, what the page sends
+// may not get out onto the Wi-Fi.
+let wantedCamera = false;
+async function onSilence(s, code) {
+  const hidden = !decode(s.code).cands.some(c => /^[\d.]+$/.test(c.addr));
+  if (!hidden || useCamera || wantedCamera || !opensLate() || !navigator.mediaDevices?.getUserMedia) return askToReach(s, code, true);
+  if ($('trouble').open) return;
+  wantedCamera = true;
+  showTrouble({ kind: 'camera', early: true, link: code });
 }
 
 // They may also allow it in Android's settings, and come back. Look less and less often, but at once when they do.
@@ -900,6 +920,7 @@ $('experiments').hidden = !Object.keys(EXPERIMENTS).length;
 
 // ---------- the report (Settings, or ?test) ----------
 
+const LOG_TITLE = '\n\nWhat happened before the test\n';
 // `own`: about this phone. `text`: that and what the others sent.
 const report = { done: false, own: '', text: '' };
 let others = null;       // whom we've asked for their reports, see apps/reports.js
@@ -907,11 +928,11 @@ let making = null;       // the test that's running, or was the last one: a prom
 const reportStatus = (text, tone = 'info') => { $('report-status').textContent = text; $('report-status').dataset.tone = tone; };
 // What there is so far, ready to copy at any time: a check that never ends must not keep the rest from you.
 const showReport = text => {
-  report.own = `${text}${report.done ? '' : '\n\n(The test was still running.)'}${before ? `\n\nWhat happened before the test\n${before}` : ''}`;
+  report.own = `${text}${report.done ? '' : '\n\n(The test was still running.)'}${before ? `${LOG_TITLE}${before}` : ''}`;
   showReports();
 };
 const showReports = () => {
-  report.text = report.own + (others?.text ?? '');
+  report.text = report.own + (others?.text ?? '') + (seenReport ? reportOf(seenReport.name, seenReport.text) : '');
   $('report-text').textContent = report.text;
 };
 
@@ -944,6 +965,35 @@ function openReport({ alone = false } = {}) {
   return making;
 }
 
+// ---------- a report from the screen of one phone to the camera of another, for when they can't connect ----------
+
+const CODE_MS = 350;             // for each code. The camera there looks 3 to 6 times a second, and gets another chance soon
+const LOG_LINES = 150;           // the last ones will do
+let frameReader = new FrameReader(), seenReport = null;
+
+async function showAsCodes() {
+  const [checks, log = ''] = report.own.split(LOG_TITLE), lines = log.split('\n');
+  const frames = report.frames = await toFrames(`${checks}${log && LOG_TITLE}${lines.length > LOG_LINES ? '(The older part is left out.)\n' : ''}${lines.slice(-LOG_LINES).join('\n')}`);
+  $('report-codes-of').textContent = frames.length;
+  $('report-codes').showModal();
+  for (let i = 0; $('report-codes').open; i++) {
+    renderQR($('report-code'), frames[i % frames.length]);
+    await new Promise(r => setTimeout(r, CODE_MS));
+  }
+}
+
+// The camera is on a report. Once all of it is here, this phone tests itself and adds it to its own.
+async function readReport(frame) {
+  const { got, of, text } = await frameReader.add(frame);
+  if (text === null) setStatus(`Reading the other phone's report: ${got} of ${of}. Keep the camera on it`, 'ok', 3000);
+  else {
+    navigator.vibrate?.(60);
+    seenReport = { name: text.split('\n')[2]?.slice(0, 80) || 'The other phone', text };
+    openReport();
+  }
+  return 'report';
+}
+
 // Another phone wants our report, and someone here has allowed it. They see the test, and then what was there before.
 let toldSteps = null;
 async function reportFor(tell) {
@@ -959,7 +1009,7 @@ function closeReport() {
   if (testMode) return void location.assign('./');
   reportRun++;
   others?.stop();
-  others = null;
+  others = seenReport = null;
   clearInterval(reportTimer);
   testing = false;
   adding = false;
@@ -1032,6 +1082,13 @@ $('report-hub-form').addEventListener('submit', e => { e.preventDefault(); searc
 $('open-report').addEventListener('click', () => openReport());
 $('report-again').addEventListener('click', () => openReport());
 $('report-back').addEventListener('click', closeReport);
+$('report-show').hidden = !canShowFrames();
+$('report-show').addEventListener('click', () => showAsCodes().catch(err => reportStatus(`That didn't work: ${err?.message || err}`, 'error')));
+$('report-read').addEventListener('click', () => {
+  useCamera = true;
+  closeReport();
+  setTimeout(() => setStatus('Point this camera at the codes on the other phone', 'info', 15000), 1000);
+});
 
 // The clipboard can be refused, or never answer. The older way often still works, and else it's selected to copy by hand.
 async function copyReport() {

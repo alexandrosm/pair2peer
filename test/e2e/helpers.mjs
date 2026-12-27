@@ -83,6 +83,52 @@ export const BROWSERS = {
   },
 };
 
+// An iPhone, whose addresses the page only gets to see once it may use the camera.
+export const shyIphone = async page => {
+  await BROWSERS.iphone(page);
+  await page.evaluateOnNewDocument(() => {
+    const { get } = Object.getOwnPropertyDescriptor(RTCPeerConnection.prototype, 'localDescription'), { getUserMedia } = MediaDevices.prototype;
+    let shy = true;
+    MediaDevices.prototype.getUserMedia = function (...args) { shy = false; return getUserMedia.apply(this, args); };
+    Object.defineProperty(RTCPeerConnection.prototype, 'localDescription', { get() {
+      const d = get.call(this);
+      return d && shy ? new RTCSessionDescription({ type: d.type, sdp: d.sdp.replace(/( udp \d+ )\d+(\.\d+){3}/g, '$10a1b2c3d-1e2f-4a5b-8c6d-7e8f9a0b1c2d.local') }) : d;
+    } });
+  });
+};
+
+// One that opens its sockets one after the other, and not quickly. (Real ones may; nobody has measured it yet.)
+export const slowIphone = async page => {
+  await BROWSERS.iphone(page);
+  await page.evaluateOnNewDocument(() => {
+    const EACH_MS = 45, Real = RTCPeerConnection;
+    let queue = 0;
+    window.RTCPeerConnection = class extends Real {
+      #at = Infinity;
+      constructor(config) {
+        super(config);
+        for (const type of ['icecandidate', 'icegatheringstatechange']) this.addEventListener(type, e => { if (!this.#ready && e.isTrusted) e.stopImmediatePropagation(); });
+      }
+      get #ready() { return performance.now() >= this.#at; }
+      async setLocalDescription(description) {
+        this.#at = queue = Math.max(queue, performance.now()) + EACH_MS;
+        await super.setLocalDescription(description);
+        setTimeout(() => {
+          if (this.signalingState === 'closed') return;
+          const candidate = /a=(candidate:.*)/.exec(this.localDescription.sdp)?.[1];
+          if (candidate) this.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: { candidate, sdpMid: '0' } }));
+          this.dispatchEvent(new Event('icegatheringstatechange'));
+        }, this.#at - performance.now() + 5);
+      }
+      get iceGatheringState() { return this.#ready ? super.iceGatheringState : 'gathering'; }
+      get localDescription() {
+        const d = super.localDescription;
+        return d && !this.#ready ? new RTCSessionDescription({ type: d.type, sdp: d.sdp.replace(/^a=(candidate|end-of).*\r\n/gm, '') }) : d;
+      }
+    };
+  });
+};
+
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // A phone with Android 17, at home. `keeps`: does it keep Chrome off the Wi-Fi? Then it refuses to send

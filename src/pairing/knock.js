@@ -39,6 +39,7 @@ export const LONG = CREDS + FP + CHECK;
 export const DOORS = 3;
 const PARTS = 2;                // bits a socket can say with that many
 const SPARE = 12;               // more sockets than bits of a part: no solution once in 4000 times
+export const ENOUGH = SHORT * 8 / PARTS + 4;
 const TRIES = 4;                // Then as many more help. Likewise if some have no port yet, as on a busy phone
 // Sockets have a connection of their own, so that a device we know can call one and go on from there. Not
 // in Chrome once pages can't choose credentials: nobody can call them then, and it takes more of them, so
@@ -356,8 +357,9 @@ export class Knocker {
     if (pc) this.#shared.push(pc);
   }
 
-  /** How many there are. */
+  /** How many there are, and how many of them have a port by now. */
   get size() { return this.#count; }
+  get ready() { return this.#sockets.filter(({ pc }) => portsOf(pc).length).length; }
   /** The ports of those that are open, whatever their address. */
   get ports() {
     return this.#sockets.flatMap(({ pc }) => portsOf(pc));

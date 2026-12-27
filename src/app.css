@@ -281,6 +281,13 @@ body:has(.open-app.their-phone:not([hidden])) { background: var(--their-phone); 
 .shutter { grid-column: 2; width: 72px; height: 72px; border-radius: 50%; border: 4px solid var(--bg); outline: 4px solid #fff; outline-offset: 0; background: #fff; }
 .shutter:active, .shutter[data-taking] { background: var(--amber); opacity: 1; }
 .shutter:focus-visible { outline-color: var(--accent); outline-offset: 0; }
+/* A report for another phone's camera. White and as large as it gets, whatever the theme. */
+.codes { width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: max(8px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); border: 0; background: #fff; color: var(--ink); }
+.codes[open] { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.codes .sheet-head { align-self: stretch; background: none; }
+.codes button { background: var(--ink); color: #fff; }
+.codes canvas { width: min(100%, calc(100dvh - 170px)); image-rendering: pixelated; }
+.codes p { margin: 0; max-width: 30rem; text-align: center; text-wrap: balance; }
 /* A photo that has arrived, with what to do with it. */
 .photo { width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: max(12px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); border: 0; background: #000; color: #fff; }
 .photo[open] { display: flex; flex-direction: column; gap: 14px; animation: open .16s ease-out; }

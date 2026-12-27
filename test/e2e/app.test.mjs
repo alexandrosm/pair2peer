@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { android17, startServer, launchBrowser, openApp, sleep, BROWSERS, DIST } from './helpers.mjs';
+import { android17, phone, shyIphone, startServer, launchBrowser, openApp, sleep, BROWSERS, DIST } from './helpers.mjs';
 import { decode, encodeInfo, offerId } from '../../src/codec/sdp-codec-v3.js';
 import { codeToLink } from '../../src/codec/link.js';
 
@@ -304,6 +304,29 @@ test('the test is in the app: from Settings, with what happened before it, and b
   await a.context.close();
 });
 
+test('two phones that can\'t connect: the camera of one reads the report off the screen of the other', async () => {
+  const [a, b] = [await openApp(browser, server.url, { as: phone({ model: 'Pixel 9' }) }), await openApp(browser, server.url)];
+  await a.page.evaluate(() => { console.warn('a clue on the other phone'); for (let i = 0; i < 300; i++) console.log(`line ${i} ${Math.random()}`); });
+  await a.page.click('#open-settings');
+  await a.page.click('#open-report');
+  await a.page.waitForFunction(() => pair2peer.report.done, { timeout: 60000 });
+  await a.page.click('#report-show');
+  await a.page.waitForFunction(() => document.querySelector('#report-codes').open && document.querySelector('#report-code').width > 50);
+  const frames = await a.page.evaluate(() => pair2peer.report.frames.map(f => [...f]));
+  assert.ok(frames.length > 2 && frames.length <= 20, `${frames.length}`);
+  for (const [i, frame] of [...frames.slice(1), frames[1], frames[0]].entries()) {
+    assert.equal(await b.page.evaluate(f => pair2peer.accept(f), frame), 'report');
+    if (i === 1) assert.match(await b.page.$eval('#status', el => el.textContent), new RegExp(`2 of ${frames.length}`));
+  }
+  await b.page.waitForFunction(() => pair2peer.report.done && !document.querySelector('#view-report').hidden, { timeout: 60000 });
+  const text = await b.page.evaluate(() => pair2peer.report.text);
+  assert.match(text, /^pair2peer browser report[\s\S]*========== Pixel 9 · Android 16 · Chrome[^\n]* ==========\n\npair2peer browser report[\s\S]*The older part is left out[\s\S]*line 299/);
+  assert.doesNotMatch(text, /line 100 /);
+  await a.page.click('#report-codes button');
+  await a.page.waitForFunction(() => !document.querySelector('#report-codes').open);
+  await Promise.all([a, b].map(d => d.context.close()));
+});
+
 test('pairing starts although Chrome still counts hundreds of connections that are gone', async () => {
   const a = await openApp(browser, server.url);
   await a.page.click('#open-settings');
@@ -433,9 +456,26 @@ test('on Android 17, someone who came by a link is asked once the other phone do
   await a.context.close();
 });
 
+test('an iPhone that came by a link is asked for the camera once the other phone doesn\'t react, and then says where it is', async () => {
+  const offer = encodeInfo({ type: 'offer', ufrag: 'abcd', pwd: 'abcdefghijklmnopqrstuvwx', fpAlg: 'sha-256', fp: stranger, cands: [{ kind: 'host', addr: '192.168.77.105', port: 40000 }] }, 'offer');
+  const a = await openApp(browser, codeToLink(offer, server.url), { as: shyIphone });
+  const where = () => a.page.evaluate(() => [...pair2peer.code]).then(code => decode(Uint8Array.from(code)).cands.map(c => c.addr));
+  await a.page.waitForFunction(() => pair2peer.phase === 'answered', { timeout: 10000 });
+  assert.deepEqual(await where(), []);
+  await troubleOpen(a, true, 15000);
+  assert.equal(await troubleTitle(a), 'The other phone doesn\'t react yet');
+  await a.page.click('#trouble-allow');
+  await troubleOpen(a, false);
+  await a.page.waitForFunction(() => pair2peer.phase === 'answered' && document.querySelector('#camera').srcObject, { timeout: 15000 });
+  assert.match((await where())[0], /^\d+\.\d+\.\d+\.\d+$/);
+  await sleep(4000);
+  assert.equal(await a.page.$eval('#trouble', el => el.open), false, 'once is enough');
+  await a.context.close();
+});
+
 for (const [name, phone, title, step] of [
   ['someone who won\'t allow it now can go on, and hears it again when nothing gets through', { keeps: true }, 'Android is blocking Chrome', /The other phone may need the same/],
-  ['if this phone may, and the other one answers, the browser there may not', { there: '192.168.77.105' }, 'The other phone blocks its browser', /^On the other phone, open Settings → Apps → the browser with pair2peer → Permissions → Nearby devices/],
+  ['if this phone may, and the other one answers, the browser there may not', { there: '192.168.77.105' }, 'The other phone blocks its browser', /open Settings → Apps → the browser with pair2peer → Permissions → Nearby devices.*Local Network/],
   ['if the other phone doesn\'t answer at all, it\'s the Wi-Fi', {}, 'This Wi-Fi keeps the phones apart', /same Wi-Fi name.*hotspot/],
   ['it says so if Android sends everything over mobile data', { via: 'cellular' }, 'This phone is using mobile data', /Turn off mobile data on this phone/],
 ]) {
