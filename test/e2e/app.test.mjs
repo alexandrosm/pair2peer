@@ -459,7 +459,10 @@ test('on Android 17, someone who came by a link is asked once the other phone do
 test('an iPhone that came by a link is asked for the camera once the other phone doesn\'t react, and then says where it is', async () => {
   const offer = encodeInfo({ type: 'offer', ufrag: 'abcd', pwd: 'abcdefghijklmnopqrstuvwx', fpAlg: 'sha-256', fp: stranger, cands: [{ kind: 'host', addr: '192.168.77.105', port: 40000 }] }, 'offer');
   const a = await openApp(browser, codeToLink(offer, server.url), { as: shyIphone });
-  const where = () => a.page.evaluate(() => [...pair2peer.code]).then(code => decode(Uint8Array.from(code)).cands.map(c => c.addr));
+  const where = async () => {
+    const code = await a.page.waitForFunction(() => pair2peer.code?.length > 0 && [...pair2peer.code], { timeout: 5000 });   // it's drawn a moment later
+    return decode(Uint8Array.from(await code.jsonValue())).cands.map(c => c.addr);
+  };
   await a.page.waitForFunction(() => pair2peer.phase === 'answered', { timeout: 10000 });
   assert.equal((await where()).filter(addr => /^[\d.]+$/.test(addr)).length, 0, 'at most a name that only this phone can read');
   await troubleOpen(a, true, 15000);
