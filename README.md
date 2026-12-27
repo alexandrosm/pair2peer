@@ -11,8 +11,8 @@ internet beyond loading the app once.
 2. A moment later both screens flash green (you'll see it on the other phone), and each lists the other one with the same
    check code (like `7KQ-M2D`).
 3. Tap it to see what you can do together. **Peripherals** has its camera, microphone, speaker, screen, flashlight,
-   vibration, motion, location, scanner and NFC reader, to use from yours once someone allows it there. Or chat, draw
-   together, play four in a row, sea battle, dice or air hockey, and measure how far apart you are, by sound. Everything goes
+   vibration, motion, location, scanner and NFC reader, to use from yours once someone allows it there. Or chat, send
+   photos and files of any size, draw together, play four in a row, sea battle, dice or air hockey, and measure how far apart you are, by sound. Everything goes
    straight from one device to the other.
 4. More devices? The code for the next one is below the list. Whoever scans it is linked to everyone. Open one device,
    everyone, or just some of them: each of these has a chat and a drawing of its own.
@@ -110,6 +110,7 @@ src/
   rooms/               whom an app is open with: one device, some or everyone
   games/               the rules and boards of the games, and what keeps everyone at the same move
   ranging/             distance by sound: chirps, what the microphone hears, and the map
+  files/               sending files: who has what, fetching it, and going on where it stopped
   debug/               log capture and the in-app self-test
   pwa.js               service worker registration and update policy
 sw.js                  service worker: precaches the build

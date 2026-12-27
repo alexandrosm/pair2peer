@@ -60,17 +60,17 @@ function camera(use) {
 }
 
 // Over everything until it's closed, also if the connection ends meanwhile. It isn't saved by itself, because browsers
-// want a tap for that.
-function showPhoto(blob) {
-  const name = `photo-${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}.${blob.type === 'image/png' ? 'png' : 'jpg'}`;
-  const file = new File([blob], name, { type: blob.type }), url = URL.createObjectURL(file);
+// want a tap for that. `blob`: from the camera, or a File with a name of its own.
+export function showPhoto(blob) {
+  const own = blob instanceof File, name = own ? blob.name : `photo-${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}.${blob.type === 'image/png' ? 'png' : 'jpg'}`;
+  const file = own ? blob : new File([blob], name, { type: blob.type }), url = URL.createObjectURL(file);
   const share = button('Share', () => navigator.share({ files: [file] }).catch(() => { /* they changed their mind */ }), { className: 'secondary', hidden: !navigator.canShare?.({ files: [file] }) });
   const photo = el('dialog', { className: 'photo', 'aria-label': 'Photo', onclose() {
     photo.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);   // it may still be on its way to the downloads
   } },
-  iconButton('back', 'Back to the camera', () => photo.close()),
-  el('img', { src: url, alt: 'What the camera saw' }),
+  iconButton('back', own ? 'Back' : 'Back to the camera', () => photo.close()),
+  el('img', { src: url, alt: own ? name : 'What the camera saw' }),
   el('div', { className: 'keys' }, el('a', { className: 'button', href: url, download: name, textContent: 'Save' }), share));
   document.body.append(photo);
   photo.showModal();

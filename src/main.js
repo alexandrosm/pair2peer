@@ -1371,7 +1371,8 @@ window.pair2peer = {
   get code() { return session?.code ?? null; },
   get codeText() { return session?.code ? codeToText(session.code) : null; },
   /** The rooms (rooms/rooms.js), with what has been said and drawn in them. */
-  get rooms() { return rooms.list.map(r => ({ id: r.id, kind: r.kind, title: r.title, unread: { ...r.unread }, said: (r.apps.chat?.messages ?? []).map(([, text]) => text), strokes: r.apps.draw?.strokeCount ?? 0, score: r.apps.games?.matches.hockey?.state.score })); },
+  get rooms() { return rooms.list.map(r => ({ id: r.id, kind: r.kind, title: r.title, unread: { ...r.unread }, said: (r.apps.chat?.messages ?? []).map(([, text]) => text), strokes: r.apps.draw?.strokeCount ?? 0, score: r.apps.games?.matches.hockey?.state.score,
+    files: [...r.apps.files?.theirs.values() ?? []].flatMap(b => b.items.map(({ about: { name }, size, done, state }) => ({ name, size, done, state }))) })); },
   /** What Distance has measured in the open room: { a, b, far } for any two. */
   get distances() { return here?.apps.distance?.ranger?.all ?? null; },
   get strokeCount() { return this.rooms.reduce((n, r) => n + r.strokes, 0); },

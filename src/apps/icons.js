@@ -25,6 +25,8 @@ const LINES = {
   group: '<circle cx="8.5" cy="8" r="3.2"/><path d="M2.5 19.5c0-3.4 2.6-5.6 6-5.6s6 2.2 6 5.6M15.5 5.2a3.2 3.2 0 0 1 0 5.7M17.3 14.3c2.5.6 4.2 2.6 4.2 5.2"/>',
   games: '<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8.2 8.2h.01M15.8 15.8h.01M12 12h.01M15.8 8.2h.01M8.2 15.8h.01" stroke-width="2.6"/>',
   relay: '<circle cx="12" cy="5.5" r="3"/><path d="M12 8.5v3M4.5 19l4-4M19.5 19l-4-4"/><rect x="8" y="11.5" width="8" height="5" rx="1.5"/><circle cx="4" cy="20" r="1.2" fill="currentColor"/><circle cx="20" cy="20" r="1.2" fill="currentColor"/>',
+  files: '<path d="M13.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z"/><path d="M13.5 3v5.5H19M12 17.5v-6M9.5 14l2.5-2.5 2.5 2.5"/>',
+  photo: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.8" cy="9.6" r="1.6"/><path d="m4 17 5-4.5 3.5 3 3-2.5 4.5 4"/>',
   distance: '<path d="M3 12h18M3 12l3.5-3.5M3 12l3.5 3.5M21 12l-3.5-3.5M21 12l-3.5 3.5"/><path d="M12 8V5M12 19v-3"/>',
   dice: '<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8.2 8.2h.01M15.8 15.8h.01M12 12h.01" stroke-width="2.6"/>',
   four: '<circle cx="7.5" cy="7.5" r="3.4" fill="currentColor"/><circle cx="16.5" cy="7.5" r="3.4"/><circle cx="7.5" cy="16.5" r="3.4"/><circle cx="16.5" cy="16.5" r="3.4" fill="currentColor"/>',
