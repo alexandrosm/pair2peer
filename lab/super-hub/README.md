@@ -8,8 +8,9 @@ still there when everyone has left. Phones need nothing new for it.
 cd lab/super-hub && npm install && node hub.mjs
 ```
 
-It prints a QR code. Scan it with a phone's camera, or in the app. With *Groups* on (Experiments), the
-phone is also linked to everyone else at the hub, and shows the hub's code when you add a device.
+It prints a QR code. Scan it with a phone's camera, or in the app. The phone is then also linked to
+everyone else at the hub, and shows the hub's code for the next device. What you draw with everyone, or with the
+hub alone, is there again the next time.
 
 - Give the computer a fixed address in the router: the code contains it. `--address` and `--port`
   override what it finds.

@@ -2,7 +2,7 @@
 
 Where pair2peer is, and the order of the next steps. The why is in [design.md](design.md).
 
-## Now: a solid two-phone pairing app (3.9)
+## Now: a solid pairing app for up to eight devices (4.0)
 
 - One scan pairs two browsers on the same network (a second one is the backup),
   with no servers involved
@@ -15,11 +15,12 @@ Where pair2peer is, and the order of the next steps. The why is in [design.md](d
   permission; one rule covers every case (whoever scans a code replies to it); remembered devices reconnect with
   one scan in total ([protocol 1](protocol.md#1-pairing-flow)); `npm run serve` hands out the app
   without internet.
+- The first screen lists the devices, with the code for the next one. Behind each, behind some and behind everyone are
+  the apps to use together ([rooms](design.md#phones-as-hubs)).
 - Connected devices use each other's camera, microphone, speaker, screen, light, vibration, sensors, location, scanner
-  and NFC reader from a small launcher, each once its holder has allowed it ([protocol
-  5.3](protocol.md#53-using-each-others-parts)). To be tried on real phones, iPhones above all.
-- Experiments ship on master behind flags (now: `group`, [groups and phones as
-  hubs](design.md#phones-as-hubs)), and the browser report (`?test`)
+  and NFC reader, each once its holder has allowed it ([protocol
+  5.3](protocol.md#53-using-each-others-parts)). Tried on two Android phones; iPhones still to come.
+- Experiments ship on master behind flags (now: `names`), and the browser report (`?test`)
   checks any browser from the live site.
 - Unit tests and two-device browser tests run on every pull request; master deploys only if they pass.
 

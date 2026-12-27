@@ -39,13 +39,16 @@ export function fitStrokesForSync(strokes, maxBytes = MAX_MESSAGE_BYTES) {
 
 /** The drawing of a room, whether or not anyone here is looking at it. `send(msg)`: to all in it. */
 export class Board {
-  strokes = [];
+  strokes;
   #send;
   #live = new Map();            // who -> { number, last, count }, the strokes that others are drawing
   #number = 0;                  // of the stroke somebody draws here
   #view = null;
 
-  constructor(send) { this.#send = send; }
+  constructor(send, strokes = []) {
+    this.#send = send;
+    this.strokes = strokes;
+  }
 
   get strokeCount() { return this.strokes.length; }
 
@@ -222,7 +225,9 @@ export class Board {
 }
 
 const COLORS = { Black: '#000000', Red: '#ef4444', Blue: '#3b82f6', Green: '#10b981' };
-const boardOf = room => room.apps.draw ??= new Board(msg => room.send(msg));
+const boardOf = room => room.apps.draw ??= newBoard(room);
+/** `strokes`: what somebody has kept (the hub in lab/super-hub). */
+export const newBoard = (room, strokes) => new Board(msg => room.send(msg), strokes);
 
 /** The app: see index.js for what it consists of. */
 export const draw = {

@@ -147,6 +147,8 @@ export class Rooms extends EventTarget {
 
   /** `link` is here, for the first time or again. It may have forgotten the rooms we share. */
   joined(link) {
+    this.with(link);
+    this.all;                    // even if they are the first: a hub knows what was there before
     for (const id of this.#announced) if (this.#members.get(id).has(link.id)) this.#announce(this.#rooms.get(id), [link]);
     this.changed();
     for (const room of this.#rooms.values()) if (room.links.includes(link)) this.dispatchEvent(new CustomEvent('join', { detail: { room, link } }));

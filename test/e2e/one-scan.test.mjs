@@ -26,10 +26,10 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
           const [a, b] = [await open(), await open()];
           assert.equal((await accept(b, await code(a))), 'answered');
           await Promise.all([connected(a), connected(b)]);
-          await a.page.evaluate(() => pair2peer.send('hi'));
-          await hears(b, 'hi');
           const checks = await Promise.all([a, b].map(d => d.page.waitForFunction(() => /^\w{3}-\w{3}$/.exec(document.querySelector('#devices small')?.textContent)?.[0]).then(h => h.jsonValue())));
           assert.equal(checks[0], checks[1]);
+          await a.page.evaluate(() => pair2peer.send('hi'));
+          await hears(b, 'hi');
           assert.match(await peer(a), /^(\w\w:){31}\w\w$/);
           assert.deepEqual([...a.errors, ...b.errors], []);
           await close(a, b);

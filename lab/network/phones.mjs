@@ -14,6 +14,7 @@ import path from 'node:path';
 import { execSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { enter, hears } from '../../test/e2e/helpers.mjs';
 
 const here = fileURLToPath(import.meta.url);
 const PORT = 8123;
@@ -141,8 +142,8 @@ i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netn
       if (known && process.env.CAMERA) {
         const took = [];
         for (const [user, owner] of [[a, b], [b, a]]) {
-          await user.waitForSelector('[data-app="camera"]');
-          await user.click('[data-app="camera"]');
+          await enter({ page: user }, 'parts');
+          await user.click('#parts [data-app="camera"]');
           await owner.waitForSelector('#lend[open] #lend-yes:not([disabled])', { timeout: 10000 });
           const t = Date.now();
           await owner.click('#lend-yes');
@@ -155,7 +156,7 @@ i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netn
             return [(n() - before) / 3, `${v?.videoWidth}x${v?.videoHeight}`];
           });
           took.push(`${frames.toFixed(0)} pictures a second, ${size}`);
-          await user.click('#app-back');
+          await user.click('#screen-back');
           await owner.waitForFunction(() => !pair2peer.lending.length, { timeout: 10000 });
         }
         console.log(`       A sees B's camera ${took[0]}, ${took[1]}; B sees A's ${took[2]}, ${took[3]}`);
@@ -166,7 +167,7 @@ i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netn
         for (let i = 0; i < Number(process.env.AGAIN); i++) {
           const [away, stays] = i % 2 ? [a, b] : [b, a];
           await away.goto('about:blank');
-          await stays.waitForFunction(() => pair2peer.phase === 'offering', { timeout: 60000 });
+          await stays.waitForFunction(() => pair2peer.phase === 'offering' && !pair2peer.connected, { timeout: 60000 });
           await sleep(6000);
           await away.goto(url); await away.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000, polling: 20 });
           const t = Date.now(); let ok = false;
@@ -188,7 +189,7 @@ i=20; for n in pa pb; do ip link add wlan0 netns $n type veth peer name v$n netn
           b = phones[1] = await start('pb');
           while (Date.now() - t < 60000 && !ok) { await sleep(50); ok = await b.evaluate(() => pair2peer.connected); }
           took.push(ok ? Date.now() - t : Infinity);
-          if (ok) { await sleep(500); await b.evaluate(() => pair2peer.send('back')); await a.waitForFunction(() => document.querySelector('#messages').textContent.endsWith('back'), { timeout: 5000 }); }
+          if (ok) { await sleep(500); await b.evaluate(() => pair2peer.send('back')); await hears({ page: a }, 'back'); }
         }
         console.log(`       killed and started again: connected after ${took.join(', ')} ms without a scan`);
       }

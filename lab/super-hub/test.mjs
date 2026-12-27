@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startServer, launchBrowser, openApp, sleep } from '../../test/e2e/helpers.mjs';
+import { enter, startServer, launchBrowser, openApp, sleep } from '../../test/e2e/helpers.mjs';
 import { startHub } from './hub.mjs';
 
 const server = await startServer();
@@ -19,14 +19,14 @@ const check = async (name, fn) => { const t = Date.now(); await fn(); console.lo
 try {
   for (const [label, flags] of [['today', []], ['changed credentials refused', ['--force-fieldtrials=WebRTC-NoSdpMangleUfrag/Enabled/']]]) {
     const browser = await launchBrowser(flags);
-    const open = (query = '?flags=group') => openApp(browser, server.url + query);
+    const open = (query = '') => openApp(browser, server.url + query);
     const scan = d => d.page.evaluate(c => pair2peer.accept(c), Array.from(hub.code));
     const close = devs => Promise.all(devs.map(d => d.context.close()));
     try {
       await check(`${label}: a phone joins with one scan of the permanent code, ten times over`, async () => {
         const times = [];
         for (let i = 0; i < 10; i++) {
-          const d = await open(i % 2 ? '?flags=group' : '?flags=none');
+          const d = await open();
           await sleep(1200);
           const t = Date.now();
           assert.equal(await scan(d), 'answered');
@@ -50,41 +50,40 @@ try {
         const [a, b, c] = [await open(), await open(), await open()];
         await b.page.evaluate(x => pair2peer.accept(x), await a.page.evaluate(() => Array.from(pair2peer.code)));
         await Promise.all([a, b].map(members(1)));
-        await a.page.click('#add-device');
-        await a.page.waitForFunction(() => pair2peer.phase === 'offering', { timeout: 5000 });
+        await a.page.waitForFunction(() => pair2peer.phase === 'offering', { timeout: 12000 });
         await scan(a);
         await Promise.all([a, b].map(members(2)));
         await a.page.waitForFunction(l => pair2peer.link === l, { timeout: 5000 }, hub.link);
-        const d = await open(`?flags=group${new URL(await a.page.evaluate(() => pair2peer.link)).hash}`);
+        const d = await open(new URL(await a.page.evaluate(() => pair2peer.link)).hash);
         await Promise.all([a, b, d].map(members(3)));
         await close([a, b, c, d]);
       });
       await check(`${label}: the drawing is still there after everyone left and the hub restarted`, async () => {
-        const a = await open();
-        await scan(a);
-        await members(1)(a);
-        const before = hub.store.strokeCount;
-        await a.page.click('#open-draw');
+        const [a, a2] = [await open(), await open()];
+        await Promise.all([a, a2].map(scan));
+        await Promise.all([a, a2].map(members(2)));
+        const before = hub.store.strokesIn('all');
+        await enter(a, 'draw', 'Everyone');
         const box = await (await a.page.$('#board')).boundingBox();
         await a.page.mouse.move(box.x + 20, box.y + 20);
         await a.page.mouse.down();
         await a.page.mouse.move(box.x + 90, box.y + 60, { steps: 3 });
         await a.page.mouse.up();
         await sleep(500);
-        assert.equal(hub.store.strokeCount, before + 1);
-        await close([a]);
+        assert.equal(hub.store.strokesIn('all'), before + 1);
+        await close([a, a2]);
         hub.close();
         await sleep(1000);
         hub = await startHub(quiet);
         assert.equal(String(hub.code), same, 'the printed code still works');
-        const b = await open();
-        await scan(b);
-        await members(1)(b);
-        await b.page.waitForFunction(k => pair2peer.strokeCount === k, { timeout: 5000 }, before + 1);
-        await close([b]);
+        const [b, b2] = [await open(), await open()];
+        for (const d of [b, b2]) await scan(d);
+        await Promise.all([b, b2].map(members(2)));
+        for (const d of [b, b2]) await d.page.waitForFunction(k => pair2peer.rooms.find(r => r.kind === 'all')?.strokes === k, { timeout: 5000 }, before + 1);
+        await close([b, b2]);
       });
       await check(`${label}: someone who hasn't read the code properly is turned away`, async () => {
-        const d = await openApp(browser, `${server.url}?flags=none`, { as: p => p.evaluateOnNewDocument(() => {
+        const d = await openApp(browser, server.url, { as: p => p.evaluateOnNewDocument(() => {
           const sign = SubtleCrypto.prototype.sign;
           SubtleCrypto.prototype.sign = async function (...args) { const mac = new Uint8Array(await sign.apply(this, args)); mac[0] ^= 1; return mac.buffer; };
         }) });

@@ -5,7 +5,7 @@ import {
   encodeInfo, decode, parseSDP, selectCandidates, InvalidCodeError,
 } from '../../src/codec/sdp-codec-v3.js';
 import { decodeMessage, encodeMessage, MAX_MESSAGE_BYTES, utf8ByteLength } from '../../src/net/protocol.js';
-import { fitStrokesForSync, mountCanvas } from '../../src/apps/canvas.js';
+import { Board, fitStrokesForSync } from '../../src/apps/canvas.js';
 import { waitForGathering } from '../../src/pairing/session.js';
 import { Scanner } from '../../src/qr/scanner.js';
 
@@ -81,7 +81,7 @@ test('fitStrokesForSync keeps the newest strokes under the byte limit', () => {
   assert.deepEqual(fitted[fitted.length - 1], strokes[strokes.length - 1]);
 });
 
-test('mountCanvas unlocks drawing on lostpointercapture without pointerup', () => {
+test('a board: strokes end with the finger or without, others draw too, and it goes on when nobody looks', () => {
   const listeners = new Map(), lines = [];
   const canvas = {
     width: 0,
@@ -92,12 +92,8 @@ test('mountCanvas unlocks drawing on lostpointercapture without pointerup', () =
     setPointerCapture() {},
   };
   const sent = [];
-  const board = mountCanvas({
-    canvas,
-    palette: { querySelectorAll: () => [] },
-    clearButton: { addEventListener() {} },
-    send: msg => { sent.push(msg); return true; },
-  });
+  const board = new Board(msg => sent.push(msg));
+  const close = board.mount({ canvas, palette: { querySelectorAll: () => [] }, clearButton: { addEventListener() {} } });
   listeners.get('pointerdown')({ pointerId: 1, clientX: 10, clientY: 10, preventDefault() {} });
   listeners.get('lostpointercapture')({ pointerId: 1 });
   assert.equal(board.strokeCount, 1);
@@ -126,6 +122,22 @@ test('mountCanvas unlocks drawing on lostpointercapture without pointerup', () =
   lines.length = 0;
   board.receive({ type: 'add-stroke', number: 2, stroke: { color: '#ef4444', points: [[10, 10], [20, 20], [30, 30], [40, 40]].map(([x, y]) => ({ x, y })) } }, null, 'a');
   assert.deepEqual(lines, [[20, 20], [30, 30], [40, 40]]);
+
+  // Closed in the middle of a stroke, and others go on.
+  listeners.get('pointerdown')({ pointerId: 3, clientX: 30, clientY: 30, preventDefault() {} });
+  close();
+  assert.deepEqual([board.strokeCount, sent.at(-1).type], [2, 'add-stroke']);
+  lines.length = 0;
+  board.receive(part(3, [10, 10], [20, 20]), null, 'a');
+  board.receive({ type: 'add-stroke', number: 3, stroke: { color: '#ef4444', points: [{ x: 10, y: 10 }, { x: 20, y: 20 }] } }, null, 'a');
+  assert.deepEqual([board.strokeCount, lines], [3, []]);
+
+  // What we asked for comes when there is something here by now: that counts.
+  board.receive({ type: 'state-sync', state: { canvas: { strokes: [] } } });
+  assert.equal(board.strokeCount, 3);
+  const later = new Board(() => {});
+  later.receive({ type: 'state-sync', state: { canvas: { strokes: board.strokes } } });
+  assert.equal(later.strokeCount, 3);
 });
 
 test('waitForGathering resolves immediately when the peer connection closes', async () => {
