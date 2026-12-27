@@ -358,8 +358,9 @@ test('both codes scanned and no way through: the app says why, and stops scannin
   assert.match(await a.page.$eval('#trouble-title', el => el.textContent), /different networks|can't reach each other|blocking/);
   assert.ok(await a.page.$$eval('#trouble-steps li', lis => lis.length) >= 2);
   assert.equal(await a.page.evaluate(c => pair2peer.accept(c), [...reply]), 'ignored');
+  const old = await a.page.evaluate(() => pair2peer.codeText);
   await a.page.click('#trouble-again');
-  await a.page.waitForFunction(() => pair2peer.phase === 'offering' && pair2peer.code?.length > 0, { timeout: 15000 });
+  await a.page.waitForFunction(old => pair2peer.phase === 'offering' && pair2peer.codeText && pair2peer.codeText !== old, { timeout: 15000 }, old);
   assert.equal(await a.page.evaluate(c => pair2peer.accept(c), [...reply]), 'stale');
   assert.match(await a.page.$eval('#status', el => el.textContent), /older one/);
   await a.context.close();
