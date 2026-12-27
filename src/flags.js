@@ -8,10 +8,6 @@
 // there are none.
 
 export const EXPERIMENTS = {
-  group: {
-    label: 'Groups',
-    about: 'Connect more than two devices. Turn it on on every device. Once connected, “Add a device” keeps showing a code, and whoever scans it is linked to everyone in the group.',
-  },
   names: {
     label: 'Chrome\'s coming change',
     about: 'Chrome will stop allowing something that lets it connect to Firefox with one scan. This tries another way. Turn it on on both devices and scan Firefox\'s code with Chrome. While it\'s on, Chrome connects to nobody by itself, and Firefox uses more battery.',

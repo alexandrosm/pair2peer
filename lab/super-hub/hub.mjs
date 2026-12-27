@@ -141,7 +141,7 @@ export async function startHub({ address = lanAddress(), port = 4434, state = '.
     `a=candidate:1 1 udp 2130706431 ${candidate} typ host`].join('\r\n') + '\r\n';
   const code = encodeSDP(sdpOf('offer', { ...me, setup: 'actpass', candidate: `${address} ${port}` }), 'offer');
   const group = new Group({ fp: me.fp });
-  const store = mountStore(path.join(state, 'drawing.json'));
+  const store = mountStore(path.join(state, 'drawing.json'), { links: () => group.links, me: () => group.id, send: (msg, links) => group.send(msg, links) });
 
   const front = dgram.createSocket('udp4');
   const routes = new Map();     // 'address:port' -> { at, theirs, relay, to, pending }
@@ -237,13 +237,14 @@ export async function startHub({ address = lanAddress(), port = 4434, state = '.
   }, 10000);
 
   group.addEventListener('join', ({ detail: { link } }) => {
-    group.send({ type: 'hello', app: 'pair2peer', version: 'hub', device: name, keeps: true, kind: 'hub', can: [...Object.keys(EVERYONE), 'reachable', 'store'], code: codeToText(code) }, [link]);
+    group.send({ type: 'hello', app: 'pair2peer', version: 'hub', device: name, keeps: true, kind: 'hub', can: [...Object.keys(EVERYONE), 'reachable', 'store'], apps: ['draw'], code: codeToText(code) }, [link]);
+    store.joined(link);
     log(`Joined: ${COLON(link.fp).slice(0, 11)}… (${group.size} here)`);
   });
   group.addEventListener('leave', ({ detail: { link, reason } }) => log(`Left: ${link.name}, ${reason} (${group.size} here)`));
   group.addEventListener('message', ({ detail: { link, msg } }) => {
-    if (msg.type === 'hello') group.describe(link, { name: cleanName(msg.device) });
-    else store.receive(msg, answer => group.send(answer, [link]));
+    if (msg.type === 'hello') group.describe(link, { name: cleanName(msg.device), joins: !!msg.kind });
+    else store.receive(link, msg);
   });
 
   await new Promise((resolve, reject) => { front.once('error', reject); front.bind(port, '0.0.0.0', resolve); });
@@ -258,5 +259,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const options = { address: arg('address'), port: arg('port') && Number(arg('port')), state: arg('state') ?? fileURLToPath(new URL('./state', import.meta.url)), app: arg('app') };
   const hub = await startHub(Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)));
   const qr = generate(hub.link);
-  console.log(`\n${qr.toString({ on: '  ', off: '██', padX: 4, padY: 2 })}\n\nScan this with a phone's camera, or in the app. The code always works, so it can be printed:\n${hub.link}\n\nKeep the state folder: printed codes depend on it. Anyone who sees the code and is on this\nnetwork can join. Turn on Groups in the app (Experiments) to be linked to everyone else here.\n`);
+  console.log(`\n${qr.toString({ on: '  ', off: '██', padX: 4, padY: 2 })}\n\nScan this with a phone's camera, or in the app. The code always works, so it can be printed:\n${hub.link}\n\nKeep the state folder: printed codes depend on it. Anyone who sees the code and is on this\nnetwork can join, and is linked to everyone else here.\n`);
 }

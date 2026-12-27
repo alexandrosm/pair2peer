@@ -16,6 +16,15 @@ const LINES = {
   draw: '<path d="m4 20 1-4.2L16.2 4.6a2.2 2.2 0 0 1 3.2 3.2L8.2 19zM14 6.8 17.2 10"/>',
   open: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 7.7-1.5M12 15v2"/>',
   back: '<path d="m15 5-7 7 7 7"/>',
+  forward: '<path d="m9 5 7 7-7 7"/>',
+  parts: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
+  phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>',
+  tablet: '<rect x="4" y="2.5" width="16" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>',
+  computer: '<rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7M12 16.5v4"/>',
+  hub: '<rect x="3" y="4.5" width="18" height="6" rx="1.8"/><rect x="3" y="13.5" width="18" height="6" rx="1.8"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/>',
+  group: '<circle cx="8.5" cy="8" r="3.2"/><path d="M2.5 19.5c0-3.4 2.6-5.6 6-5.6s6 2.2 6 5.6M15.5 5.2a3.2 3.2 0 0 1 0 5.7M17.3 14.3c2.5.6 4.2 2.6 4.2 5.2"/>',
+  picked: '<circle cx="12" cy="12" r="9" fill="currentColor"/><path d="m8 12.3 2.8 2.7L16 9.5" stroke="#fff"/>',
+  unpicked: '<circle cx="12" cy="12" r="9"/>',
   turn: '<path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/><circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3M6 2l3 3-3 3"/>',
 };
 

@@ -4,7 +4,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { startServer, launchBrowser, openApp, sleep, BROWSERS } from './helpers.mjs';
+import { disconnect, enter, said, startServer, launchBrowser, openApp, sleep, BROWSERS } from './helpers.mjs';
 
 let server;
 let browser;
@@ -20,7 +20,6 @@ const accept = (dev, code) => dev.page.evaluate(c => pair2peer.accept(c), code);
 const connected = (dev, timeout = 5000) => dev.page.waitForFunction(() => pair2peer.connected, { timeout });
 const link = dev => dev.page.evaluate(() => { const u = new URL(pair2peer.link); return u.hash; });
 const cameraOn = dev => dev.page.$eval('#camera', v => v.srcObject !== null);
-const chat = dev => dev.page.$eval('#messages', el => el.textContent);
 const open = (query = '', opts) => openApp(browser, server.url + query, { bothScan: true, ...opts });
 const close = (...devs) => Promise.all(devs.map(d => d.context.close()));
 
@@ -74,7 +73,7 @@ test('after disconnecting, the phone that came in through a link still leaves it
   const b = await open(await link(a));
   await accept(a, (await state(b)).code);
   await Promise.all([connected(a), connected(b)]);
-  await a.page.click('#disconnect');
+  await disconnect(a);
   await b.page.waitForFunction(() => !pair2peer.connected && pair2peer.phase === 'offering', { timeout: 10000 });
   assert.equal(await cameraOn(b), false);
   await b.page.click('#use-camera');
@@ -107,6 +106,7 @@ test('over plain http the second phone still pairs, and is not remembered', asyn
   await Promise.all([connected(a), connected(b)]);
   await sleep(300);
   assert.deepEqual(await a.page.evaluate(() => pair2peer.peers), []);
+  await enter(b);
   assert.equal(await b.page.$eval('#check-code', el => el.textContent), 'needs https');
   await close(a, b);
 });
@@ -119,8 +119,8 @@ test('remembered devices reconnect with one scan in total, by link', async () =>
   const t0 = Date.now();
   await Promise.all([connected(a), connected(b)]);   // nobody scans b
   assert.ok(Date.now() - t0 < 3000, `took ${Date.now() - t0} ms`);
-  assert.match(await chat(a), /Reconnected to a device you know/);
-  const codes = await Promise.all([a, b].map(d => d.page.waitForFunction(() => /^\w{3}-\w{3}$/.test(document.getElementById('check-code').textContent) && document.getElementById('check-code').textContent).then(h => h.jsonValue())));
+  assert.match(await said(a), /Connected again/);
+  const codes = await Promise.all([a, b].map(d => d.page.waitForFunction(() => /^\w{3}-\w{3}$/.exec(document.querySelector('#devices small')?.textContent)?.[0]).then(h => h.jsonValue())));
   assert.equal(codes[0], codes[1]);
   await close(a, b);
 });

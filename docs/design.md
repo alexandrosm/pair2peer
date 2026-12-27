@@ -121,7 +121,7 @@ pass it to the next over a hotspot. iPhones have no equivalent, so rung 1 stays 
 
 A group needs somebody to let others in, connect them and bring newcomers up to date. None of that
 takes special hardware, so in pair2peer every member can do it, and a hub is a member that can do
-more. (Experiment `group`; `src/group/`.)
+more. (`src/group/`)
 
 | Ability | Who | What |
 |---|---|---|
@@ -135,7 +135,12 @@ more. (Experiment `group`; `src/group/`.)
 **One rule makes the group.** Every member tells its links who else it is linked to, whenever that
 changes. Two devices that hear of each other and aren't linked connect directly, passing ordinary
 codes through whoever told them; the larger fingerprint starts. Joining, merging two groups and
-repairing a lost link all follow. Nobody is in charge, and the group outlives whoever started it.
+repairing a lost link all follow. Nobody is in charge, and the group outlives whoever started it. Two who
+have parted on purpose aren't introduced again: only a scan brings them back together.
+
+**Rooms.** With everyone linked to everyone, "whom is this for?" is a question of whom to send it to. So there are rooms:
+one with each device, one with everyone, and any with some of them. A room has its own chat, its own drawing and so on,
+and nobody hosts it ([protocol 5.4](protocol.md#54-rooms)). That also gives the app its shape: first whom, then what.
 
 **A hub speaks the phones' protocol.** Its code is an ordinary offer that never goes stale, answered
 like any other; phones [whisper](protocol.md#13-one-scan-between-strangers) their reply to it. What a browser can't do is keep a port and a password for good and

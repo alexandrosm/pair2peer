@@ -496,16 +496,18 @@ JSON object with a string `type`:
 | | `place: { at, ports }` | where it can be called next time (1.4) |
 | | `kind: "browser"` or `"hub"`, `can`, `code` | what it can do; a hub's code |
 | | `has` | the parts others can ask to use (5.3); missing from versions before 3.17 |
-| `bye` | `closing` | goodbye; `closing: true` if only the page is closing |
+| | `apps` | what one can do with it in a room (5.4); missing before 4.0, which have `parts`, `chat` and `draw` |
+| `bye` | `closing`, `only` | goodbye; `closing: true` if only the page is closing, `only: true` if it's for you alone: then neither calls the other when a third one mentions it |
 | `meet`, `knock-proof` | | about how they connected (1.4, 1.3) |
 | `members`, `signal` | | how a group forms (`src/group/group.js`) |
+| `room` | `id`, `members` | some of us have a room now (5.4) |
 | `use`, `use-…` | `id`, … | using each other's parts (5.3) |
 | `chat` | `text` | rendered as text, never HTML |
 | `stroke-part` | `number`, `color`, `points` | what someone has drawn since the last one, while they still draw; from 3.18 on |
 | `add-stroke` | `stroke: { color: "#rrggbb", points: [{x, y}] }`, `number` | a whole stroke. The canvas is 400 wide and 540 high whatever the screen size; 300 high before 3.18 |
 | `clear-canvas` | | |
-| `request-state` | | sent on open by the answerer; when two meet again, by whoever has no drawing |
-| `state-sync` | `state: { canvas: { strokes } }` | reply to `request-state` |
+| `request-state` | | what is on the drawing? Asked by whoever has nothing there, of each device that joins the room |
+| `state-sync` | `state: { canvas: { strokes } }` | reply to `request-state`; ignored if there is something by now |
 
 A message that is not a JSON object with a `type` is treated as `chat` text, which is how pair2peer
 3.0 sent chat. Unknown types are ignored. Messages over 256 KiB (measured in UTF-8 bytes) are refused
@@ -556,7 +558,7 @@ A connected device can use parts of the other one, if whoever holds that one all
 | `location` | | `at: [latitude, longitude]`, `within` metres, `when`; or `lost: true` |
 | `scanner` | | `code`: what it says |
 | `nfc` | | `tag`: its number, `says`: its records as text |
-| `report` | | `done` and `total` while the device tests itself; then `report: true` with the text as a file, or `false` if someone there stopped it. Not on the launcher: *Test this phone* asks for it |
+| `report` | | `done` and `total` while the device tests itself; then `report: true` with the text as a file, or `false` if someone there stopped it. Not among the parts one can tap: *Test this phone* asks for it |
 
 - **Being asked.** One question at a time, and a tap in its first 0.6 seconds doesn't count: it may have been meant for
   something else. After three refusals in a row, or ten questions, nobody there is asked about anything by the same
@@ -572,6 +574,24 @@ A connected device can use parts of the other one, if whoever holds that one all
   to another of them, the first use ends. Anyone else hears `busy`.
 - **The end.** It takes nothing more than closing the app that uses it, *Stop* on the device that lends, or losing the
   connection. Whatever was on is off then.
+
+### 5.4 Rooms
+
+What people do together, they do in a room: one with each device, one with everyone who is connected, and those that
+someone has opened with some of them. All in a room are linked to each other, so whoever has something for it sends it to
+each of them, and nobody relays or hosts anything. Messages for a room (`chat`, `stroke-part`, `add-stroke`,
+`clear-canvas`, `request-state`, `state-sync`) say in `room` which one it is:
+
+| `room` | |
+|---|---|
+| missing | the one with just the two of us. Versions before 4.0 know no other, so what everyone writes shows up there too |
+| `"all"` | everyone who is connected |
+| an id | some of us. `room` with `id` and `members` (fingerprints in hex, the sender's included) went ahead of the first message |
+
+- **Who is in it** doesn't change. A `room` message counts only if both its sender and its receiver are among the
+  `members` and the id is new. Messages from anyone else for that room are ignored.
+- **Coming back.** Rooms outlast a lost connection, and a closed page on the other side: whoever stayed sends `room`
+  again when they return, and they ask with `request-state` for what is on the drawing. Chat isn't repeated.
 
 ## 6. Security properties
 

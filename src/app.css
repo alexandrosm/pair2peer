@@ -67,9 +67,10 @@ h3 { font-size: 1rem; margin: 10px 0 0; }
 
 /* --- pairing --- */
 
-/* White whatever the theme: the code needs it, and then the top bar belongs to your half. */
-#app:has(#view-pair:not([hidden])) > .top { background: #fff; color: var(--ink); }
-#app:has(#view-pair:not([hidden])) > .top .badge { color: #9a5b00; }
+/* White whatever the theme: the code needs it, and then the top bar belongs to your half. Unless there are devices to
+   show first. */
+#app:has(#view-pair:not([hidden], [data-connected])) > .top { background: #fff; color: var(--ink); }
+#app:has(#view-pair:not([hidden], [data-connected])) > .top .badge { color: #9a5b00; }
 
 .pair { flex: 1; display: flex; flex-direction: column; background: var(--ink); }
 .your-half { background: #fff; color: var(--ink); }
@@ -128,6 +129,24 @@ h3 { font-size: 1rem; margin: 10px 0 0; }
   .your-half { grid-row: 1 / -1; }
   .qr-card { width: calc(100dvh - 56px); }
   .their-half { min-height: 7rem; }
+}
+
+/* Others are connected: they come first. Then what has just happened to them, or what the code below it is for. */
+.devices { padding: 4px 16px 16px; background: var(--bg); }
+.pair[data-connected] :is(.your-half, .their-half, .cant-scan) { order: 1; }
+.pair[data-connected] .your-half { padding: 10px 0; }
+.pair[data-connected] .qr-card { width: min(100%, 38dvh); margin: 0 auto; }
+/* Until there's a code for the next one: it worked. */
+.pair[data-connected] .qr-card[data-state="empty"] { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b7f4f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='m8.5 12.3 2.4 2.4 4.6-5'/%3E%3C/svg%3E") center / 42% no-repeat; }
+.pair[data-connected]:has(#camera-off:not([hidden])) .their-half { flex-basis: auto; min-height: 0; display: grid; }
+.pair[data-connected] .camera-off { position: static; padding: 14px 28px; }
+.pair[data-connected][data-no-code] :is(.your-half, .their-half, .cant-scan) { display: none; }
+.pair[data-connected][data-no-code] { background: var(--bg); }
+@media (orientation: landscape) and (max-height: 560px) {
+  .pair[data-connected] { grid-template-rows: auto auto 1fr auto; }
+  .pair[data-connected] .your-half { grid-area: 1 / 1 / 5 / 2; }
+  .pair[data-connected] .qr-card { width: calc(100dvh - 76px); }
+  .pair[data-connected][data-no-code] { grid-template-columns: 1fr; }
 }
 
 .icon-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: none; color: inherit; }
@@ -208,12 +227,44 @@ input:not([type]), input[type="text"] {
 .steps { margin: 0 0 16px; padding-left: 1.2rem; display: grid; gap: 8px; }
 .steps:empty { display: none; }
 
-/* --- connected: what's yours on white, and their phone in ink, like the halves of the pairing screen --- */
+/* --- lists to choose from: devices, or apps --- */
 
-.connected, .home, .open-app { flex: 1; display: flex; flex-direction: column; gap: 12px; }
-.connected-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.connected-head button { flex: none; }
-#check-line { margin: -6px 0 0; }
+.devices, .lines { display: grid; gap: 8px; align-content: start; }
+.line { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; padding: 9px 14px 9px 10px; border-radius: 18px; background: var(--panel); color: var(--text); font-weight: 400; text-align: left; }
+.line:active { background: var(--panel-2); }
+.line > svg { flex: none; color: var(--muted); }
+.line[aria-checked="true"] > svg { color: var(--accent); }
+.line-icon { flex: none; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; background: #2456e6; color: #fff; }
+.line[data-kind="all"] .line-icon, .line[data-kind="some"] .line-icon { background: #0b7f4f; }
+.line-text { flex: 1; min-width: 0; display: grid; line-height: 1.3; }
+.line-text strong { font-size: 1.05rem; overflow-wrap: anywhere; }
+.line-text small { color: var(--muted); font-size: .85rem; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.line:has(.unread) small { color: var(--text); }
+.devices > .row { margin-top: 0; }
+.devices > .row > :first-child { flex: 1; }
+
+/* Something has arrived for a screen that isn't up. Below the bar with Back, so that nobody taps it by mistake. */
+.notices { position: fixed; z-index: 4; top: max(58px, calc(env(safe-area-inset-top) + 50px)); left: max(8px, calc(50vw - 15rem + 8px)); right: max(8px, calc(50vw - 15rem + 8px)); display: grid; gap: 8px; }
+.notices .line { background: var(--ink); color: #fff; box-shadow: 0 4px 18px rgb(8 14 34 / .45); animation: arrive .18s ease-out; }
+.notices .line small { color: #dfe4f0; }
+.notices .line > svg { color: #b3bddb; }
+@keyframes arrive { from { transform: translateY(-12px); opacity: 0; } }
+
+/* --- the screens behind the first one. A device, or its parts, looks like that phone: in ink, like the halves of the
+   pairing screen --- */
+
+.screen, .screen-body, .room, .chat { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.screen-body > * { flex: 1; }
+.screen-head { display: flex; align-items: center; gap: 2px; margin-left: -10px; }
+#screen-title, #lend-title { outline: none; }
+#screen-back { position: relative; flex: none; }
+#screen-back[data-unread]::after { content: ""; position: absolute; top: 8px; right: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--amber); }
+.screen { padding-top: max(8px, env(safe-area-inset-top)); }
+#app:has(#view-screen:not([hidden])) > .top { display: none; }
+.room > .fine { margin: 0; }
+.room > .fine:empty { display: none; }
+.room .peers { margin: 0; font-size: 1rem; }
+.room > .wide:last-child { margin-top: auto; }
 .check-code { white-space: nowrap; color: var(--text); font-size: 1.05rem; letter-spacing: .08em; }
 
 .their-phone {
@@ -228,14 +279,11 @@ input:not([type]), input[type="text"] {
   background: var(--bg);
   color: var(--text);
 }
-.home > .their-phone { flex: 1; display: flex; flex-direction: column; gap: 18px; padding: 14px 14px 16px; border-radius: 30px; }
-/* The hole for its front camera. */
-.home > .their-phone:not([data-kind="computer"])::before { content: ""; width: 12px; height: 12px; border-radius: 50%; margin: 0 auto -8px; background: #000; }
-.home > .their-phone[data-kind="computer"] { border-radius: 16px; }
+#their-phone { display: flex; flex-direction: column; gap: 22px; padding-top: 6px; }
 .their-phone .hint { margin: 0; text-align: center; color: var(--muted); font-size: .9rem; text-wrap: balance; }
-.home > .their-phone .hint { margin-top: auto; }
+#their-phone .hint { margin-top: auto; }
 .tiles:empty { display: none; }
-.home > .their-phone .tiles:empty + .hint { margin-bottom: auto; padding: 0 12px; }
+#their-phone .tiles:empty + .hint { margin-bottom: auto; padding: 0 12px; }
 .their-phone ::placeholder { color: var(--muted); opacity: 1; }
 
 .owners { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
@@ -248,20 +296,11 @@ input:not([type]), input[type="text"] {
 .tile:active .tile-icon { background: var(--amber); color: var(--ink); }
 .tile-name { font-size: .8rem; line-height: 1.2; }
 
-.dock { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.dock button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; border-radius: var(--radius); }
-.unread { min-width: 1.5em; padding: 1px 6px; border-radius: 1em; background: var(--amber); color: var(--ink); font-size: .8rem; text-align: center; }
+.unread { flex: none; min-width: 1.5em; padding: 1px 6px; border-radius: 1em; background: var(--amber); color: var(--ink); font-size: .8rem; font-weight: 600; text-align: center; }
 
-/* An open app has the whole screen. One that uses their phone looks like their phone. */
-#app:has(.open-app:not([hidden])) > .top { display: none; }
-body:has(.open-app.their-phone:not([hidden])) { background: var(--their-phone); }
-.open-app { padding-top: max(8px, env(safe-area-inset-top)); }
-.open-app.their-phone { margin: -4px -16px calc(-1 * max(16px, env(safe-area-inset-bottom))); padding: max(12px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); animation: open .16s ease-out; }
+body:has(.screen.their-phone:not([hidden])) { background: var(--their-phone); }
+.screen.their-phone { padding-top: max(12px, env(safe-area-inset-top)); animation: open .16s ease-out; }
 @keyframes open { from { transform: scale(.94); border-radius: 30px; opacity: .6; } }
-.app-head { display: flex; align-items: center; gap: 2px; margin-left: -10px; }
-#app-title, #lend-title { outline: none; }
-#app-back { position: relative; }
-#app-back[data-unread]::after { content: ""; position: absolute; top: 8px; right: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--amber); }
 .app-body, .app, .asking { flex: 1; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
 .keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .keys button { padding-inline: 14px; }
@@ -355,8 +394,6 @@ video.mirrored { transform: scaleX(-1); }
 .cover :is(img, video) { width: 100%; height: 100dvh; object-fit: contain; background: #000; }
 .cover button { position: absolute; top: max(10px, env(safe-area-inset-top)); right: 10px; background: rgb(16 27 59 / .8); }
 
-#panel-chat:not([hidden]) { flex: 1; display: flex; flex-direction: column; min-height: 14rem; }
-
 .messages {
   list-style: none;
   margin: 0;
@@ -426,7 +463,7 @@ video.mirrored { transform: scaleX(-1); }
   100% { opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .connect-flash, .open-app.their-phone, .asking[data-state="asking"] svg { animation: none; }
+  .connect-flash, .notices .line, .screen.their-phone, .asking[data-state="asking"] svg { animation: none; }
 }
 
 /* --- small things --- */

@@ -8,11 +8,13 @@ internet beyond loading the app once.
 
 1. Point the second phone's normal camera at the code and open the link. With the app open on both,
    point either one at the other's code.
-2. A moment later both screens flash green (you'll see it on the other phone), then show
-   **Connected** and the same check code (like `7KQ-M2D`).
-3. Each phone now shows what the other one has. Tap its camera, microphone, speaker, screen, flashlight,
-   vibration, motion, location, scanner or NFC reader to use it from yours, once someone allows it there. Or chat and
+2. A moment later both screens flash green (you'll see it on the other phone), and each lists the other one with the same
+   check code (like `7KQ-M2D`).
+3. Tap it to see what you can do together. **Peripherals** has its camera, microphone, speaker, screen, flashlight,
+   vibration, motion, location, scanner and NFC reader, to use from yours once someone allows it there. Or chat and
    draw together. Everything goes straight from one device to the other.
+4. More devices? The code for the next one is below the list. Whoever scans it is linked to everyone. Open one device,
+   everyone, or just some of them: each of these has a chat and a drawing of its own.
 
 If nothing happens within a few seconds after scanning just one, let the first phone scan the second one's screen too.
 
@@ -43,13 +45,14 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
   By default no ICE servers are configured, so the browsers contact nothing but each other.
 - A code is also a link: the second phone needs no app open and no camera permission.
 - *Settings → Both phones must scan* keeps out anyone who merely saw your code.
-- Connected devices can use each other's parts, from a small launcher that shows what the other one has. Whoever
+- Up to eight devices. One scan links a newcomer to everyone, any of them can add the next, and it goes on when the first
+  one leaves. A [super-hub](lab/super-hub/README.md) on a computer has one code that always works.
+- What you do together, you do with one device, with some or with everyone ([protocol
+  5.4](docs/protocol.md#54-rooms)).
+- Connected devices can use each other's parts, from a screen that shows what the other one has. Whoever
   holds that one is asked first, for each part or for everything at once, sees what is in use and can stop it
   ([protocol 5.3](docs/protocol.md#53-using-each-others-parts)).
 - Devices that have paired connect again without a scan, about a second after the app is open on both.
-- Experiment (`?flags=group` on every device): groups of up to eight. One scan links a newcomer to
-  everyone, any phone can keep adding devices, and a [super-hub](lab/super-hub/README.md) on a
-  computer has one code that always works.
 - Experiment (`?flags=names` on both): one scan from Chrome to Firefox as it will have to work once Chrome
   no longer lets pages choose their connection's name and password ([how](lab/names/README.md)).
 - With no internet at all, a computer can hand the app to phones: `npm run serve`.
@@ -93,14 +96,15 @@ src/
   qr/                  QR rendering (lean-qr) and camera scanning (ZXing-C++, as WebAssembly)
   net/                 data channel messages, connection diagnostics
   parts/               lending a phone's camera and the like: what there is, asking, sound and picture
-  apps/                the launcher, the apps that use the other phone's parts, chat and the shared canvas
+  apps/                the screens: devices, what to do with them, and the apps (index.js lists them)
+  rooms/               whom an app is open with: one device, some or everyone
   debug/               log capture and the in-app self-test
   pwa.js               service worker registration and update policy
 sw.js                  service worker: precaches the build
 scripts/               build, dev server, icon rendering
 test/unit/             Node tests: codec (with golden vectors from 3.0), QR, pairing rules
 test/e2e/              two browser contexts pairing in headless Chrome
-test/stress/           randomized pairing rounds (npm run test:stress)
+test/stress/           randomized pairing rounds (npm run test:stress), and impatient fingers (npm run test:fingers)
 lab/v3-codec/          browser experiments behind the codec's design
 src/group/             groups: links between everyone, and who can do what
 lab/super-hub/         a hub on a computer, joined with a permanent code
@@ -119,6 +123,7 @@ npm run dev          # http://localhost:8000/ with on-the-fly bundling, no servi
 npm test             # unit tests, then build + end-to-end tests in headless Chrome
 npm run build        # dist/: hashed bundle, static files, precaching service worker
 npm run test:stress  # randomized pairing rounds: scan lag, reloads mid-pairing (not in CI)
+npm run test:fingers # three phones, tapped at random: whatever happens, nothing is left on (not in CI)
 ```
 
 Set `CHROME_PATH` if Chrome isn't at `/usr/bin/google-chrome`. The app has a debug API in the

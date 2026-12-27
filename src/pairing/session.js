@@ -47,6 +47,7 @@ const SLOW_AFTER_MS = 12000;
 const STALL_MS = 10000;          // the network path works but the encrypted channel doesn't open
 const KNOCK_POLL_MS = 250;       // how often to look for someone connecting to our offer
 const LISTEN_POLL_MS = 25;       // the same, when knocks may carry a reply
+const UNSEEN_POLL_MS = 500;      // and while our code isn't on screen
 const FEW_KNOCKS = 8;            // more than this is someone sending a reply
 const KNOCKS_SETTLE_MS = 400;    // how long to tell the two apart
 const KNOCKS_LOST_MS = 2000;     // nothing new for this long: the reply isn't coming that way
@@ -233,6 +234,9 @@ export class PairingSession extends EventTarget {
     this.#calledAt = -Infinity;
     this.#getReady();
   }
+
+  /** Can someone see our code? If not, look less often whether anybody has scanned it. */
+  onScreen = true;
 
   /** The camera went on or off. Scanning works either way, but is quicker when we expect it. */
   set scanning(on) {
@@ -432,8 +436,8 @@ export class PairingSession extends EventTarget {
   // doesn't, scanning works as always; there are just no hints and no shortcut.)
   #watchForKnocks(offer) {
     const waiting = () => offer === this.#offer && !this.#link && !offer.settled && !offer.reply?.scanned;
-    const poll = offer.reader ? LISTEN_POLL_MS : KNOCK_POLL_MS;
-    let someoneNew = false;
+    let someoneNew = false, heard = -Infinity;
+    const pause = () => (!this.onScreen && performance.now() - heard > KNOCK_FOR_MS ? UNSEEN_POLL_MS : offer.reader ? LISTEN_POLL_MS : KNOCK_POLL_MS);
     const onReply = offer.onReply = reply => this.#onKnocks(offer, reply, waiting).catch(err => console.warn('Reply by knocking not used:', err));
     const look = async () => {
       if (!waiting()) return;
@@ -444,6 +448,7 @@ export class PairingSession extends EventTarget {
         for (const { id } of [...atOffer, ...atDoors.flat(), ...offer.reception?.visited ? [{ id: 'reception' }] : []]) {
           if (offer.knocks.has(id)) continue;
           offer.knocks.add(id);
+          heard = performance.now();
           someoneNew = true;
           this.#stopMeeting();   // whoever is standing here comes first
           clearTimeout(offer.busyTimer);
@@ -463,9 +468,9 @@ export class PairingSession extends EventTarget {
         console.warn('Watching for connections stopped:', err);
         return;
       }
-      offer.timer = setTimeout(look, poll);
+      offer.timer = setTimeout(look, pause());
     };
-    offer.timer = setTimeout(look, poll);
+    offer.timer = setTimeout(look, pause());
   }
 
   // Is a reply coming in, so that anything else should wait? A plain connection knocks once or twice.

@@ -16,7 +16,7 @@
 // it; `connect` makes sessions for new links, and a hub that only introduces others leaves it out.
 //
 // Messages: members { members: [{ fp, name, hub, code }] }, signal { to, from, id, code | gone },
-// bye { closing }: goodbye, on purpose or only because the page is closing
+// bye { closing, only }: goodbye, on purpose or only because the page is closing; to you only, or to everyone
 //
 // Events: join { link }, leave { link, reason, bye }, state { link }, message { link, msg }
 
@@ -29,6 +29,7 @@ const CALL_MS = 12000;             // how long an introduction may take
 const RETRY_MS = 1500;             // doubled every time
 const MAX_TRIES = 5;
 const LEFT_MS = 4000;              // someone said goodbye: others may list them a little longer
+const BYE_MS = 150;                // for our goodbye to get out before the connection closes
 const HELLO_MS = 1000;             // tell others about someone who hasn't said who they are
 const MAX_LISTED = 32;
 
@@ -50,7 +51,7 @@ export class Group extends EventTarget {
   #links = new Map();      // id (fingerprint as hex) -> link
   #calls = new Map();      // id -> { session, nonce, timer }
   #tries = new Map();      // id -> { count, after }
-  #left = new Map();       // id -> until when to ignore others mentioning it
+  #left = new Map();       // id -> until when to ignore others mentioning it. Infinity: until one scans the other again
   #connect;
   #enabled;
   #timer = null;
@@ -60,11 +61,13 @@ export class Group extends EventTarget {
    * @param {object} o
    * @param {Uint8Array} o.fp     our fingerprint
    * @param {boolean} [o.enabled] false: plain links, nobody is told about anybody
+   * @param {Iterable<string>} [o.without]  ids of those we don't want to be introduced to
    * @param {(o: { knock: boolean }) => PairingSession} [o.connect]
    */
-  constructor({ fp, enabled = true, connect = null }) {
+  constructor({ fp, enabled = true, without = [], connect = null }) {
     super();
     this.id = toHex(fp);
+    for (const id of without) this.#left.set(id, Infinity);
     this.#enabled = enabled;
     this.#connect = connect;
   }
@@ -124,6 +127,16 @@ export class Group extends EventTarget {
     this.#reconcile();
   }
 
+  /** Say goodbye to this one, and stay with the others. */
+  drop(link) {
+    if (this.#links.get(link.id) !== link) return;
+    this.send({ type: 'bye', only: true }, [link]);
+    this.#left.set(link.id, Infinity);
+    const { close } = link;
+    link.close = () => setTimeout(close, BYE_MS);
+    this.remove(link, 'you disconnected');
+  }
+
   send(msg, to = this.links) {
     const data = encodeMessage(msg);
     let sent = 0;
@@ -142,8 +155,7 @@ export class Group extends EventTarget {
     for (const id of [...this.#calls.keys()]) this.#cancel(id);
     const links = this.links;
     this.#links.clear();
-    // Give the goodbye a moment to get out.
-    if (links.length) setTimeout(() => links.forEach(l => l.close()), 150);
+    if (links.length) setTimeout(() => links.forEach(l => l.close()), BYE_MS);
   }
 
   // ---------- internals ----------
@@ -152,8 +164,9 @@ export class Group extends EventTarget {
 
   #tell() {
     if (!this.#enabled || this.#closed) return;
-    // Not before they've said hello: whether someone is a hub decides how to reach it.
-    const about = this.links.filter(l => l.known).map(l => ({ fp: l.id, name: l.name, ...(l.hub && l.code && { hub: true, code: codeToText(l.code) }) }));
+    // Not before they've said hello: whether someone is a hub decides how to reach it. And there are some that can't be
+    // introduced to anyone (`joins`).
+    const about = this.links.filter(l => l.known && l.joins !== false).map(l => ({ fp: l.id, name: l.name, ...(l.hub && l.code && { hub: true, code: codeToText(l.code) }) }));
     for (const link of this.links) this.send({ type: 'members', members: about.filter(m => m.fp !== link.id) }, [link]);
   }
 
@@ -164,7 +177,7 @@ export class Group extends EventTarget {
     if (this.#enabled && msg.type === 'members') this.#onMembers(link, msg);
     else if (this.#enabled && msg.type === 'signal') this.#onSignal(link, msg).catch(err => console.warn('Introduction failed:', err));
     else if (msg.type === 'bye') {
-      this.#left.set(link.id, Date.now() + LEFT_MS);
+      this.#left.set(link.id, msg.only === true ? Infinity : Date.now() + LEFT_MS);
       this.remove(link, 'the other device disconnected', msg.closing !== true);
     } else this.#emit('message', { link, msg });
   }
@@ -260,7 +273,7 @@ export class Group extends EventTarget {
     const bytes = codeOf(code, from);
     if (!bytes) return;
     const refuse = () => this.send({ type: 'signal', to: from, from: this.id, id: nonce, gone: true }, [link]);
-    if (!this.#connect) return refuse();
+    if (!this.#connect || this.#left.get(from) === Infinity) return refuse();
     if (decode(bytes).type === 'answer') {
       if (call?.nonce === nonce) await call.session.accept(bytes);
       return;

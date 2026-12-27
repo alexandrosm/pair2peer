@@ -17,6 +17,7 @@
     "test:unit": "node --test \"test/unit/*.test.mjs\"",
     "test:e2e": "node scripts/build.mjs && node --test --test-concurrency=1 \"test/e2e/*.test.mjs\"",
     "test:stress": "node scripts/build.mjs && node test/stress/pairing.mjs",
+    "test:fingers": "node scripts/build.mjs && node test/stress/fingers.mjs",
     "lab": "node lab/v3-codec/harness.mjs",
     "lab:sizes": "node lab/v3-codec/sizes.mjs",
     "lab:rediscovery": "node lab/rediscovery/sweep-headless.mjs",

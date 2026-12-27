@@ -132,6 +132,34 @@ test('saying goodbye is not undone by those who have not heard yet', async () =>
   assert.deepEqual([linkedTo(X), linkedTo(M)], [[2], [1]]);
 });
 
+test('leaving one of them, and staying with the others', async () => {
+  const [X, M, N] = [1, 2, 3].map(i => member(i));
+  wire(X, M);
+  wire(X, N);
+  await tick(40);
+  const gone = [];
+  M.addEventListener('leave', e => gone.push([e.detail.link.fp[0], e.detail.bye]));
+  X.drop(X.links.find(l => l.fp[0] === 2));
+  await tick(5000);          // neither of them is called back, though both hear of the other through N
+  assert.deepEqual([linkedTo(X), linkedTo(M), linkedTo(N), gone], [[3], [3], [1, 2], [[1, true]]]);
+  wire(X, M);                // until one scans the other again
+  await tick(20);
+  assert.deepEqual([linkedTo(X), linkedTo(M)], [[2, 3], [1, 3]]);
+});
+
+test('those that can\'t be introduced are left out, and so are those we want nothing to do with', async () => {
+  const [X, M] = [member(1), member(2, { without: [toHex(fpOf(3))] })];
+  let calls = 0;
+  const N = member(3, { connect: () => { calls++; return fakeConnect(3)(); } }), old = member(4, { enabled: false });
+  wire(X, M);
+  wire(X, N);
+  const { la } = wire(X, old);
+  X.describe(la, { joins: false });
+  await tick(60);
+  assert.deepEqual([linkedTo(X), linkedTo(M), linkedTo(N)], [[2, 3, 4], [1], [1]]);
+  assert.equal(calls, 1, 'it tried, was refused, and waits');
+});
+
 test('a group has a limit, and rubbish does not upset it', async () => {
   const X = member(1, { connect: null });
   for (let i = 2; i <= MAX_MEMBERS; i++) wire(X, member(i, { connect: null }));

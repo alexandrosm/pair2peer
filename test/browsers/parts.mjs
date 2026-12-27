@@ -90,9 +90,10 @@ try {
       window.heard = () => Math.max(0, ...ears.map(ear => { const s = new Float32Array(ear.fftSize); ear.getFloatTimeDomainData(s); return Math.max(...s.map(Math.abs)); }));
     });
     const there = await has(user), results = [];
+    for (const [on, tap] of [[0, '#devices .line'], [1, '#room-apps [data-app="parts"]:not([disabled])']]) await until(user, ([on, tap]) => pair2peer.screens.length > on || document.querySelector(tap)?.click(), [on, tap]);
     for (const part of Object.keys(checks)) {
       if (!there.includes(part) || (owns === 'webkit' && ['camera', 'microphone'].includes(part)) || (uses === 'webkit' && part === 'speaker')) { results.push(`${part} –`); continue; }
-      await user.click(`[data-app="${part}"]`);
+      await user.click(`#parts [data-app="${part}"]`);
       await until(owner, () => document.querySelector('#lend').open && !document.querySelector('#lend-yes').disabled);
       await owner.click('#lend-yes');
       const opened = await until(user, p => !!document.querySelector(`.app-${p}`), part);
@@ -102,7 +103,7 @@ try {
       results.push(`${part} ${good ? 'ok' : opened === null ? `DOES NOT OPEN (${await user.evaluate(() => document.querySelector('.asking')?.textContent)})` : 'FAILS'}`);
       await user.evaluate(() => history.back());
       if (await until(owner, () => !pair2peer.lending.length) === null) { failed++; results.push(`${part} DOES NOT END`); }
-      await until(user, () => !document.querySelector('#home').hidden);
+      await until(user, () => pair2peer.screens.at(-1) === 'parts');
     }
     console.log(`${uses.padEnd(8)} uses ${owns.padEnd(8)} ${results.join(', ')}`);
     await owner.close();

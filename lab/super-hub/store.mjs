@@ -1,21 +1,27 @@
-// The hub's 'store' ability: the shared drawing outlives everyone who made it.
+// The hub's 'store' ability: what everyone has drawn outlives them. It's in the same rooms as the phones
+// (src/rooms/rooms.js), and keeps what is on each sheet.
 
 import fs from 'node:fs';
-import { fitStrokesForSync } from '../../src/apps/canvas.js';
+import { draw, newBoard } from '../../src/apps/canvas.js';
+import { Rooms } from '../../src/rooms/rooms.js';
 
-const MAX_STROKES = 2000;
-const usable = s => typeof s?.color === 'string' && Array.isArray(s.points) && s.points.length > 0 && s.points.length <= 4000;
-
-export function mountStore(file) {
-  let strokes = [];
-  try { strokes = JSON.parse(fs.readFileSync(file, 'utf8')).filter(usable); } catch { /* nothing yet */ }
-  const save = () => fs.writeFileSync(file, JSON.stringify(strokes));
+/** `links`, `me` and `send`: see Rooms. */
+export function mountStore(file, { links, me, send }) {
+  const rooms = new Rooms({ links, me, send });
+  let kept = {};                 // id of a room -> its strokes
+  try { kept = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* nothing yet */ }
+  if (Array.isArray(kept)) kept = { all: kept };   // from before there were rooms
   return {
-    get strokeCount() { return strokes.length; },
-    receive(msg, reply) {
-      if (msg.type === 'add-stroke' && usable(msg.stroke) && strokes.length < MAX_STROKES) { strokes.push(msg.stroke); save(); }
-      else if (msg.type === 'clear-canvas') { strokes = []; save(); }
-      else if (msg.type === 'request-state') reply({ type: 'state-sync', state: { canvas: { strokes: fitStrokesForSync(strokes) } } });
+    strokesIn: id => kept[id]?.length ?? 0,
+    receive(link, msg) {
+      const room = rooms.receive(link, msg);
+      if (!room) return;
+      const board = room.apps.draw ??= newBoard(room, kept[room.id]);
+      draw.receive(room, link, msg);
+      if (!['add-stroke', 'clear-canvas'].includes(msg.type)) return;
+      kept[room.id] = board.strokes;
+      fs.writeFileSync(file, JSON.stringify(kept));
     },
+    joined: link => rooms.joined(link),
   };
 }
