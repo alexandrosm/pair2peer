@@ -2,12 +2,20 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import dgram from 'node:dgram';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { startRelay } from '../../lab/relay/turn.mjs';
+import { encodeInfo } from '../../src/codec/sdp-codec-v3.js';
 import { enter, hears, leaveRoom, openApp, phone, sleep, startServer, launchBrowser } from './helpers.mjs';
 
-let server, browser, relay;
-before(async () => { [server, browser, relay] = await Promise.all([startServer(), launchBrowser(), startRelay()]); });
-after(async () => { await browser?.close(); await server?.close(); relay?.close(); });
+// `google`: in place of its server, which isn't there for the tests. It says what one behind a router would hear.
+let server, browser, relay, google;
+before(async () => { [server, browser, relay, google] = await Promise.all([startServer(), launchBrowser(), startRelay(), startRelay({ seen: ({ port }) => ({ address: '203.0.113.7', port }) })]); });
+after(async () => { await browser?.close(); await server?.close(); relay?.close(); google?.close(); });
 
 const until = (d, fn, arg, timeout = 15000) => d.page.waitForFunction(fn, { timeout, polling: 50 }, arg);
 const setting = () => ({ urls: [relay.url], username: relay.user, credential: relay.password });
@@ -192,6 +200,94 @@ test('someone far away: a link there, and one back, which finds the tab with the
   await tab.goto(url);
   await tab.waitForFunction(() => document.querySelector('#status').textContent.startsWith('That link answers a code that is gone'), { timeout: 8000 });
   await tab.close();
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await Promise.all([a, b].map(d => d.context.close()));
+});
+
+const withStun = as => async page => {
+  await as(page);
+  await page.evaluateOnNewDocument(stun => {
+    navigator.share = async what => { window.shared = what; };
+    window.asked = 0;
+    window.RTCPeerConnection = class extends RTCPeerConnection {
+      constructor(c) {
+        const theirs = u => /^stun:stun\.l\.google\.com:\d+$/.test(u);
+        if ((c?.iceServers ?? []).some(o => [o.urls].flat().some(theirs))) window.asked++;
+        super({ ...c, iceServers: (c?.iceServers ?? []).map(o => ({ ...o, urls: [o.urls].flat().map(u => (theirs(u) ? stun : u)) })) });
+      }
+    };
+  }, google.url.replace('turn:', 'stun:'));
+};
+
+const outsideOf = kinds => kinds.filter(kind => kind !== 'host');
+
+test('they\'re somewhere else: one tap makes a link that works from there, with nothing set up', async () => {
+  const a = await openApp(browser, server.url, { as: withStun(phone({ model: 'Pixel 9' })), viewport: { width: 390, height: 780, isMobile: true, hasTouch: true } });
+  await sleep(500);
+  assert.deepEqual([outsideOf(await relayCalls(a)), await a.page.evaluate(() => asked)], [[], 0], 'nobody is asked before that');
+  await a.page.click('#cant-scan');
+  assert.match(await text(a, '#send-link-text'), /same Wi-Fi/);
+  const before = await a.page.evaluate(() => pair2peer.link);
+  await a.page.click('#elsewhere');
+  await until(a, () => !document.querySelector('#send-link').disabled && document.querySelector('#send-link').textContent === 'Send a link');
+  assert.match(await text(a, '#send-link-text'), /wherever it is.*send back/);
+  assert.match(await text(a, '#elsewhere-text'), /server of Google's tells each device its address/);
+  assert.deepEqual(outsideOf(await relayCalls(a)), ['srflx']);
+  await a.page.click('#send-link');
+  const { url } = await a.page.evaluate(() => shared);
+  assert.ok(url !== before && url === await a.page.evaluate(() => pair2peer.link));
+
+  // Here they are on the same network after all, so one link is enough.
+  const b = await openApp(browser, url, { as: withStun(phone({ model: 'moto g84 5G' })) });
+  for (const d of [a, b]) await relayed(d, false);
+  assert.equal(await a.page.evaluate(() => document.querySelector('#no-camera').open), false);
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await Promise.all([a, b].map(d => d.context.close()));
+});
+
+test('whoever has answered from afar goes on calling until the reply gets there', async () => {
+  // Or the router there would forget about it, and let nothing in. Someone who isn't there yet, but whose door it is:
+  const heard = [], door = dgram.createSocket('udp4').unref();
+  const here = Object.values(os.networkInterfaces()).flat().find(i => i.family === 'IPv4' && !i.internal).address;
+  await new Promise(r => door.bind(0, here, r));
+  door.on('message', () => heard.push(performance.now()));
+  const offer = encodeInfo({ type: 'offer', ufrag: 'abcdefgh', pwd: 'abcdefghijklmnopqrstuvwx', fpAlg: 'sha-256', fp: Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 1),
+    cands: [{ kind: 'host', addr: '10.99.99.99', port: 40000 }, { kind: 'srflx', addr: door.address().address, port: door.address().port }] }, 'offer');
+  const b = await openApp(browser, server.url, { as: withStun(phone()) });
+  assert.equal(await accept(b, [...offer]), 'answered');
+  await b.page.waitForSelector('#send-reply:not([hidden])', { timeout: 5000 });
+  await sleep(24000);            // left to itself, a browser stops after 15
+  const lately = heard.filter(at => at > performance.now() - 4000).length;
+  assert.ok(lately > 5, `${lately} calls in the last 4 s`);
+  await b.context.close();
+  door.close();
+});
+
+test('a relay for everyone: where nothing else works, they connect through it with one tap', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p2p-relay-'));
+  execFileSync(process.execPath, [fileURLToPath(new URL('../../scripts/build.mjs', import.meta.url))], { env: { ...process.env, OUT: dir, RELAY: `${relay.url} username: ${relay.user} password: ${relay.password}` } });
+  const own = await startServer(dir);
+  t.after(() => { fs.rmSync(dir, { recursive: true, force: true }); return own.close(); });
+  const openThere = (model, walled) => openApp(browser, own.url, { viewport: { width: 390, height: 780, isMobile: true, hasTouch: true }, as: withStun(async page => {
+    await phone({ model })(page);
+    await page.evaluateOnNewDocument(walled => { window.RTCPeerConnection = class extends RTCPeerConnection { constructor(config) { super({ ...config, ...(walled && { iceTransportPolicy: 'relay' }) }); } }; }, walled);
+  }) });
+  const a = await openThere('Pixel 9', true), b = await openThere('moto g84 5G', false);
+  // It can't send anything directly, so its code says nothing of where it is, and the other one can't call.
+  await until(a, () => pair2peer.code?.length > 0);
+  assert.deepEqual([await relayCalls(a), await a.page.evaluate(() => pair2peer.iceServers)], [[], []], 'the relay isn\'t asked before that');
+  await accept(b, await code(a));
+  await accept(a, await reply(b));
+  await a.page.waitForSelector('#trouble[open] #trouble-outside:not([hidden])', { timeout: 40000 });
+  assert.match(await text(a, '#trouble-outside-text'), /127\.0\.0\.1 passes on what they send\. It can't read any of it/);
+  await a.page.click('#trouble-outside');
+  await until(a, () => document.querySelector('#status').textContent.startsWith('Once more, over the internet'));
+  await until(a, () => pair2peer.code?.length > 0);
+  for (let i = 0; !(await relayCalls(a)).includes('relay'); i++) { assert.ok(i < 40); await sleep(100); }
+  await accept(b, await code(a));
+  await sleep(300);
+  await accept(a, await reply(b));
+  for (const d of [a, b]) await relayed(d, true);
   assert.deepEqual([...a.errors, ...b.errors], []);
   await Promise.all([a, b].map(d => d.context.close()));
 });

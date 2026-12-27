@@ -65,7 +65,9 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 - Where two devices can't reach each other, or aren't in the same place, a relay (a TURN server you enter in Settings) can
   pass everything on, unread. Only one of them needs it. The two then find out together what's in the way, say so, and
   change to a direct connection as soon as there is one ([protocol
-  1.5](docs/protocol.md#15-through-a-relay)). From afar it takes a link there and one back.
+  1.5](docs/protocol.md#15-through-a-relay-and-over-the-internet)). From afar it takes a link there and one back.
+- Someone in another home can be reached with nothing set up: *Can't scan? → They're somewhere else* makes a link that works
+  from there. Google's STUN server then tells each device its own address, and they connect directly.
 - With no internet at all, a computer can hand the app to phones: `npm run serve`.
 - The connection is encrypted with DTLS, keyed to the fingerprints exchanged in the codes. Both
   screens show a check code derived from those fingerprints.
@@ -74,7 +76,7 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 
 Limits, for now:
 
-- **Same network**, unless you have a relay. Guest Wi-Fi and other networks with client isolation keep devices apart.
+- **Same network**, or two ordinary homes, unless you have a relay. Many mobile networks let nobody in, and guest Wi-Fi and other networks with client isolation keep devices apart.
   *Settings → Relay* takes the address, name and password of any TURN server, such as your own coturn or one from a provider.
   *Allow pairing across networks* adds Google's public STUN server, which sometimes
   connects devices on different networks (it learns their public IP addresses).
@@ -166,6 +168,12 @@ certificate can be stored, permissions, cameras. It takes a few seconds and prod
 or share, with the log of what happened before it. While two devices are connected, the one that's tested also asks the
 other one for its report, so one person can send both. If they can't connect, *Show as codes* puts the report on the
 screen, and pair2peer's camera on the other phone reads it. Flags live in [`src/flags.js`](src/flags.js).
+
+**A relay for everyone.** There's no free public TURN server to rely on, since they pass on all the traffic. (The one that the
+Open Relay Project describes didn't answer in December 2026.) But you can put one into your copy of the app. Set `RELAY` when you build it to what your provider shows (address,
+name and password, in any form), or on GitHub add it under *Settings → Secrets and variables → Actions → Variables*. The app
+then offers it where two devices can't connect directly, or aren't in the same place, and doesn't contact it before someone
+wants that. Its password is in the page for all to see, so take an account that can't cost you anything.
 
 **Releases.** Every pull request runs the unit and browser tests. A push to master that passes
 builds and deploys to GitHub Pages. The version comes from GitVersion: commit messages follow

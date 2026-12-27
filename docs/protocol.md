@@ -339,10 +339,11 @@ Measured between two Chromes on one computer, from the code on screen to connect
 the other one was waiting, 3 to 4 s with processors six times slower. See [lab/meet](../lab/meet/README.md)
 and [lab/network](../lab/network/README.md). Not yet measured on phones.
 
-### 1.5 Through a relay
+### 1.5 Through a relay, and over the internet
 
 Since 4.3, for devices that can't reach each other directly, or aren't in the same place. Nothing here happens unless
-someone has entered a TURN server (*Settings → Relay*), and only one of the two needs it. All of it is in
+someone has entered a TURN server (*Settings → Relay*), and only one of the two needs it; or unless someone taps *They're
+somewhere else* or *Try over the internet* (since 4.6), see below. All of it is in
 [`src/net/relay.js`](../src/net/relay.js), and [lab/relay](../lab/relay/README.md) has a small server to try it with.
 
 **In the code.** The offer then has two more addresses: where its device is seen from outside (srflx), and where the relay
@@ -363,10 +364,25 @@ The last two also let the relay be on the side that scans.
 
 **Somewhere else.** *Can't scan?* sends the offer as a link, as always, and whoever opens it gets their reply as a link
 to send back. Opened on the first device, it is passed on to the tab with the offer (a `BroadcastChannel`). In between may
-lie many minutes, but browsers give up on a connection after 5 to 15 seconds. So the replying side adds the relay's
-address to it again every 2 seconds, for up to 20 minutes. That has the browser go on calling, on the same connection with
-the same credentials, and lets it come back from `failed`. (Tried in Chrome 159, Firefox and WebKit: connected within 0.12 s
-after 40 s of silence.)
+lie many minutes, but browsers give up on a connection after 5 to 15 seconds. So the replying side adds the outside addresses
+to it again every 2 seconds, for up to 20 minutes, each time with another `foundation`: Chrome and Safari take no notice of
+one that they have given up on. That has the browser go on calling, on the same connection with the same credentials, and lets
+it come back from `failed`. It also keeps a way in open in the router there, which otherwise closes after half a minute or
+two. The offering side stays reachable because its browser asks the STUN or TURN server again every 10 seconds. (Tried in
+Chrome 159, Firefox and WebKit. On simulated networks with routers: connected 0.2 s after a reply that took 100 s. Before 4.6,
+Chrome and Safari stopped calling after 15 seconds, so a reply had to come back within a minute or so.)
+
+**With nothing set up.** Two people in different homes mostly need no relay, only each other's address as seen from outside. So
+*Can't scan?* has a choice, *They're somewhere else*, and after a failure on different networks there is *Try over the
+internet*. From then on, until the page is closed, connections ask Google's STUN server where they are seen from. The offer then
+has one more address (srflx), and the reply comes back as above. When it arrives, both have called the other one's address, so
+both routers let them in. That fails where a router or a mobile network uses another port for every address it sends to. Then
+it takes a relay.
+
+Such devices are marked `far` in `members`, so that others in the group are introduced to them the same way.
+
+**A relay for everyone.** Whoever builds the app can put a TURN server in (`RELAY`, see the README). It is used only after one
+of those two taps, too.
 
 **Finding a direct way.** Two devices that are connected through a relay look for a direct way as well: right away,
 then after 6, 12, 25 and 50 seconds and every two minutes from then on, and whenever someone returns to the app or asks for it.
@@ -557,7 +573,7 @@ JSON object with a string `type`:
 | | `apps` | what one can do with it in a room (5.4); missing before 4.0, which have `parts`, `chat` and `draw` |
 | `bye` | `closing`, `only` | goodbye; `closing: true` if only the page is closing, `only: true` if it's for you alone: then neither calls the other when a third one mentions it |
 | `meet`, `knock-proof` | | about how they connected (1.4, 1.3) |
-| `members`, `signal` | | how a group forms (`src/group/group.js`) |
+| `members`, `signal` | `members: [{ fp, name, hub, code, far }]`, … | how a group forms (`src/group/group.js`) |
 | `moved` | | the last message over this connection; the rest comes over a direct one (1.5) |
 | `way` | `ask`, `saw` | look for a direct way now; what this device saw when there was none (1.5) |
 | `relay`, `has-relay` | `relay: { urls, username, credential }` | someone offers their relay to this device; it has one now |
@@ -773,8 +789,8 @@ admit members.
   FIDO's cross-device sign-in adds a Bluetooth proximity check for
   this reason; pair2peer relies on the network boundary and the check code.
 - **Network exposure.** With default settings no ICE servers are configured: the browser contacts
-  nothing but the other device. With public STUN enabled, Google's STUN server learns each device's
-  public IP address. With a relay (1.5), whoever runs it learns the addresses of both, when they are connected through it and
+  nothing but the other device. With public STUN enabled, or once someone wants to connect over the internet (1.5), Google's
+  STUN server learns each device's public IP address. With a relay (1.5), whoever runs it learns the addresses of both, when they are connected through it and
   how much they send. It can't read or change any of that: DTLS goes from one device to the other. Its name and password stay on
   the device where they were entered, unless someone there offers them to a connected device and someone here accepts.
 - **Not covered yet.** Someone who photographs both screens

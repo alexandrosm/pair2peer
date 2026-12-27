@@ -2,7 +2,8 @@
 // Builds the app into dist/: a content-hashed JS bundle and stylesheet, the static files, and a
 // service worker that precaches exactly that set, so the app starts with no network after one visit.
 //
-// VERSION (set by CI from GitVersion) and GITHUB_SHA end up in the app's footer.
+// VERSION (set by CI from GitVersion) and GITHUB_SHA end up in the app's footer. RELAY: see "A relay for everyone" in the
+// README. OUT: another folder.
 
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
@@ -10,7 +11,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { root, esbuildOptions, buildInfo } from './build-config.mjs';
 
-const out = path.join(root, 'dist');
+const out = path.resolve(process.env.OUT ?? path.join(root, 'dist'));
 const rel = p => path.relative(out, p).split(path.sep).join('/');
 
 await fs.rm(out, { recursive: true, force: true });
@@ -69,6 +70,6 @@ const info = { ...buildInfo(), build: buildId, files: assets };
 await fs.writeFile(path.join(out, 'version.json'), JSON.stringify(info, null, 2) + '\n');
 
 const size = async f => (await fs.stat(path.join(out, f))).size;
-console.log(`Built pair2peer ${info.version} (${info.commit}) into dist/, build ${buildId}`);
+console.log(`Built pair2peer ${info.version} (${info.commit}) into ${path.relative(process.cwd(), out) || '.'}/, build ${buildId}${process.env.RELAY ? ', with a relay for everyone' : ''}`);
 console.log(`  ${js}  ${((await size(js)) / 1024).toFixed(1)} KiB`);
 console.log(`  ${css}  ${((await size(css)) / 1024).toFixed(1)} KiB`);

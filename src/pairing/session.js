@@ -597,7 +597,9 @@ export class PairingSession extends EventTarget {
       // that to Firefox, because it knows the reply to be ours by its id.
       const wait = !byName && /^[0-9a-f]{8}$/.test(info.ufrag) && !/Firefox/.test(navigator.userAgent);
       const { main, doors } = splitDoors(info.cands), far = main.filter(c => !isHome(c));
-      const add = cands => { for (const c of cands) pc.addIceCandidate({ candidate: candidateLine(c), sdpMid: '0' }).catch(() => {}); };
+      // Under a new name each time, or Chrome and Safari take it for the one they have given up on.
+      let named = 0;
+      const add = cands => { for (const c of cands) pc.addIceCandidate({ candidate: candidateLine(c, named++), sdpMid: '0' }).catch(() => {}); };
       const call = () => add(main.filter(isHome));
       if (wait) reply.call = call;
       // A relay lets us in only once it has our reply, so there we can start calling right away. And we go on until then: a

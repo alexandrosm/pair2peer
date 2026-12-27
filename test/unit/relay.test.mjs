@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import { createHash, randomBytes } from 'node:crypto';
 import { build, parse, startRelay } from '../../lab/relay/turn.mjs';
-import { askWhereWeAre, cleanRelay, hostOf, iceServersFor, letIn, readRelay, relayInWords, relayed } from '../../src/net/relay.js';
+import { COMMON_RELAY, abroad, askWhereWeAre, cleanRelay, hostOf, iceServersFor, letIn, reachable, readRelay, relayFor, relayInWords, relayed } from '../../src/net/relay.js';
 import { wayInWords } from '../../src/net/advice.js';
 import { compare } from '../../src/net/trouble.js';
 import { Ways, cleanSaw, whyNot } from '../../src/group/ways.js';
@@ -77,6 +77,28 @@ test('relay: which way a connection goes', () => {
   assert.equal(relayed(new Map([['P', { type: 'candidate-pair', nominated: true, state: 'succeeded', localCandidateId: 'L', remoteCandidateId: 'R' }], ['L', { candidateType: 'relay' }], ['R', { candidateType: 'host' }]])), true);
 });
 
+test('relay: over the internet, or on a network that both are on', () => {
+  const stats = (local, remote, address) => new Map([['P', { type: 'candidate-pair', selected: true, localCandidateId: 'L', remoteCandidateId: 'R' }], ['L', { candidateType: local, address: '192.168.1.20' }], ['R', { candidateType: remote, address }]]);
+  for (const [local, remote, address, is] of [
+    ['host', 'host', '192.168.1.31', false], ['host', 'host', 'a1b2.local', false], ['host', 'prflx', '192.168.1.31', false],
+    ['host', 'srflx', '203.0.113.7', true], ['srflx', 'host', '192.168.1.31', true], ['host', 'relay', '203.0.113.7', true], ['host', 'prflx', '203.0.113.7', true],
+    ['host', 'prflx', undefined, false],
+  ]) assert.equal(abroad(stats(local, remote, address)), is, `${local}, ${remote} ${address}`);
+  assert.equal(abroad(stats('host', 'prflx'), true), true, 'hidden, and the code would have worked from anywhere');
+  assert.equal(abroad(stats('host', 'host', '192.168.1.31'), true), false);
+  assert.equal(abroad(new Map()), null);
+});
+
+test('relay: over the internet, for those who have set up nothing', () => {
+  const stun = { urls: 'stun:stun.l.google.com:19302' }, own = { urls: ['turn:mine.example.com:3478'], username: 'me', credential: 'pw' };
+  assert.equal(COMMON_RELAY, null, 'there is none unless someone has built one in');
+  assert.deepEqual(iceServersFor({ relay: null, publicStun: false }), [], 'nobody is asked anything');
+  assert.deepEqual(iceServersFor({ relay: null, publicStun: false }, true), [stun]);
+  assert.deepEqual(iceServersFor({ relay: own, publicStun: false }, true), [own, stun]);
+  assert.deepEqual([relayFor({ relay: own }), relayFor({ relay: null }, true)], [own, null]);
+  assert.deepEqual([reachable([{ kind: 'host' }]), reachable([]), reachable([{ kind: 'host' }, { kind: 'srflx' }])], [false, false, true]);
+});
+
 // ---------- why there's no direct way ----------
 
 const saw = (more = {}) => ({ ours: ['192.168.1.20'], theirs: ['192.168.1.31'], seen: { counted: true, sent: 40, answered: 0, heard: 0 }, permission: null, kept: null, via: null, there: null, device: { android: 16, model: 'Pixel 9', browser: 'Chrome', version: '159' }, ...more });
@@ -134,7 +156,7 @@ test('ways: one of the two looks for a direct way, again and again, and both hea
   let through = true;
   const stats = () => Promise.resolve(new Map([['P', { type: 'candidate-pair', selected: true, localCandidateId: 'L', remoteCandidateId: 'R' }], ['L', { candidateType: through ? 'relay' : 'host' }], ['R', { candidateType: 'host' }]]));
   const devices = ['a', 'b'].map((id, i) => {
-    const group = Object.assign(new EventTarget(), { id, links: [], tries: 0, async goDirect(link) { this.tries++; for (const d of devices) d.group.dispatchEvent(new CustomEvent('missed', { detail: { link: d.link, session: { attempt: { ours: [`192.168.1.${d.i}`], theirs: [], seen: { counted: true, sent: 9, answered: 0, heard: 0 } } } } })); },
+    const group = Object.assign(new EventTarget(), { id, links: [], tries: 0, told: 0, tell() { this.told++; }, async goDirect(link) { this.tries++; for (const d of devices) d.group.dispatchEvent(new CustomEvent('missed', { detail: { link: d.link, session: { attempt: { ours: [`192.168.1.${d.i}`], theirs: [], seen: { counted: true, sent: 9, answered: 0, heard: 0 } } } } })); },
       send(msg) { const to = devices[1 - i]; queueMicrotask(() => to.ways.receive(to.link, JSON.parse(JSON.stringify(msg)))); } });
     const link = { id: 'ab'[1 - i], name: `Device ${1 - i}`, pc: { getStats: stats } };
     return { i, group, link, ways: new Ways({ group, look: async attempt => ({ ...saw(), ...attempt }) }) };
@@ -144,6 +166,7 @@ test('ways: one of the two looks for a direct way, again and again, and both hea
   assert.equal(devices[0].link.way.relayed, null);
   t.mock.timers.tick(300); await rest();
   assert.deepEqual(devices.map(d => d.link.way.relayed), [true, true]);
+  assert.deepEqual(devices.map(d => [d.link.way.outside, d.group.told]), [[true, 1], [true, 1]], 'others hear of it');
   assert.deepEqual(devices.map(d => d.group.tries), [0, 1], 'the one with the larger id');
   for (const d of devices) assert.deepEqual(whyNot(d.link.way), { kind: 'apart', at: 'between' });
   t.mock.timers.tick(6000); await rest();

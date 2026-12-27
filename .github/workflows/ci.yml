@@ -67,6 +67,7 @@ jobs:
         run: npm run build
         env:
           VERSION: ${{ steps.gitversion.outputs.semVer }}
+          RELAY: ${{ vars.RELAY }}   # README, "A relay for everyone"
 
       - uses: actions/configure-pages@v6
 

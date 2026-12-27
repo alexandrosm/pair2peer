@@ -67,7 +67,7 @@ After a kill it takes the other phone about 5 s to notice that its link is dead.
 
 In the scenarios called "relay" there's a router with internet behind it, a mobile network, and a TURN server out there: the
 one from [lab/relay](../relay/README.md), or coturn with `RELAY=coturn`. In each, one phone or both have it in their settings
-([protocol 1.5](../../docs/protocol.md#15-through-a-relay)). December 2026, the same with both servers:
+([protocol 1.5](../../docs/protocol.md#15-through-a-relay-and-over-the-internet)). December 2026, the same with both servers:
 
 | | scans | then they say |
 |---|---|---|
@@ -78,6 +78,17 @@ one from [lab/relay](../relay/README.md), or coturn with `RELAY=coturn`. In each
 
 After the second scan it takes them 0.1 to 0.5 s to connect. When the obstacle goes away, they find the direct way by
 themselves: at the next try, after 6 seconds at first and less and less often.
+
+In the scenarios called "link to someone" the other one is somewhere else, behind a router of its own, on a network that looks
+the same from inside. One link goes there and one comes back, `LATE=100000` so many milliseconds later. Without a relay they
+only have a STUN server. The routers forget a way in after 30 to 120 seconds without traffic, as Linux does. December 2026:
+
+| | the link comes back after 5 s | after 100 s | 4.5.1, after 100 s |
+|---|---|---|---|
+| in another home | connected within 0.2 s | 0.2 s | never |
+| on mobile data, where the router uses a random port for every address | never, and says so | never | never |
+| the same, with a relay | 0.4 s | 0.2 s | never |
+| on the same Wi-Fi after all | 0.1 s | | |
 
 Chrome's local network rule is in Chrome 159 and 162 but off (December 2026). When it blocks a connection, the
 connection doesn't fail: it sends nothing and stays as it is.

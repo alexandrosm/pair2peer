@@ -125,6 +125,8 @@
     <form method="dialog" class="sheet-head"><h2 id="no-camera-title">Pair without scanning</h2><button class="secondary">Close</button></form>
     <div id="send-link-part">
       <p id="send-link-text"></p>
+      <label id="elsewhere-part" class="toggle"><input type="checkbox" id="elsewhere"><span>They're somewhere else, not on this Wi-Fi</span></label>
+      <p id="elsewhere-text" class="fine" hidden></p>
       <button id="send-link" type="button" class="wide">Send a link</button>
     </div>
     <h3>Or swap codes as text</h3>
@@ -222,6 +224,8 @@
     <ul id="trouble-steps" class="steps"></ul>
     <button id="trouble-allow" type="button" class="wide" hidden>Allow the local network</button>
     <button id="trouble-again" type="button" class="wide">Try again</button>
+    <button id="trouble-outside" type="button" class="secondary wide" hidden>Try over the internet</button>
+    <p id="trouble-outside-text" class="fine" hidden></p>
     <button id="trouble-test" type="button" class="secondary wide">Test this phone</button>
   </dialog>
 

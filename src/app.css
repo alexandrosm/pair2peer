@@ -461,6 +461,10 @@ body:has(.screen.their-phone:not([hidden])) { background: var(--their-phone); }
   .call-stage[data-count="7"] { --across: 4; }
   .call-stage:not([data-count="0"]) > .mine { width: 20%; max-width: 13rem; aspect-ratio: 4 / 3; }
 }
+#send-link-part > .toggle { margin-top: 14px; }
+#send-link { margin-top: 12px; }
+#trouble > .wide { margin-top: 10px; }
+#trouble-outside-text { margin: 6px 0 4px; }
 .ringing > h2 { margin: 24px 0 18px; text-align: center; text-wrap: balance; }
 .ringing > .wide + .wide { margin-top: 10px; }
 #app:has(.call-on:not([hidden])) { max-width: none; }

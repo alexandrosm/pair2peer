@@ -12,6 +12,7 @@
 
 import { candidateLine } from '../codec/sdp-codec-v3.js';
 import { PUBLIC_STUN } from '../settings.js';
+import { classifyAddress } from './diagnostics.js';
 
 const MOST = 4;                  // addresses of one relay. Browsers advise against more
 const URL_LIKE = /\bturns?:(?:\/\/)?[a-z\d.-]+(?::\d{1,5})?(?:\?transport=(?:udp|tcp))?/gi;
@@ -41,15 +42,22 @@ export function cleanRelay(relay) {
   return good ? { urls: [...urls], username, credential } : null;
 }
 
+/** A relay for everyone, if whoever has built this app has put one in. It's used only over the internet, see below. */
+export const COMMON_RELAY = cleanRelay(readRelay(typeof __P2P_RELAY__ === 'string' ? __P2P_RELAY__ : ''));
+
 export const serversOf = relay => (relay ? [{ urls: [...relay.urls], username: relay.username, credential: relay.credential }] : []);
+/** The relay to use, or null. `outside`: someone here wants to connect over the internet, for now. */
+export const relayFor = (settings, outside = false) => cleanRelay(settings.relay) ?? (outside ? COMMON_RELAY : null);
 /** What `iceServers` of our connections are, by the settings. */
-export const iceServersFor = settings => [...serversOf(cleanRelay(settings.relay)), ...(settings.publicStun ? PUBLIC_STUN.map(s => ({ ...s })) : [])];
+export const iceServersFor = (settings, outside = false) => [...serversOf(relayFor(settings, outside)), ...(settings.publicStun || outside ? PUBLIC_STUN.map(s => ({ ...s })) : [])];
+/** Can the one that shows a code with these addresses be reached from outside its own network? */
+export const reachable = cands => cands.some(c => c.kind !== 'host');
 /** Its name, to show to people. */
 export const hostOf = relay => /^turns?:([a-z\d.-]+)/i.exec(relay.urls[0])[1];
 
 /** For someone with the code `info`: servers that tell us the address we call from, if the code can be answered from afar. */
 export function askWhereWeAre({ cands }) {
-  if (cands.every(c => c.kind === 'host')) return [];
+  if (!reachable(cands)) return [];
   // A relay likely answers such questions too, at the usual port.
   const relays = [...new Set(cands.filter(c => c.kind === 'relay').map(c => c.addr))];
   return [{ urls: [...relays.map(a => `stun:${a}:3478`), ...PUBLIC_STUN.map(s => s.urls)] }];
@@ -76,12 +84,23 @@ export function letIn(pc) {
 /** The addresses that `pc` has as seen from the internet, if anybody told it. */
 export const outsideOf = pc => [...new Set([...(pc.localDescription?.sdp ?? '').matchAll(/^a=candidate:\S+ 1 udp \d+ (\d[\d.]+) \d+ typ srflx/gim)].map(([, address]) => address))];
 
-/** Does this connection go through a relay, going by its getStats()? Null if it isn't up yet. */
-export function relayed(stats) {
+// Our end of a connection, and theirs, going by its getStats(). Null if it isn't up yet.
+function endsOf(stats) {
   const all = [...stats.values()], used = all.find(s => s.type === 'transport')?.selectedCandidatePairId;
   const pair = (used && stats.get(used)) ?? all.find(s => s.type === 'candidate-pair' && (s.selected || (s.nominated && s.state === 'succeeded')));
-  if (!pair) return null;
-  return [pair.localCandidateId, pair.remoteCandidateId].some(id => stats.get(id)?.candidateType === 'relay');
+  return pair ? [pair.localCandidateId, pair.remoteCandidateId].map(id => stats.get(id) ?? {}) : null;
+}
+/** Does this connection go through a relay? Null if it isn't up yet. */
+export const relayed = stats => endsOf(stats)?.some(end => end.candidateType === 'relay') ?? null;
+/**
+ * Does it go over the internet, through a relay or not? Both may be on networks that look the same from inside, so the
+ * addresses alone don't tell. `maybe`: what to say if the browser hides where the other end is.
+ */
+export function abroad(stats, maybe = false) {
+  const ends = endsOf(stats);
+  if (!ends) return null;
+  const [, { candidateType, address }] = ends;
+  return ends.some(end => ['srflx', 'relay'].includes(end.candidateType)) || (candidateType === 'prflx' && (address ? classifyAddress(address) === 'public' : maybe));
 }
 
 const TRY_MS = 10000;
