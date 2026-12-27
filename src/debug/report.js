@@ -12,10 +12,11 @@ import { runSelfTest } from './selftest.js';
 import { PairingSession, makeCertificate, waitForGathering } from '../pairing/session.js';
 import { canDerive } from '../pairing/identity.js';
 import { goesQuiet } from '../pairing/knock.js';
+import { counted, roomFor } from '../pairing/room.js';
 import { deriveCreds, bytesToFp, parseSDP } from '../codec/sdp-codec-v3.js';
 import { describeFlags } from '../flags.js';
 import { findHub, searchOrder, LAB_HUB_FINGERPRINT, LAB_HUB_PORT } from '../net/find-hub.js';
-import { aboutDevice, describeDevice, needsNearbyDevices, sendsVia, tryNetwork } from '../net/trouble.js';
+import { aboutDevice, answers, describeDevice, homeNetworks, near, needsNearbyDevices, sendsVia, tryNetwork } from '../net/trouble.js';
 import { PARTS, partsHere } from '../parts/catalogue.js';
 import { findLight } from '../parts/drivers.js';
 
@@ -38,8 +39,8 @@ async function permission(name) {
 
 // Two connections on this page, connected to each other with trickled candidates.
 async function selfConnect(config = {}, timeoutMs = 10000) {
-  const a = new RTCPeerConnection(config);
-  const b = new RTCPeerConnection();
+  const a = counted(new RTCPeerConnection(config));
+  const b = counted(new RTCPeerConnection());
   try {
     const channel = a.createDataChannel('report');
     const got = new Promise(resolve => { b.ondatachannel = e => { e.channel.onmessage = m => resolve(m.data); }; });
@@ -79,8 +80,8 @@ function firstHostCandidate(pc, timeoutMs) {
 }
 
 async function connectWithSilent(silent, timeoutMs = 20000) {
-  const a = new RTCPeerConnection();
-  const b = new RTCPeerConnection();
+  const a = counted(new RTCPeerConnection());
+  const b = counted(new RTCPeerConnection());
   try {
     a.createDataChannel('pacing');
     await a.setLocalDescription(await a.createOffer());
@@ -120,7 +121,7 @@ export async function measurePacing(silent = 16) {
 function connectionLimit(max) {
   const pcs = [];
   try {
-    for (let i = 0; i < max; i++) pcs.push(new RTCPeerConnection());
+    for (let i = 0; i < max; i++) pcs.push(counted(new RTCPeerConnection()));
     return { opened: max, error: null };
   } catch (err) {
     return { opened: pcs.length, error: err?.name || String(err) };
@@ -130,7 +131,7 @@ function connectionLimit(max) {
 }
 
 async function ownAddresses() {
-  const pc = new RTCPeerConnection();
+  const pc = counted(new RTCPeerConnection());
   try {
     pc.createDataChannel('report');
     await pc.setLocalDescription(await pc.createOffer());
@@ -215,7 +216,7 @@ async function certificateCheck() {
     indexedDB.deleteDatabase(name);
   }
   if (!(restored instanceof RTCCertificate)) return ['no', 'came back from storage as something other than a certificate'];
-  const original = new RTCPeerConnection({ certificates: [cert] });
+  const original = counted(new RTCPeerConnection({ certificates: [cert] }));
   original.createDataChannel('fp');
   const fp = sdpFingerprint((await original.createOffer()).sdp);
   original.close();
@@ -236,11 +237,15 @@ function header(flags, device) {
 }
 
 const SECTIONS = 9;            // how many checks there are, for the progress bar
+const MEETING = 240;           // connections that two devices need to find each other again
 const SECTION_MS = 45000;
 const ASK_MS = 5000;           // for a question the browser should answer at once
 
-/** `onProgress(text, step, { done, total, until })`: `until` is when this check is given up, in performance.now() time. */
-export async function runReport({ flags = new Set(), onProgress = () => {} } = {}) {
+/**
+ * `onProgress(text, step, { done, total, until })`: `until` is when this check is given up, in performance.now() time.
+ * `missed`: the addresses of a device that we couldn't reach.
+ */
+export async function runReport({ flags = new Set(), missed = [], onProgress = () => {} } = {}) {
   const device = await aboutDevice();
   const lines = header(flags, device);
   const facts = {};
@@ -297,6 +302,7 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
     add('info', already ? 'Check pacing (camera already allowed)' : 'Check pacing without camera permission',
       p.measured ? `one check every ${Math.round(p.perCheck)} ms; ${ifaces(p.interfaces)}${p.hidden ? ', addresses hidden' : ''}`
         : `couldn't measure (${ifaces(p.interfaces)}${p.hidden ? ', addresses hidden' : ''})`);
+    await roomFor(100);
     const c = connectionLimit(100);
     facts.connections = c;
     add(c.error ? 'no' : 'ok', 'Connections a page can open', c.error ? `stopped at ${c.opened} (${c.error})` : 'at least 100');
@@ -351,11 +357,16 @@ export async function runReport({ flags = new Set(), onProgress = () => {} } = {
       const { failed, over, ms } = tried[what];
       add('info', `Nobody there: ${what}`, `${failed.length} refused${over ? ', all done' : ''} after ${ms} ms${failed.length ? ` (${[...new Set(failed)].join(', ')})` : ''}`);
     }
+    const router = homeNetworks(ours).map(n => `${n}.1`).filter(a => !ours.includes(a))[0], other = near(ours, missed);
+    const [routerThere, otherThere] = kept ? [] : await Promise.all([router, other].map(a => (a ? answers(a) : null)));
+    if (typeof routerThere === 'boolean') add('info', `The router, ${router}`, routerThere ? 'answers' : 'doesn\'t answer, which some don\'t');
+    if (typeof otherThere === 'boolean') add('info', `The one that didn't connect, ${other}`, otherThere ? 'answers now. If pair2peer still can\'t reach it, its browser is blocked there' : 'doesn\'t answer: it\'s off, on another Wi-Fi, or the Wi-Fi keeps the two apart');
     if (kept !== false && needsNearbyDevices(device)) add('info', 'To allow it', `Settings → Apps → ${device.browser} → Permissions → Nearby devices`);
   });
 
   // This is how a phone that scans has it.
   await section('Pairing with one scan', async add => {
+    for (let i = 0; i < 5 && !await roomFor(MEETING); i++);   // it takes hundreds, and those of the checks before may still count
     const two = await Promise.all([makeCertificate(), makeCertificate()]);
     const [mark, detail, known] = await knockCheck(two);
     add(mark, 'A reply sent by knocking', detail);

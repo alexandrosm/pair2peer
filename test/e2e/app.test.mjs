@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { android17, startServer, launchBrowser, openApp, sleep, BROWSERS, DIST } from './helpers.mjs';
 import { decode, encodeInfo, offerId } from '../../src/codec/sdp-codec-v3.js';
+import { codeToLink } from '../../src/codec/link.js';
 
 const PAIRS = [['chrome', 'chrome'], ['iphone', 'chrome'], ['iphone', 'iphone'], ['strict', 'strict'], ['strict', 'chrome']];
 const openPair = ([x, y], bothScan = true) => Promise.all([x, y].map(b => openApp(browser, server.url, { as: BROWSERS[b], bothScan })));
@@ -303,6 +304,19 @@ test('the test is in the app: from Settings, with what happened before it, and b
   await a.context.close();
 });
 
+test('pairing starts although Chrome still counts hundreds of connections that are gone', async () => {
+  const a = await openApp(browser, server.url);
+  await a.page.click('#open-settings');
+  await a.page.click('#open-report');
+  // As many as a page may have, and not by way of the app, so it can't know.
+  const left = await a.page.evaluate(() => { let n = 0; try { for (; n < 600; n++) new RTCPeerConnection().close(); } catch { /* that's all of them */ } return n; });
+  assert.ok(left < 600, 'Chrome still has a limit');
+  await a.page.click('#report-back');
+  await a.page.waitForFunction(() => pair2peer.code?.length > 0, { timeout: 15000 });
+  assert.equal(await a.page.$eval('#qr-card', el => el.dataset.state), 'ready');
+  await a.context.close();
+});
+
 test('the report can be copied while a check hangs, and no check hangs for ever; the log survives a reload', async () => {
   const context = await browser.createBrowserContext();
   await context.overridePermissions(new URL(server.url).origin, ['clipboard-read', 'clipboard-write', 'camera']);
@@ -401,9 +415,28 @@ test('refused, it says where the setting is, and notices when that has changed',
   await a.context.close();
 });
 
+// They point the camera app at the code, and open the link. The page hasn't had the camera yet, so Chrome hides our
+// addresses from it, and with them all that could tell whether Android lets it onto the Wi-Fi.
+test('on Android 17, someone who came by a link is asked once the other phone doesn\'t react', async () => {
+  const offer = encodeInfo({ type: 'offer', ufrag: 'abcd', pwd: 'abcdefghijklmnopqrstuvwx', fpAlg: 'sha-256', fp: stranger, cands: [{ kind: 'host', addr: '192.168.77.105', port: 40000 }] }, 'offer');
+  const a = await openApp(browser, codeToLink(offer, server.url), { as: android17({ keeps: true }) });
+  await a.page.waitForFunction(() => pair2peer.phase === 'answered', { timeout: 10000 });
+  assert.equal(await a.page.$eval('#trouble', el => el.open), false, 'it may work, so there is no need to ask yet');
+  await troubleOpen(a, true, 10000);
+  assert.equal(await troubleTitle(a), 'Let Chrome reach the other phone');
+  await a.page.click('#trouble-allow');
+  await troubleOpen(a, false);
+  assert.equal(await a.page.evaluate(() => window.android.asked), 1);
+  await a.page.waitForFunction(() => pair2peer.phase === 'answered', { timeout: 10000 });   // the link still counts
+  await sleep(5000);
+  assert.equal(await a.page.$eval('#trouble', el => el.open), false, 'once is enough');
+  await a.context.close();
+});
+
 for (const [name, phone, title, step] of [
   ['someone who won\'t allow it now can go on, and hears it again when nothing gets through', { keeps: true }, 'Android is blocking Chrome', /The other phone may need the same/],
-  ['if this phone may, look at the other one', {}, 'The phones can\'t reach each other', /Does the other phone have Android 17\?.*Nearby devices/],
+  ['if this phone may, and the other one answers, the browser there may not', { there: '192.168.77.105' }, 'The other phone blocks its browser', /^On the other phone, open Settings → Apps → the browser with pair2peer → Permissions → Nearby devices/],
+  ['if the other phone doesn\'t answer at all, it\'s the Wi-Fi', {}, 'This Wi-Fi keeps the phones apart', /same Wi-Fi name.*hotspot/],
   ['it says so if Android sends everything over mobile data', { via: 'cellular' }, 'This phone is using mobile data', /Turn off mobile data on this phone/],
 ]) {
   test(`on Android 17: ${name}`, async () => {
@@ -423,7 +456,7 @@ for (const [name, phone, title, step] of [
     await troubleOpen(a, true, 40000);
     assert.equal(await troubleTitle(a), title);
     assert.match(await troubleSteps(a), step);
-    await shot(a, `android-${phone.via ?? (phone.keeps ? 'late' : 'fine')}`);
+    await shot(a, `android-${phone.via ?? (phone.keeps ? 'late' : phone.there ? 'theirs' : 'apart')}`);
     await a.context.close();
   });
 }

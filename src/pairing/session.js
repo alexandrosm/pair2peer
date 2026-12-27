@@ -25,14 +25,16 @@
 //   knock  {}                someone we don't know has scanned our offer: scan their reply
 //   open   { channel, pc, early }   the data channel is open; early: messages that already arrived
 //   slow   {}                a reply was applied a while ago and there is still no connection
+//   silence { code }  we have sent our reply to this code by knocking, and nobody there reacts
 //   retry  { reason, failures }  an attempt failed before connecting; our offer is on screen again
 //   closed { reason }        an established connection ended
 
 import { encodeSDP, encodeInfo, decode, parseSDP, toSDP, deriveCreds, withIceCreds, hexToBytes, bytesToFp, offerId } from '../codec/sdp-codec-v3.js';
 import { compareBytes, sameBytes } from './bytes.js';
 import { HUB_UFRAG, whisper } from './whisper.js';
-import { aboutDevice, diagnose, keptOff, localNetworkPermission, sendsVia, traffic } from '../net/trouble.js';
+import { aboutDevice, answers, diagnose, keptOff, localNetworkPermission, near, sendsVia, traffic } from '../net/trouble.js';
 import { Meeting, placeFrom, portRange, portsOf, waitingCreds } from './meet.js';
+import { counted } from './room.js';
 import { DOORS, Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, deskId, deskOf, expectsNames, fits, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
 import { Reception, Roller } from './names.js';
 
@@ -294,7 +296,7 @@ export class PairingSession extends EventTarget {
   #newPc() {
     const config = { iceServers: this.#iceServers };
     if (this.#certificate) config.certificates = [this.#certificate];
-    const pc = new RTCPeerConnection(config);
+    const pc = counted(new RTCPeerConnection(config));
     this.#follow(pc);
     return pc;
   }
@@ -646,7 +648,7 @@ export class PairingSession extends EventTarget {
   }
 
   async #tryChoosing() {
-    const pc = new RTCPeerConnection();
+    const pc = counted(new RTCPeerConnection());
     try {
       pc.createDataChannel('x');
       return await setLocalDerived(pc, await pc.createOffer());
@@ -677,7 +679,11 @@ export class PairingSession extends EventTarget {
     const count = await knocker.knock(info, { ufrag, pwd, sha1, sdp }, bytesToFp(info.fp));
     if (count) {
       console.log(`Knocking from ${count} ports`);
-      setTimeout(() => { if (reply === this.#reply) console.log(`${knocker.answered} of the knocks were answered`); }, NOTE_AFTER_MS);
+      setTimeout(() => {
+        if (reply !== this.#reply) return;
+        console.log(`${knocker.answered} of the knocks were answered`);
+        if (!knocker.answered) this.#emit('silence', { code: reply.to });
+      }, NOTE_AFTER_MS);
       if (reply.call) setTimeout(() => { if (reply === this.#reply) reply.call(); }, CALL_AFTER_MS);   // they know who we are by now
     } else reply.knocks = false;
   }
@@ -883,8 +889,9 @@ export class PairingSession extends EventTarget {
   async #explain({ pc, reply, seen = null }) {
     const ours = [...new Set(pc.localDescription ? parseSDP(pc.localDescription.sdp).cands.filter(c => c.kind === 'host').map(c => c.addr) : [])];
     const theirs = [...new Set(reply.info.cands.map(c => c.addr))];
-    const [permission, kept, device] = await Promise.all([localNetworkPermission(), keptOff(ours, theirs), aboutDevice()]);
-    const trouble = diagnose({ ours, theirs, seen, permission, kept, device, via: sendsVia() });
+    const at = near(ours, theirs);
+    const [permission, kept, there, device] = await Promise.all([localNetworkPermission(), keptOff(ours, theirs), at && answers(at), aboutDevice()]);
+    const trouble = diagnose({ ours, theirs, seen, permission, kept, device, via: sendsVia(), there });
     if (!this.#closed) this.#emit('trouble', trouble);
   }
 }

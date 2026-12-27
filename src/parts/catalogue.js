@@ -2,7 +2,8 @@
 
 /**
  * `thing`: what to call it in "Let “Pixel 9” use this phone's …?". `means`: what that lets the other one do, for
- * whoever has to decide. `takes`: hardware that only one can use at a time.
+ * whoever has to decide. `takes`: hardware that only one can use at a time. `get`: they get it rather than use it. That
+ * isn't a part one can touch, so it's not on the launcher.
  */
 export const PARTS = Object.freeze({
   camera: { label: 'Camera', thing: 'camera', takes: 'camera', means: 'Their screen shows what this camera sees.' },
@@ -15,6 +16,7 @@ export const PARTS = Object.freeze({
   location: { label: 'Location', thing: 'location', means: 'They see where you are.' },
   scanner: { label: 'Scanner', thing: 'camera as a scanner', takes: 'camera', means: 'Point this camera at a code, and they get what it says. They don\'t see the picture.' },
   nfc: { label: 'NFC', thing: 'NFC reader', means: 'Hold a tag to this phone, and they get what it says.' },
+  report: { label: 'Test report', thing: 'test report', get: true, means: 'This phone tests itself, which takes half a minute, and they get the result: what this browser can do, this phone\'s addresses, and what happened in pair2peer here in the last few days.' },
 });
 
 export const isPart = name => typeof name === 'string' && Object.hasOwn(PARTS, name);
@@ -38,6 +40,7 @@ export function partsHere(win = globalThis) {
     motion: mobile && 'DeviceOrientationEvent' in win,
     location: 'geolocation' in nav,
     nfc: 'NDEFReader' in win,
+    report: true,
   };
   return Object.keys(PARTS).filter(name => has[name]);
 }

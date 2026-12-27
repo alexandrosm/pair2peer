@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { aboutDevice, describeDevice, diagnose, homeNetworks, mobileDataOn, needsNearbyDevices, sendsVia, traffic } from '../../src/net/trouble.js';
+import { aboutDevice, describeDevice, diagnose, homeNetworks, mobileDataOn, near, needsNearbyDevices, sendsVia, traffic } from '../../src/net/trouble.js';
 
 const seen = (sent, answered = 0, heard = 0, counted = true) => ({ pairs: 1, counted, sent, answered, heard });
 const why = o => diagnose({ ours: ['192.168.1.20'], theirs: ['192.168.1.31'], seen: seen(30), permission: 'prompt', ...o }).kind;
@@ -25,6 +25,16 @@ test('trouble: Android 17 keeps browsers off the network, and nothing says so', 
   assert.equal(why({ device: chrome, seen: seen(30, 1) }), 'unknown');
   assert.equal(why({ device: { android: 16, browser: 'Chrome' } }), 'apart');
   assert.equal(needsNearbyDevices(null), false);
+});
+
+test('trouble: if the other phone answers and its browser doesn\'t, it\'s blocked there', () => {
+  assert.equal(why({ there: true }), 'theirs');
+  assert.equal(why({ there: true, device: { android: 17, browser: 'Chrome' } }), 'theirs', 'then this one isn\'t blocked');
+  assert.equal(why({ there: true, device: { android: 17, browser: 'Chrome' }, kept: true }), 'android');
+  assert.equal(why({ there: true, seen: seen(30, 0, 4) }), 'unknown');
+  assert.equal(why({ there: false }), 'apart');
+  assert.equal(near(['10.44.1.2', '192.168.1.68'], ['30.41.160.149', '192.168.1.40']), '192.168.1.40');
+  assert.equal(near(['0a1b.local'], ['192.168.1.40']), null);
 });
 
 test('trouble: a phone on a Wi-Fi without internet sends everything over mobile data', () => {

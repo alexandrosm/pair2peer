@@ -78,10 +78,11 @@
 
     <section id="view-report" class="view" hidden aria-label="Browser report">
       <h2>Test this phone</h2>
-      <p class="fine">Checks what this browser can do and adds what happened when you tried to pair. Run it on both phones. Nothing is sent anywhere unless you share it. It includes this phone's address on your Wi-Fi.</p>
+      <p class="fine">Checks what this browser can do and adds what happened when you tried to pair. If another phone is connected, its report comes along once someone allows it there. If none is, run this on both. Nothing is sent anywhere else unless you share it. It includes the phones' addresses on your Wi-Fi.</p>
       <p id="report-status" class="status" role="status" aria-live="polite" data-tone="info">Starting…</p>
       <progress id="report-progress" max="1" value="0" aria-label="Test progress"></progress>
       <p id="report-wait" class="fine" hidden></p>
+      <ul id="report-others" class="peers" role="status" hidden></ul>
       <div class="row wrap">
         <button id="report-copy" type="button">Copy report</button>
         <button id="report-share" type="button" class="secondary" hidden>Share</button>

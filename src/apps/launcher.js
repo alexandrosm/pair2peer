@@ -34,7 +34,7 @@ export function mountLauncher({ view, uses, together, us }) {
     owners.replaceChildren(...links.map(l => el('button', {
       type: 'button', textContent: l.name, 'aria-pressed': String(l === link), onclick() { chosen = l.id; drawHome(); },
     })));
-    const parts = link.has ?? [], behind = isOlder(link.version, VERSION) ? `the ${link.name}` : isOlder(VERSION, link.version) ? `this ${wordFor(us)}` : null;
+    const parts = (link.has ?? []).filter(part => !PARTS[part].get), behind = isOlder(link.version, VERSION) ? `the ${link.name}` : isOlder(VERSION, link.version) ? `this ${wordFor(us)}` : null;
     tiles.replaceChildren(...parts.map(part => tile(part, PARTS[part].label, () => start(part))));
     note.textContent = !link.version ? ''
       : !parts.length ? 'To use its camera and the rest from here, that one needs a newer pair2peer. It updates by itself once you disconnect.'

@@ -9,6 +9,7 @@ import { loadSettings, saveSettings, iceServersFor } from './settings.js';
 import { EXPERIMENTS, loadFlags, saveFlags, describeFlags } from './flags.js';
 import { PairingSession } from './pairing/session.js';
 import { placeOf } from './pairing/meet.js';
+import { roomToPair, tidyUp } from './pairing/room.js';
 import { Identity, deviceName, nameOfModel, canDerive } from './pairing/identity.js';
 import { Group, MAX_MEMBERS, cleanName, codeOf, toHex } from './group/group.js';
 import { EVERYONE, believe } from './group/capabilities.js';
@@ -26,6 +27,7 @@ import { mountChat } from './apps/chat.js';
 import { mountCanvas } from './apps/canvas.js';
 import { mountLauncher } from './apps/launcher.js';
 import { mountLending } from './apps/lending.js';
+import { askForReports } from './apps/reports.js';
 import { cleanParts, partsFound, partsHere } from './parts/catalogue.js';
 import { makeDrivers } from './parts/drivers.js';
 import { Uses } from './parts/uses.js';
@@ -238,7 +240,8 @@ function drawCode(bytes, kind) {
 
 let generation = 0;   // a newer startPairing() call supersedes an older one still in progress
 
-async function startPairing(note = '', { tone = 'warn' } = {}) {
+// `tries`: how often in a row it hasn't even started.
+async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
   const gen = ++generation;
   const offer = linkCode;
   session?.close();
@@ -252,6 +255,7 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
 
   if (useCamera) await startCamera();
   known = await identity;
+  await roomToPair();
   if (gen !== generation) return;
   knocked = false;
   const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), friends, knock: !settings.bothScan, scanning: useCamera, faceToFace, names: flags.has('names') });
@@ -276,6 +280,7 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
     if (!useCamera && navigator.mediaDevices?.getUserMedia) turnOnCamera();
     showPhase();
   });
+  s.addEventListener('silence', e => { if (s === session) askToReach(s, e.detail.code, true).catch(err => console.warn('Could not tell whether we may reach others:', err)); });
   s.addEventListener('slow', () => {
     if (s !== session) return;
     setStatus('Still connecting… Both devices need to be on the same network; guest Wi-Fi often keeps devices apart.', 'warn', 10000);
@@ -285,7 +290,7 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
     console.warn('Pairing attempt failed:', e.detail.reason);
     knocked = false;
     if (e.detail.both) useCamera = true;   // a link's code is used up: the next one is scanned here
-    if (e.detail.both) return void setStatus('It didn\'t connect. Looking for the reason…', 'warn', 3000);   // then 'trouble'
+    if (e.detail.both) return void setStatus('It didn\'t connect. Looking for the reason…', 'warn', 6000);   // then 'trouble'
     const hint = e.detail.failures >= 2 ? ' Are both devices on the same Wi-Fi?' : '';
     if (!useCamera && navigator.mediaDevices?.getUserMedia) turnOnCamera();   // the link's code is used up: scan the new one here
     setStatus(`That attempt didn't connect, so here is a fresh code.${hint}`, 'warn', 6000);
@@ -302,7 +307,10 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
     }
   } catch (err) {
     console.error('Failed to start pairing:', err);
-    if (gen === generation) setStatus(`Couldn't prepare a pairing code (${err?.message || err}).`, 'error');
+    if (gen !== generation) return;
+    setStatus(`Couldn't prepare a pairing code (${err?.message || err}).`, 'error');
+    // Chrome may still be counting connections that are long gone.
+    if (tidyUp() && tries < 5) setTimeout(() => { if (gen === generation) { linkCode ??= offer; startPairing(note, { tone, tries: tries + 1 }); } }, 500 * (tries + 1));
     return;
   } finally {
     if (offer === linkCode) linkCode = null;
@@ -447,8 +455,13 @@ const TROUBLE = {
     return { title: `Android may be blocking ${browser}`, text: `Both codes were read, but nothing got through. Since Android 17, ${browser} can only reach devices on your Wi-Fi if you allow it.`,
       steps: [`On this phone, open ${NEARBY(browser)}`, 'Do the same on the other phone, then try again.', `Already allowed? ${WIFI_ONLY(found)}`, 'Still nothing? The Wi-Fi may be keeping the phones apart, as guest networks do. Try another one, or one phone\'s hotspot.'] };
   },
-  apart: ({ kept, device, ...found }) => ({ title: 'The phones can\'t reach each other', text: `Both codes were read, but nothing got through.${kept === false && device?.android >= 17 ? ' Android lets this phone through, so check the other one first.' : ''} Scanning again won't help until that changes.`,
-    steps: [`Does the other phone have Android 17? On it, open ${NEARBY()}`, SAME_WIFI, WIFI_ONLY(found), HOTSPOT] }),
+  theirs: () => ({ title: 'The other phone blocks its browser', text: 'The Wi-Fi is fine, because the other phone itself answers. But nothing from here gets through to its browser. Android keeps browsers off the Wi-Fi until someone allows it.',
+    steps: ['On the other phone, open Settings → Apps → the browser with pair2peer → Permissions → Nearby devices, and choose Allow.', 'Allowed already, or no such setting? Then turn off any VPN, firewall or ad blocker there.'] }),
+  apart: ({ kept, device, there, ...found }) => (there === false
+    ? { title: 'This Wi-Fi keeps the phones apart', text: 'Both codes were read, but the other phone doesn\'t answer at all. Scanning again won\'t help until that changes.',
+      steps: [SAME_WIFI, WIFI_ONLY(found), HOTSPOT] }
+    : { title: 'The phones can\'t reach each other', text: `Both codes were read, but nothing got through.${kept === false && device?.android >= 17 ? ' Android lets this phone through, so check the other one first.' : ''} Scanning again won't help until that changes.`,
+      steps: [`Does the other phone have Android 17? On it, open ${NEARBY()}`, SAME_WIFI, WIFI_ONLY(found), HOTSPOT] }),
   unknown: () => ({ title: 'The connection didn\'t come up', text: 'Both codes were read, but the phones didn\'t manage to connect.',
     steps: [SAME_WIFI, NO_VPN, 'If it happens again, test both phones and share the reports.'] }),
 };
@@ -490,17 +503,18 @@ $('trouble').addEventListener('close', () => {
 $('trouble-test').addEventListener('click', () => openReport());
 
 // Android 17 keeps browsers off the Wi-Fi until someone allows it, and until then all scanning is in vain.
-// So look into that as soon as we have a code to show, once. `link`: the code that a link brought.
+// So look into that as soon as we have a code to show, once. `link`: the code that a link brought. Before anyone has
+// allowed the camera there's no telling. But if `silent`, the other phone doesn't react to us, that's the likely reason.
 let lookedInto = false;
-async function askToReach(s, link) {
+async function askToReach(s, link, silent = false) {
   const device = await aboutDevice();
   if (lookedInto || !needsNearbyDevices(device)) return;
   const [ours, theirs] = [s.code, link].map(code => (code ? decode(code).cands.map(c => c.addr) : []));
   const kept = await keptOff(ours, theirs);
   console.log(`Android ${kept ? 'keeps us off' : kept === false ? 'lets us onto' : 'may or may not let us onto'} the Wi-Fi`);
-  if (kept === null || s !== session || $('trouble').open) return;
+  if ((kept === null && !silent) || s !== session || $('trouble').open) return;
   lookedInto = true;
-  if (kept) showTrouble({ kind: 'android', early: true, kept, ours, theirs, link, device, permission: await localNetworkPermission() });
+  if (kept !== false) showTrouble({ kind: 'android', early: true, kept, ours, theirs, link, device, permission: await localNetworkPermission() });
 }
 
 // They may also allow it in Android's settings, and come back. Look less and less often, but at once when they do.
@@ -537,7 +551,7 @@ const lending = mountLending({ bar: $('lending'), sheet: $('lend'), here: device
 const uses = new Uses({
   send,
   confirm: lending.confirm,
-  drivers: makeDrivers(ourParts, { reader: qrReader }),
+  drivers: makeDrivers(ourParts, { reader: qrReader, test: tell => reportFor(tell) }),
   media: link => ({ iceServers: iceServersFor(settings), addresses: link.session?.addresses ?? [] }),
 });
 uses.addEventListener('change', () => lending.show(uses, id => uses.distrust(id)));
@@ -886,38 +900,66 @@ $('experiments').hidden = !Object.keys(EXPERIMENTS).length;
 
 // ---------- the report (Settings, or ?test) ----------
 
-const report = { done: false, text: '' };
+// `own`: about this phone. `text`: that and what the others sent.
+const report = { done: false, own: '', text: '' };
+let others = null;       // whom we've asked for their reports, see apps/reports.js
+let making = null;       // the test that's running, or was the last one: a promise of `own`, or of null if someone left it
 const reportStatus = (text, tone = 'info') => { $('report-status').textContent = text; $('report-status').dataset.tone = tone; };
 // What there is so far, ready to copy at any time: a check that never ends must not keep the rest from you.
 const showReport = text => {
-  report.text = `${text}${report.done ? '' : '\n\n(The test was still running.)'}${before ? `\n\nWhat happened before the test\n${before}` : ''}`;
+  report.own = `${text}${report.done ? '' : '\n\n(The test was still running.)'}${before ? `\n\nWhat happened before the test\n${before}` : ''}`;
+  showReports();
+};
+const showReports = () => {
+  report.text = report.own + (others?.text ?? '');
   $('report-text').textContent = report.text;
 };
 
 // What happened before the test is what someone wants to know about, so it goes in too.
 let before = '';
+/** Where the last device was that we couldn't reach. */
+const missed = () => { try { return JSON.parse([...before.matchAll(/ Why it failed: (\{.*\})$/gm)].at(-1)[1]).theirs; } catch { return []; } };
 
-function openReport() {
+// `alone`: another phone wants this report, so there's no need to ask anyone for theirs.
+function openReport({ alone = false } = {}) {
   before = logAsText();
   testing = true;
+  others?.stop();
+  others = null;
   for (const id of ['settings', 'trouble', 'no-camera']) $(id).close();
   generation++;   // in case pairing was still starting. It would get in the way of the test, and is over
   session?.close();
   session = null;
   scanner?.stop();
   showView();
-  return startReport().catch(err => {
+  making = startReport().catch(err => {
     console.error('Report failed:', err);
     clearInterval(reportTimer);
     $('report-wait').hidden = true;
     reportStatus(`The test stopped: ${err?.message || err}`, 'error');
     $('report-again').disabled = false;
+    return null;
   });
+  if (!alone && connected()) others = askForReports({ uses, links: () => group.links.filter(l => !l.hub), list: $('report-others'), onChange() { showReports(); if (report.done) tellDone(); } });
+  return making;
+}
+
+// Another phone wants our report, and someone here has allowed it. They see the test, and then what was there before.
+let toldSteps = null;
+async function reportFor(tell) {
+  if (testing) return report.done ? report.own : making;
+  toldSteps = tell;
+  const own = await openReport({ alone: true });
+  toldSteps = null;
+  if (own !== null) closeReport();
+  return own;
 }
 
 function closeReport() {
   if (testMode) return void location.assign('./');
   reportRun++;
+  others?.stop();
+  others = null;
   clearInterval(reportTimer);
   testing = false;
   adding = false;
@@ -934,6 +976,7 @@ function showProgress(step, { done, total, until }) {
   $('report-progress').max = total;
   $('report-progress').value = done;
   if (done < total) reportStatus(`Step ${done + 1} of ${total}: ${step}…`);
+  toldSteps?.({ done, total });
   const since = performance.now();
   clearInterval(reportTimer);
   $('report-wait').hidden = true;
@@ -957,19 +1000,24 @@ async function startReport() {
   const { runReport } = await import('./debug/report.js');
   const t0 = performance.now();
   reportStatus('Running the checks…');
-  const result = await runReport({ flags, onProgress: (text, step, progress) => {
+  const result = await runReport({ flags, missed: missed(), onProgress: (text, step, progress) => {
     if (run !== reportRun) return;
     showReport(text);
     showProgress(step, progress);
   } });
-  if (run !== reportRun) return;
+  if (run !== reportRun) return null;
   report.done = true;
   showReport(result.text);
+  const took = ((performance.now() - t0) / 1000).toFixed(1);
   // The next report shows what this one found.
   console.log(`Test done, ${result.failures} failed:`, result.text.split('\n').filter(l => /^ +(no|FAIL) /.test(l)).map(l => l.trim()).join('; ') || 'everything works');
-  reportStatus(`Done in ${((performance.now() - t0) / 1000).toFixed(1)} s. Copy or share the report.`, result.failures ? 'warn' : 'ok');
+  tellDone = () => reportStatus(others?.waiting ? 'This phone is done. Wait for the other one, or copy what there is.'
+    : others?.count ? 'Done. Copy or share it all at once.' : `Done in ${took} s. Copy or share the report.`, result.failures ? 'warn' : 'ok');
+  tellDone();
   $('report-again').disabled = false;
+  return report.own;
 }
+let tellDone = () => {};
 
 async function searchHub() {
   const address = $('report-hub-address').value.trim();

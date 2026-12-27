@@ -556,6 +556,7 @@ A connected device can use parts of the other one, if whoever holds that one all
 | `location` | | `at: [latitude, longitude]`, `within` metres, `when`; or `lost: true` |
 | `scanner` | | `code`: what it says |
 | `nfc` | | `tag`: its number, `says`: its records as text |
+| `report` | | `done` and `total` while the device tests itself; then `report: true` with the text as a file, or `false` if someone there stopped it. Not on the launcher: *Test this phone* asks for it |
 
 - **Being asked.** One question at a time, and a tap in its first 0.6 seconds doesn't count: it may have been meant for
   something else. After three refusals in a row, or ten questions, nobody there is asked about anything by the same

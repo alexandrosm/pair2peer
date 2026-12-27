@@ -239,18 +239,18 @@ test('parts: what a device has, by its browser', async () => {
   const pixel = { ...browser('Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36', { userAgentData: { mobile: true } }), NDEFReader: class {} };
   assert.deepEqual(partsHere(pixel), Object.keys(PARTS));
   const iphone = browser('Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1', { vibrate: undefined });
-  assert.deepEqual(partsHere(iphone), ['camera', 'microphone', 'speaker', 'screen', 'flashlight', 'motion', 'location', 'scanner']);
+  assert.deepEqual(partsHere(iphone), ['camera', 'microphone', 'speaker', 'screen', 'flashlight', 'motion', 'location', 'scanner', 'report']);
   // It has the functions, but no light, no motor and no gyroscope.
   const laptop = browser('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36', { userAgentData: { mobile: false } });
-  assert.deepEqual(partsHere(laptop), ['camera', 'microphone', 'speaker', 'screen', 'location', 'scanner']);
+  assert.deepEqual(partsHere(laptop), ['camera', 'microphone', 'speaker', 'screen', 'location', 'scanner', 'report']);
   // Some computers have no camera, or not even a microphone.
   const found = async (...kinds) => { laptop.navigator.mediaDevices.enumerateDevices = async () => kinds.map(kind => ({ kind, label: '' })); return partsFound(laptop); };
   assert.deepEqual(await found('audioinput', 'videoinput', 'audiooutput'), partsHere(laptop));
-  assert.deepEqual(await found('audioinput', 'audiooutput'), ['microphone', 'speaker', 'screen', 'location']);
-  assert.deepEqual(await found('audiooutput'), ['speaker', 'screen', 'location']);
+  assert.deepEqual(await found('audioinput', 'audiooutput'), ['microphone', 'speaker', 'screen', 'location', 'report']);
+  assert.deepEqual(await found('audiooutput'), ['speaker', 'screen', 'location', 'report']);
   assert.deepEqual(await found(), partsHere(laptop), 'that browser won\'t tell');
   // Over plain http there are no cameras, sensors or positions.
-  assert.deepEqual(partsHere({ navigator: { userAgent: 'Mozilla/5.0 (iPhone)', maxTouchPoints: 5 } }), ['speaker', 'screen']);
+  assert.deepEqual(partsHere({ navigator: { userAgent: 'Mozilla/5.0 (iPhone)', maxTouchPoints: 5 } }), ['speaker', 'screen', 'report']);
 
   assert.deepEqual(cleanParts(['nfc', 'camera', 'camera', 'toaster', 4]), ['camera', 'nfc']);
   assert.deepEqual(cleanParts(undefined), []);

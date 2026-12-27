@@ -2,6 +2,8 @@
 // this works it out from what it does tell: whether it sent anything, whether anything came back, and
 // which networks the two are on.
 
+import { counted } from '../pairing/room.js';
+
 const isV4 = address => /^\d+(\.\d+){3}$/.test(address);
 const network = address => address.split('.').slice(0, 3).join('.');
 /** Addresses that home networks use. */
@@ -17,17 +19,18 @@ export function traffic(stats) {
 /**
  * `ours` and `theirs`: addresses in the two codes. `seen`: from traffic(), or null. `permission`: of
  * this page to use the local network ('granted', 'denied', 'prompt', or null if the browser has none).
- * `kept`: from keptOff(). `device`: from aboutDevice(). `via`: from sendsVia(). Returns all of it and `kind`,
- * which is one of
+ * `kept`: from keptOff(). `device`: from aboutDevice(). `via`: from sendsVia(). `there`: from answers(). Returns
+ * all of it and `kind`, which is one of
  *
  *   android    this phone keeps the browser off the local network, or may do so if `kept` is null
  *   blocked    this browser doesn't let the page reach the local network
  *   networks   the two aren't on the same network
  *   mobile     this phone sends everything over mobile data
- *   apart      same network, but nothing gets through: guest Wi-Fi, a VPN, or the other phone's Android
+ *   theirs     the other phone answers, but its browser doesn't: it's kept off the network there
+ *   apart      same network, but nothing gets through: guest Wi-Fi, a VPN, or if `there` is null, any of these
  *   unknown    something got through, or we can't tell
  */
-export function diagnose({ ours, theirs, seen, permission, kept = null, device = null, via = null }) {
+export function diagnose({ ours, theirs, seen, permission, kept = null, device = null, via = null, there = null }) {
   const [a, b] = [ours, theirs].map(list => list.filter(isV4));
   const shared = a.some(x => b.some(y => network(x) === network(y)));
   const through = !!seen && seen.answered + seen.heard > 0;
@@ -37,8 +40,9 @@ export function diagnose({ ours, theirs, seen, permission, kept = null, device =
       : a.length && b.length && !shared ? 'networks'
         : !silent ? 'unknown'
           : via === 'cellular' ? 'mobile'
-            : needsNearbyDevices(device) && kept === null ? 'android' : 'apart';
-  return { kind, ours, theirs, seen, permission, kept, device, via };
+            : there ? 'theirs'
+              : needsNearbyDevices(device) && kept === null ? 'android' : 'apart';
+  return { kind, ours, theirs, seen, permission, kept, device, via, there };
 }
 
 /**
@@ -85,16 +89,16 @@ export function homeNetworks(addresses) {
 }
 
 const TRIES = 3;
-const AT_ONCE_MS = 1200;
+const AT_ONCE_MS = 1200, SOON_MS = 500;
 
 // Name these as STUN or TURN servers, so that the browser contacts them. That's something a page can do without
 // anyone being asked or shown anything. Resolves to what it says about it, soon if there's nothing more to come.
-async function contact(urls, only) {
+async function contact(urls, only, ms = AT_ONCE_MS) {
   const since = performance.now(), failed = new Map();
-  const pc = new RTCPeerConnection({ iceServers: urls.map(url => ({ urls: url, username: 'nobody', credential: 'nobody' })), iceTransportPolicy: only });
+  const pc = counted(new RTCPeerConnection({ iceServers: urls.map(url => ({ urls: url, username: 'nobody', credential: 'nobody' })), iceTransportPolicy: only }));
   try {
     await new Promise((resolve, reject) => {
-      setTimeout(resolve, AT_ONCE_MS);
+      setTimeout(resolve, ms);
       pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') resolve(); });
       pc.addEventListener('icecandidateerror', ({ url, errorText }) => {
         failed.set(url, errorText);
@@ -109,6 +113,21 @@ async function contact(urls, only) {
   }
 }
 
+const door = address => `turn:${address}:3478?transport=tcp`;
+/** Some addresses on these networks that most likely nobody has, other than `known`. */
+function nobodys(networks, known) {
+  const hosts = new Set();
+  while (hosts.size < TRIES) hosts.add(2 + Math.floor(Math.random() * 252));
+  return networks.flatMap(n => [...hosts].map(host => `${n}.${host}`)).filter(a => !known.includes(a));
+}
+
+// The same by fetching, for pages that may use the local network. (Others would make the browser ask.)
+async function fetchRefused(addresses) {
+  const refused = await Promise.all(addresses.map(a => fetch(`http://${a}/`, { mode: 'no-cors', targetAddressSpace: 'local', cache: 'no-store', signal: AbortSignal.timeout(SOON_MS) })
+    .then(() => false, err => err.name !== 'TimeoutError')));
+  return refused.every(Boolean);
+}
+
 /**
  * Does this device let the browser onto the local network? Android 17 may not, and then it refuses at once
  * whatever we try:
@@ -119,28 +138,52 @@ async function contact(urls, only) {
  *                refuse as well, but hardly at several of them. On several networks at once, it tries all of
  *                them on each, and it isn't over until all have failed. Without camera permission it says nothing.
  *
+ * Ours are hidden as long as nobody has allowed the camera. Then neither says anything, and only fetching does.
+ *
  * `ours` and `theirs`: addresses in the two codes. Theirs count only if ours are hidden. Resolves to
  * { refused, sending, connecting }, or null if we don't know where to try, or this isn't Chrome.
  */
 export async function tryNetwork(ours, theirs = []) {
   const visible = ours.some(isV4), networks = homeNetworks(visible ? ours : theirs);
   if (!networks.length || !/Chrom(e|ium)\//.test(navigator.userAgent)) return null;
-  const hosts = new Set();
-  while (hosts.size < TRIES) hosts.add(2 + Math.floor(Math.random() * 252));
-  const nobody = networks.flatMap(n => [...hosts].map(host => `${n}.${host}`)).filter(a => !ours.includes(a));
+  const nobody = nobodys(networks, ours);
+  const fetching = !visible && /Android/.test(navigator.userAgent) && await localNetworkPermission() === 'granted' ? await fetchRefused(nobody) : null;
   const [sending, connecting] = await Promise.all([
     contact(nobody.map(a => `stun:${a}:3478`)),
-    contact(nobody.map(a => `turn:${a}:3478?transport=tcp`), 'relay'),
+    contact(nobody.map(door), 'relay'),
   ]);
   const closed = found => found.failed.some(text => /closed/i.test(text));
   // On mobile data, it's someone else out there who refuses.
   const refused = (sendsVia() !== 'cellular' && connecting.over && connecting.failed.length === nobody.length)
     || (closed(sending) && !closed(await contact(['stun:127.0.0.1:3478'])));
-  return { refused: refused || (visible ? false : null), sending, connecting };
+  return { refused: refused || (visible ? false : fetching), sending, connecting };
 }
 
 /** The same in one word: true if it doesn't let us, false if it does, null if there's no telling. */
 export const keptOff = async (ours, theirs) => (await tryNetwork(ours, theirs))?.refused ?? null;
+
+const ANSWER_MS = 1500;          // a phone that saves power may take half a second, and what gets lost is sent again after one
+
+/**
+ * Does the device at `address` answer, whatever its browser may do there? Its system does: at a port where nothing
+ * listens it refuses, at once. If the Wi-Fi keeps the two apart, or nobody has that address, it takes the system here two
+ * or three seconds to give up. We may come in at the end of that, after trying to connect for so long, but not twice in a
+ * row. (Computers may be set to keep silent.)
+ * Resolves to true, false, or null if there's no telling: this isn't Chrome, or somebody refuses for everyone.
+ */
+export async function answers(address) {
+  if (!isV4(address) || !/Chrom(e|ium)\//.test(navigator.userAgent)) return null;
+  const refuses = async a => {   // each on its own, because Chrome tells how it went only once it's done with all
+    let inARow = 0;
+    for (let left = 3; inARow < 2 && inARow + left >= 2; left--) inARow = (await contact([door(a)], 'relay', ANSWER_MS)).over ? inARow + 1 : 0;
+    return inARow === 2;
+  };
+  const [there, everyone] = await Promise.all([address, nobodys([network(address)], [address])[0]].map(refuses));
+  return there && everyone ? null : there;
+}
+
+/** Theirs on a network that we are on, too. */
+export const near = (ours, theirs) => theirs.find(t => isV4(t) && ours.some(o => isV4(o) && network(o) === network(t))) ?? null;
 
 /** May this page use the local network? Null where the browser doesn't have that permission. */
 export async function localNetworkPermission() {
