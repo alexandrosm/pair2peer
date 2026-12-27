@@ -41,6 +41,7 @@ if (process.argv[2] === 'serve') {   // inside a phone: the app on its own local
     'plain Wi-Fi': {},
     'Wi-Fi that loses 20%': { net: lossy(0.2) },
     'Wi-Fi that loses 50%': { net: lossy(0.5) },
+    'slow Wi-Fi, 1 Mbit/s': { net: ['pa', 'pb'].map(n => `ip netns exec ${n} tc qdisc add dev wlan0 root tbf rate 1mbit burst 32kbit latency 400ms`).join('; ') },
     'mobile data on as well': { net: `${mobile('pa', '10.44.1.2')}; ${mobile('pb', '10.91.7.2')}` },
     'mobile data, same-looking addresses': { net: `${mobile('pa', '10.44.1.2')}; ${mobile('pb', '10.44.1.2')}` },
     'mobile data, strays on the Wi-Fi': { net: `${mobile('pa', '10.44.1.2', true)}; ${mobile('pb', '10.91.7.2', true)}` },

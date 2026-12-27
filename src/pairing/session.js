@@ -308,12 +308,17 @@ export class PairingSession extends EventTarget {
   #drop(connection) {
     if (!connection) return;
     this.#stopTimers(connection);
-    for (const door of connection.doors ?? []) door.close();
-    connection.reception?.close();
+    this.#stopListening(connection);
     connection.pc.close();
     connection.drop?.();
     // close() fires no events (by spec), so wake waitForGathering() on this connection ourselves.
     connection.pc.dispatchEvent(new Event('signalingstatechange'));
+  }
+
+  // Nobody else is expected at this offer.
+  #stopListening({ doors = [], reception = null }) {
+    for (const door of doors) door.close();
+    reception?.close();
   }
 
   #stopTimers(connection) {
@@ -407,15 +412,16 @@ export class PairingSession extends EventTarget {
 
   // The path works with the reply we applied: make it final, and expect the channel soon.
   #settle(offer) {
-    if (offer.settled) return;
-    offer.settled = performance.now();
-    this.#setPhase('connecting');
-    offer.stallTimer = setTimeout(() => this.#attemptFailed(offer, 'the encrypted channel did not open'), STALL_MS);
     const { pc, reply } = offer;
-    // A scanned reply is final already, though the state may not say so until just after the path works.
-    if (!reply.scanned && pc.signalingState === 'have-remote-pranswer') {
-      pc.setRemoteDescription({ type: 'answer', sdp: toSDP(reply.info) }).catch(err => this.#attemptFailed(offer, err.message));
+    if (!offer.settled) {
+      offer.settled = performance.now();
+      this.#setPhase('connecting');
+      offer.stallTimer = setTimeout(() => this.#attemptFailed(offer, 'the encrypted channel did not open'), STALL_MS);
     }
+    // The path can work before the browser is done with a provisional reply. Then #applyReply() comes here again.
+    if (reply.scanned || reply.final || pc.signalingState !== 'have-remote-pranswer') return;
+    reply.final = true;
+    pc.setRemoteDescription({ type: 'answer', sdp: toSDP(reply.info) }).catch(err => this.#attemptFailed(offer, err.message));
   }
 
   // Whoever has our code checks our offer connection as soon as they answer, and the browser lists
@@ -816,6 +822,7 @@ export class PairingSession extends EventTarget {
     for (const other of others) this.#stopTimers(other ?? {});
     setTimeout(() => {
       for (const other of others) this.#drop(other);
+      this.#stopListening(connection);
       knocker?.close();
     });
   }

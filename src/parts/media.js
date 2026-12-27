@@ -6,6 +6,7 @@
 
 // A second. It's the local network, and browsers would stop at a third of that.
 const MOST_BITS = { video: 8_000_000, audio: 96_000 };
+const NOTE_MS = 4000;
 
 /**
  * How to tell the other side about one of our own addresses. Browsers hide them behind made-up .local names from
@@ -17,6 +18,22 @@ export function plain(ice, addresses) {
   return hidden.test(ice.candidate) && addresses.length
     ? addresses.map(address => ({ ...ice, candidate: ice.candidate.replace(hidden, `$1 ${address} `) }))
     : [ice];
+}
+
+const START_KBITS = 4000;
+
+/**
+ * Chrome and Safari begin with a picture for the slowest of lines, 320 pixels wide, and take 16 s to work their way up
+ * to what the camera gives. The other side's description can tell them to start with more, and this is where it says so.
+ * If the network can't take that, they notice within a second and go down.
+ */
+export function startSharp(sdp) {
+  const start = `x-google-start-bitrate=${START_KBITS}`;
+  for (const [, type] of sdp.matchAll(/^a=rtpmap:(\d+) (?:VP8|VP9|AV1|H26[45])\/90000/gm)) {
+    const about = new RegExp(`^a=fmtp:${type} .*`, 'm');
+    sdp = about.test(sdp) ? sdp.replace(about, `$&;${start}`) : sdp.replace(new RegExp(`^a=rtpmap:${type} .*`, 'm'), `$&\r\na=fmtp:${type} ${start}`);
+  }
+  return sdp;
 }
 
 export class MediaLink {
@@ -36,7 +53,15 @@ export class MediaLink {
       if (candidate?.candidate) for (const ice of plain(candidate.toJSON(), addresses)) signal({ ice });
     });
     pc.addEventListener('track', ({ track, streams }) => onStream(streams[0] ?? new MediaStream([track])));
-    pc.addEventListener('connectionstatechange', () => onState(pc.connectionState));
+    const since = performance.now();
+    let noting = null;
+    pc.addEventListener('connectionstatechange', () => {
+      if (pc.connectionState === 'connected' && !noting) {
+        console.log(`Sound and picture: connected after ${Math.round(performance.now() - since)} ms`);
+        noting = setTimeout(() => this.#note().catch(() => {}), NOTE_MS);
+      }
+      onState(pc.connectionState);
+    });
   }
 
   /** Send this MediaStream there. */
@@ -61,7 +86,7 @@ export class MediaLink {
         return;
       }
       if (!['offer', 'answer'].includes(sdp?.type) || typeof sdp.sdp !== 'string') return;
-      await pc.setRemoteDescription({ type: sdp.type, sdp: sdp.sdp });
+      await pc.setRemoteDescription({ type: sdp.type, sdp: sdp.type === 'answer' ? startSharp(sdp.sdp) : sdp.sdp });
       for (const early of this.#early.splice(0)) await pc.addIceCandidate(early).catch(() => {});
       if (sdp.type === 'answer') return this.#allowMore();
       await pc.setLocalDescription(await pc.createAnswer());
@@ -70,6 +95,18 @@ export class MediaLink {
   }
 
   close() { this.#pc.close(); }
+
+  // For the log, once it had time to settle: what comes in or goes out, and what holds it back.
+  async #note() {
+    if (this.#pc.connectionState !== 'connected') return;
+    for (const s of (await this.#pc.getStats()).values()) {
+      if (!['inbound-rtp', 'outbound-rtp'].includes(s.type)) continue;
+      const picture = s.kind === 'video' && `${s.frameWidth}x${s.frameHeight}, ${Math.round(s.framesPerSecond ?? 0)} pictures a second`;
+      const lost = s.type === 'inbound-rtp' && `${s.packetsLost} of ${s.packetsLost + s.packetsReceived} packets lost`;
+      const limit = s.qualityLimitationReason && `held back by ${s.qualityLimitationReason}`;
+      console.log(`${s.type === 'inbound-rtp' ? 'Receiving' : 'Sending'} ${s.kind}:`, [picture, lost, limit].filter(Boolean).join(', '));
+    }
+  }
 
   // One thing after another. A connection that gets closed never finishes what it was asked, which is fine:
   // nothing comes after it.

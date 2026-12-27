@@ -7,7 +7,9 @@
 //   use-ok      { can }           yes, it's running. `can`: what is special about this one
 //   use-no      { why }           refused, silent, busy, missing, blocked or failed
 //   use-do      { … }             an order for the part: light on, buzz, say this (drivers.js)
-//   use-data    { … }             a reading from it, or { can }, or { away }: that phone is asleep or elsewhere
+//   use-data    { … }             a reading from it, or { can }, or { asked }: someone has the question on screen,
+//                                 or { away }: that phone is asleep or elsewhere
+//   use-file    { no, of, … }     a piece of a file (parcel.js), both ways: an order or a reading of any size
 //   use-media   { sdp } | { ice } both ways, to set up sound and picture (media.js)
 //   use-end     { why }           both ways
 //
@@ -15,6 +17,7 @@
 
 import { PARTS, isPart } from './catalogue.js';
 import { MediaLink } from './media.js';
+import { Unpacker, sendParcel } from './parcel.js';
 
 const ASK_MS = 60000;            // how long someone has to answer
 const GRACE_MS = 30000;          // and how much longer the other side waits: the browser there may ask, too
@@ -37,10 +40,14 @@ export class Use extends EventTarget {
   can = {};
   stream = null;                 // what we get to hear or see
   away = false;
+  asked = false;                 // someone there has the question on screen
   /** On the device that lends: what its driver gave. */
   driver = null;
   media = null;
   over = new AbortController();
+  unpacker = new Unpacker();
+  sending = Promise.resolve();
+  since = performance.now();
   #uses;
 
   constructor(uses, { id, link, part, lent }) {
@@ -51,17 +58,20 @@ export class Use extends EventTarget {
 
   /** Tell the part to do something. */
   act(order) { return this.state === 'live' && this.#uses.tell(this, 'use-do', order); }
+  /** The same with a file, a Blob. Resolves to whether it went out. */
+  hand(file, order = {}) { return this.#uses.sendFile(this, file, order); }
   /** Have them hear or see this MediaStream. Once: what it holds can change, not which one it is. */
   play(stream) { if (this.state === 'live') this.#uses.mediaFor(this).send(stream); }
   end(why) { this.#uses.end(this, why); }
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 }
 
-/** Events: change { detail: use }. */
+/** Events: change. */
 export class Uses extends EventTarget {
   #o;
   #all = new Map();              // link id and use id -> Use
   #allowed = new Set();          // link id and part
+  #trusted = new Map();          // link id -> link, for those who may use everything
   #tried = new Map();            // link id -> { refused, asked, at } since the last time they were allowed something
   #question = Promise.resolve(); // one at a time
   #away = false;
@@ -69,9 +79,9 @@ export class Uses extends EventTarget {
   /**
    * @param {object} o
    * @param {(msg, link) => boolean} o.send
-   * @param {(o: { link, part, start, signal }) => Promise<boolean>} o.confirm  asks the person here. It has
-   *   to call start() right in the tap that allows it, since browsers want a tap for some things. When
-   *   `signal` aborts, nobody needs the answer any more.
+   * @param {(o: { link, part, start, signal }) => Promise<string | null>} o.confirm  asks the person here.
+   *   Resolves to 'part', 'everything' or null for no. It has to call start() right in the tap that allows it,
+   *   since browsers want a tap for some things. When `signal` aborts, nobody needs the answer any more.
    * @param {Record<string, Function>} o.drivers  the parts this device can lend (drivers.js)
    * @param {(link) => object} [o.media]  options for sound and picture with that device (media.js)
    */
@@ -82,6 +92,8 @@ export class Uses extends EventTarget {
 
   /** What others are using here. */
   get lent() { return [...this.#all.values()].filter(u => u.lent && u.state === 'live'); }
+  /** Who may use everything here without asking. */
+  get trusted() { return [...this.#trusted.values()]; }
 
   /** Ask `link` for one of its parts. */
   ask(link, part) {
@@ -93,7 +105,7 @@ export class Uses extends EventTarget {
 
   /** A message from `link`. Returns whether it was one of ours. */
   receive(link, msg) {
-    if (!/^use(-(ok|no|do|data|media|end))?$/.test(msg.type)) return false;
+    if (!/^use(-(ok|no|do|data|file|media|end))?$/.test(msg.type)) return false;
     const { type, id, ...rest } = msg;
     if (!isId(id)) return true;
     const use = this.#all.get(`${link.id} ${id}`);
@@ -105,8 +117,20 @@ export class Uses extends EventTarget {
       if (use.state === 'live') this.mediaFor(use).receive(rest);
     } else if (type === 'use-do') {
       if (use.lent && use.state === 'live') this.#act(use, rest);
+    } else if (type === 'use-file') {
+      const { about, file } = (use.state === 'live' && use.unpacker.add(rest)) || {};
+      if (file && use.lent) this.#act(use, { ...about, file });
+      else if (file) use.emit('data', { ...about, file });
     } else if (!use.lent) this.#onAnswer(use, type, rest);
     return true;
+  }
+
+  /** One after another, or the pieces would get mixed up. */
+  sendFile(use, file, about) {
+    return use.sending = use.sending.then(() => sendParcel(file, about, {
+      send: piece => use.state === 'live' && this.tell(use, 'use-file', piece),
+      queued: () => use.link.channel?.bufferedAmount ?? 0,
+    })).catch(err => { console.warn(`${use.part}: the file didn't go out:`, err?.message); return false; });
   }
 
   tell(use, type, fields = {}) { return this.#o.send({ ...fields, type, id: use.id }, use.link); }
@@ -128,16 +152,25 @@ export class Uses extends EventTarget {
     });
   }
 
-  /** End it, here and there. 'stopped': whoever lends it wants that, so next time they are asked again. */
+  /** End it, here and there. 'stopped': whoever lends it wants that, so from now on they are asked again. */
   end(use, why = 'done') {
     if (use.state === 'ended') return;
-    if (why === 'stopped') this.#allowed.delete(`${use.link.id} ${use.part}`);
+    if (why === 'stopped') {
+      this.#allowed.delete(`${use.link.id} ${use.part}`);
+      this.distrust(use.link.id);
+    }
     this.tell(use, 'use-end', WHY.includes(why) ? { why } : {});
     this.#finish(use, why);
   }
 
+  /** It has to ask for everything again. */
+  distrust(id) {
+    if (this.#trusted.delete(id)) this.dispatchEvent(new CustomEvent('change'));
+  }
+
   /** The device with this id is gone. */
   drop(id) {
+    this.distrust(id);
     for (const use of [...this.#all.values()]) if (use.link.id === id) this.#finish(use, 'gone');
     for (const key of [...this.#allowed]) if (key.startsWith(`${id} `)) this.#allowed.delete(key);
     this.#tried.delete(id);
@@ -164,11 +197,12 @@ export class Uses extends EventTarget {
   #change(use, state = use.state) {
     use.state = state;
     use.emit('change');
-    this.dispatchEvent(new CustomEvent('change', { detail: use }));
+    this.dispatchEvent(new CustomEvent('change'));
   }
 
   #finish(use, why) {
     if (use.state === 'ended') return;
+    if (use.state === 'live' || !use.lent) console.log(`${use.lent ? 'No longer lending' : 'No longer using'} the ${use.part} (${why}), after ${((performance.now() - use.since) / 1000).toFixed(1)} s`);
     clearTimeout(use.timer);
     use.why = why;
     use.media?.close();
@@ -178,15 +212,17 @@ export class Uses extends EventTarget {
     use.over.abort();
   }
 
-  #onAnswer(use, type, { can, why, away, ...reading }) {
+  #onAnswer(use, type, { can, why, away, asked, ...reading }) {
     if (type === 'use-no') return this.#finish(use, WHY.includes(why) ? why : 'failed');
     if (can && typeof can === 'object') use.can = can;
     if (type === 'use-ok' && use.state === 'asking') {
       clearTimeout(use.timer);
+      console.log(`Using the ${use.part} of ${use.link.name}, ${((performance.now() - use.since) / 1000).toFixed(1)} s after asking`);
       this.#change(use, 'live');
     } else if (type === 'use-data') {
       if (typeof away === 'boolean') use.away = away;
-      if (can || typeof away === 'boolean') this.#change(use);
+      if (asked === true) use.asked = true;
+      if (can || asked || typeof away === 'boolean') this.#change(use);
       else if (use.state === 'live') use.emit('data', reading);
     }
   }
@@ -207,53 +243,63 @@ export class Uses extends EventTarget {
     if ([...this.#all.values()].filter(u => u.link.id === link.id).length >= MOST) return no('busy');
     const use = this.#add({ id, link, part, lent: true });
     const refuse = why => { if (use.state !== 'ended') { no(why); this.#finish(use, why); } };
-    const start = () => this.#start(use, refuse);
 
     if (this.#rivals(part).some(u => u.link.id !== link.id)) return refuse('busy');
-    if (this.#allowed.has(`${link.id} ${part}`)) return start();
+    if (this.#trusted.has(link.id) || this.#allowed.has(`${link.id} ${part}`)) {
+      // The browser may want a tap for this one. Then someone has to be asked after all.
+      const why = await this.#start(use);
+      if (why !== 'blocked') return why && refuse(why);
+    }
     let tried = this.#tried.get(link.id);
     if (!tried || Date.now() - tried.at > PATIENCE_MS) this.#tried.set(link.id, tried = { refused: 0, asked: 0 });
     if (tried.refused >= PATIENCE.refused || tried.asked >= PATIENCE.asked) return refuse('refused');
     tried.asked++;
     tried.at = Date.now();
 
-    if (this.#away) this.tell(use, 'use-data', { away: true });
+    this.tell(use, 'use-data', { asked: true, ...(this.#away && { away: true }) });
     use.timer = setTimeout(() => refuse('silent'), ASK_MS);
+    const start = () => this.#start(use).then(why => why && refuse(why));
     const asked = this.#question.then(() => use.state !== 'ended' && this.#o.confirm({ link, part, start, signal: use.over.signal }));
     this.#question = asked.catch(() => {});
-    if (await asked) this.#tried.delete(link.id);
-    else if (use.state !== 'ended') {
+    const answer = await asked;
+    if (answer) {
+      this.#tried.delete(link.id);
+      if (answer === 'everything') {
+        this.#trusted.set(link.id, link);
+        this.dispatchEvent(new CustomEvent('change'));
+      } else this.#allowed.add(`${link.id} ${part}`);
+    } else if (use.state !== 'ended') {
       tried.refused++;
       tried.at = Date.now();
       refuse('refused');
     }
   }
 
-  // Runs in the tap that allows it, so the driver has to start before anything is waited for.
-  async #start(use, refuse) {
-    const { link, part } = use;
+  // Runs in the tap that allows it, so the driver has to start before anything is waited for. Resolves to why it
+  // didn't, if so.
+  async #start(use) {
+    const { link, part } = use, since = performance.now();
     for (const other of this.#rivals(part)) {
-      if (other.link.id !== link.id) return refuse('busy');
+      if (other.link.id !== link.id) return 'busy';
       this.end(other);           // they have gone on to something else
     }
-    this.#allowed.add(`${link.id} ${part}`);
     clearTimeout(use.timer);
     try {
       const driver = await this.#o.drivers[part]({
         data: reading => { if (use.state === 'live') this.tell(use, 'use-data', reading); },
+        hand: (file, reading) => this.sendFile(use, file, reading),
         replace: track => use.media?.replace(track),
         stop: why => this.end(use, why),
       });
       if (use.state === 'ended') return void driver.stop?.();
       use.driver = driver;
       this.tell(use, 'use-ok', { can: driver.can ?? {} });
+      console.log(`Lending the ${part} to ${link.name}. It took ${Math.round(performance.now() - since)} ms to start`);
       this.#change(use, 'live');
       if (driver.stream) this.mediaFor(use).send(driver.stream);
     } catch (err) {
       console.warn(`This device's ${part} did not start:`, err?.name, err?.message);
-      this.#allowed.delete(`${link.id} ${part}`);   // the browser may need another tap to ask again
-      if (use.state === 'live') this.end(use, reasonFor(err));
-      else refuse(reasonFor(err));
+      return reasonFor(err);
     }
   }
 }

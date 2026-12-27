@@ -44,7 +44,8 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 - A code is also a link: the second phone needs no app open and no camera permission.
 - *Settings → Both phones must scan* keeps out anyone who merely saw your code.
 - Connected devices can use each other's parts, from a small launcher that shows what the other one has. Whoever
-  holds that one is asked first, for each part, sees what is in use and can stop it ([protocol 5.3](docs/protocol.md#53-using-each-others-parts)).
+  holds that one is asked first, for each part or for everything at once, sees what is in use and can stop it
+  ([protocol 5.3](docs/protocol.md#53-using-each-others-parts)).
 - Devices that have paired connect again without a scan, about a second after the app is open on both.
 - Experiment (`?flags=group` on every device): groups of up to eight. One scan links a newcomer to
   everyone, any phone can keep adding devices, and a [super-hub](lab/super-hub/README.md) on a

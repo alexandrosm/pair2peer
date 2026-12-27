@@ -7,7 +7,6 @@
 import { PARTS, wordFor } from '../parts/catalogue.js';
 import { makeVideo } from '../parts/media.js';
 import { openMicrophone, playStream, wakeSound } from '../parts/sound.js';
-import { MAX_MESSAGE_BYTES } from '../net/protocol.js';
 import { button, copyFrom, el, holdButton } from './dom.js';
 import { icon } from './icons.js';
 
@@ -22,24 +21,35 @@ const cap = name => name[0].toUpperCase() + name.slice(1);   // of a sentence
 
 // ---------- see ----------
 
+const PHOTO_MS = 15000;          // the camera focuses first, and then a few megabytes come over
+
 function camera(use) {
   const video = makeVideo();
   video.className = 'picture';
   const light = iconButton('flashlight', 'Light', () => use.act({ light: !pressed(light) }), { hidden: true, 'aria-pressed': 'false' });
-  const shoot = button('', async () => {
-    if (!video.videoWidth) return;
-    const still = el('canvas', { width: video.videoWidth, height: video.videoHeight });
-    still.getContext('2d').drawImage(video, 0, 0);
+  // Their phone takes it, because its camera sees far more than the video that arrives here.
+  let taking = null;
+  const shoot = button('', () => {
     video.animate?.({ opacity: [0.2, 1] }, 250);
-    save(await new Promise(done => still.toBlob(done, 'image/jpeg', 0.92)), `photo-${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}.jpg`);
+    shoot.disabled = true;
+    shoot.dataset.taking = '';
+    clearTimeout(taking);
+    taking = setTimeout(done, PHOTO_MS);
+    use.act({ photo: true });
   }, { className: 'shutter', 'aria-label': 'Take a photo', disabled: true });
+  const done = () => { shoot.disabled = false; delete shoot.dataset.taking; };
   const turn = iconButton('turn', 'Switch camera', () => use.act({ turn: true }));
-  video.addEventListener('playing', () => { shoot.disabled = false; });
+  video.addEventListener('playing', () => { if (!('taking' in shoot.dataset)) shoot.disabled = false; });
   return {
     body: [video, el('div', { className: 'trigger' }, light, shoot, turn)],
     change() { light.hidden = use.can.light !== true; press(light, use.can.lit); },
     stream(stream) { video.srcObject = stream; },
-    stop() { video.srcObject = null; },
+    data({ photo, file }) {
+      if (typeof photo !== 'boolean') return;
+      done();
+      if (file) save(file, `photo-${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}.${file.type === 'image/png' ? 'png' : 'jpg'}`);
+    },
+    stop() { clearTimeout(taking); video.srcObject = null; },
   };
 }
 
@@ -198,25 +208,17 @@ function speaker(use, name) {
 // ---------- show ----------
 
 const COLORS = { White: '#ffffff', Red: '#e5322d', Amber: '#ffc83d', Green: '#0b7f4f', Blue: '#2456e6', Ink: '#101b3b' };
-const ROOM = MAX_MESSAGE_BYTES - 2000;   // for a picture, with what goes around it
+const EDGE = 2560;               // of a picture. No phone shows more
 
-/** The picture as a data: address of at most `room` characters, or null if it isn't one. */
-async function shrink(blob, room = ROOM) {
-  let image;
-  try { image = await createImageBitmap(blob); } catch { return null; }
-  for (let edge = 1600; edge > 100; edge *= 0.8) {
-    const scale = Math.min(1, edge / Math.max(image.width, image.height));
-    const small = el('canvas', { width: Math.round(image.width * scale), height: Math.round(image.height * scale) });
-    const pen = small.getContext('2d');
-    pen.fillStyle = '#fff';      // behind what is transparent
-    pen.fillRect(0, 0, small.width, small.height);
-    pen.drawImage(image, 0, 0, small.width, small.height);
-    for (const quality of [0.85, 0.7]) {
-      const url = small.toDataURL('image/jpeg', quality);
-      if (url.length <= room) return url;
-    }
-  }
-  return null;
+/** The picture as a JPEG no larger than a screen can show, whatever it was before. Rejects if it isn't one. */
+async function forScreen(file) {
+  const image = await createImageBitmap(file), scale = Math.min(1, EDGE / Math.max(image.width, image.height));
+  const small = el('canvas', { width: Math.round(image.width * scale), height: Math.round(image.height * scale) });
+  const pen = small.getContext('2d');
+  pen.fillStyle = '#fff';        // behind what is transparent
+  pen.fillRect(0, 0, small.width, small.height);
+  pen.drawImage(image, 0, 0, small.width, small.height);
+  return new Promise(done => small.toBlob(done, 'image/jpeg', 0.88));
 }
 
 function screen(use, name) {
@@ -238,10 +240,11 @@ function screen(use, name) {
   const file = el('input', { type: 'file', accept: 'image/*', hidden: true, async onchange() {
     const [chosen] = file.files;
     if (!chosen) return;
-    const picture = await shrink(chosen);
+    try {
+      const picture = await forScreen(chosen);
+      about.textContent = await use.hand(picture) ? `Fill the screen of ${name}.` : 'The picture didn\'t get there.';
+    } catch { about.textContent = 'This browser can\'t open that picture.'; }
     file.value = '';
-    if (picture) use.act({ picture });
-    else about.textContent = 'This browser can\'t open that picture.';
   } });
   const mine = button('My screen', async () => {
     if (shared?.readyState === 'live') { shared.stop(); return done(); }
@@ -360,10 +363,11 @@ function reasonText(why, name, { label, thing }) {
 }
 
 /**
- * Opens the app for a part of `link`'s device in `root`. Call it in the tap that wants it. Returns { close() }.
+ * Opens the app for a part of another device in `root`. Call it in the tap that wants it. `link`: returns the
+ * connection to that device, which may be a new one later. Returns { close() }.
  */
 export function openPart({ root, uses, link, part }) {
-  const about = PARTS[part], name = `the ${link.name}`;
+  const about = PARTS[part], name = `the ${link().name}`;
   let use = null, app = null;
   const away = el('p', { className: 'notice', textContent: `${cap(name)} is asleep, or shows something else. Open pair2peer there.`, hidden: true });
   const message = el('div', { className: 'asking' });
@@ -381,15 +385,15 @@ export function openPart({ root, uses, link, part }) {
     }
     app?.stop?.();
     app = null;
-    const waiting = use.state === 'asking';
     message.dataset.state = use.state;
-    message.replaceChildren(icon(part, 56), el('p', { role: 'status', textContent: waiting ? `Someone has to allow it on ${name}.` : reasonText(use.why, name, about) }));
-    if (!waiting && use.why !== 'gone') message.append(button('Ask again', ask));
+    message.replaceChildren(icon(part, 56), el('p', { role: 'status', textContent: use.state === 'ended' ? reasonText(use.why, name, about)
+      : use.asked ? `Someone has to allow it on ${name}.` : 'Just a moment…' }));
+    if (use.state === 'ended') message.append(button('Ask again', ask));
     root.replaceChildren(away, message);
   };
   function ask() {
     if (['microphone', 'speaker'].includes(part)) wakeSound();
-    const mine = use = uses.ask(link, part);
+    const mine = use = uses.ask(link(), part);
     mine.addEventListener('change', () => { if (mine === use && !closed) show(); });
     mine.addEventListener('data', e => { if (mine === use) app?.data?.(e.detail); });
     mine.addEventListener('stream', () => { if (mine === use) app?.stream?.(mine.stream); });

@@ -2,6 +2,7 @@
 // way to stop it.
 
 import { PARTS, wordFor } from '../parts/catalogue.js';
+import { getReady } from '../parts/drivers.js';
 import { button, el } from './dom.js';
 import { icon } from './icons.js';
 
@@ -13,16 +14,26 @@ export function mountLending({ bar, sheet, here }) {
   const word = wordFor(here);
   const mine = text => text.replaceAll('this phone', `this ${word}`);
   const thing = part => mine(`this phone's ${PARTS[part].thing}`);
-  const rows = new Map();        // use -> its row, so that a picture that's running stays where it is
+  const rows = new Map();        // use, or device that may use everything -> its row, so that a picture that's running stays where it is
+
+  const row = (what, name, text, stop) => {
+    const node = el('div', { className: 'lent' }, el('p', {}, icon(name, 20), el('span', { textContent: text })), button('Stop', stop));
+    rows.set(what, node);
+    bar.append(node);
+    return node;
+  };
 
   return {
     /** Asks whoever holds this phone. See Uses in ../parts/uses.js. */
     confirm({ link, part, start, signal }) {
       return new Promise(resolve => {
-        const yes = $('lend-yes'), no = $('lend-no');
+        const yes = $('lend-yes'), no = $('lend-no'), all = $('lend-all');
         $('lend-icon').replaceChildren(icon(part, 32));
         $('lend-title').textContent = `Let the ${link.name} use ${thing(part)}?`;
         $('lend-means').textContent = mine(PARTS[part].means);
+        all.checked = false;
+        all.onchange = () => { $('lend-all-means').hidden = !all.checked; };
+        all.onchange();
         yes.disabled = true;
         const timer = setTimeout(() => { yes.disabled = false; }, TOO_SOON_MS);
         const answer = allowed => {
@@ -32,8 +43,12 @@ export function mountLending({ bar, sheet, here }) {
           sheet.close();
           resolve(allowed);
         };
-        const refuse = () => answer(false);
-        yes.onclick = () => { start(); answer(true); };
+        const refuse = () => answer(null);
+        yes.onclick = () => {
+          start();
+          if (all.checked) getReady();
+          answer(all.checked ? 'everything' : 'part');
+        };
         no.onclick = refuse;
         // Esc, or Back. If the sheet is open, this is about the question before: the browser tells late.
         sheet.onclose = () => { if (!sheet.open) refuse(); };
@@ -43,18 +58,16 @@ export function mountLending({ bar, sheet, here }) {
       });
     },
 
-    /** These are in use. */
-    show(lent) {
-      for (const [use, row] of rows) if (!lent.includes(use)) { row.remove(); rows.delete(use); }
+    /** What is in use here, and who may use everything. */
+    show({ lent, trusted }, distrust) {
+      const idle = trusted.filter(link => !lent.some(use => use.link.id === link.id));
+      for (const [what, node] of rows) if (![...lent, ...idle].includes(what)) { node.remove(); rows.delete(what); }
       for (const use of lent) {
         if (rows.has(use)) continue;
-        const row = el('div', { className: 'lent', 'data-part': use.part },
-          el('p', {}, icon(use.part, 20), el('span', { textContent: `The ${use.link.name} uses ${thing(use.part)}` })),
-          button('Stop', () => use.end('stopped')));
-        if (use.driver.view) row.append(use.driver.view);
-        rows.set(use, row);
-        bar.append(row);
+        const node = row(use, use.part, `The ${use.link.name} uses ${thing(use.part)}`, () => use.end('stopped'));
+        if (use.driver.view) node.append(use.driver.view);
       }
+      for (const link of idle) if (!rows.has(link)) row(link, 'open', `The ${link.name} may use everything here`, () => distrust(link.id)).classList.add('idle');
       bar.hidden = !rows.size;
     },
   };

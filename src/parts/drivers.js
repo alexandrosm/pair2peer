@@ -2,12 +2,13 @@
 // are checked, and whatever is left on ends when they go.
 //
 // A driver is started in the tap that allowed it, which browsers want for cameras, sound and sensors, so it must not
-// wait for anything before it asks the browser. It gets { data(reading), replace(track), stop(why) } and resolves to
+// wait for anything before it asks the browser. It gets { data(reading), hand(file, reading), replace(track),
+// stop(why) } and resolves to
 //
 //   can          what is special about this one, for the other side
 //   stream       sound or picture to send there
 //   view         an element that shows the person here what the other one sees
-//   act(order)   do something
+//   act(order)   do something. If it came with a file, that's order.file
 //   hear(stream) sound or picture from there
 //   back()       the page is in front again
 //   stop()
@@ -45,8 +46,25 @@ export async function findLight(track) {
   return false;
 }
 const setLight = (track, on) => track.applyConstraints({ advanced: [{ torch: on }] });
+const RESUME_MS = 700;           // Android turns cameras off while the app is in the back, and then on again without the light
 
-async function camera({ data, replace }) {
+const PHOTO_MS = 6000;
+
+/**
+ * A photo at the camera's full size, which has many times the detail of its video. Browsers that can't do that, and
+ * cameras that won't, give a picture from the video. `view` shows it.
+ */
+async function takePhoto(track, view) {
+  try {
+    const taker = new ImageCapture(track), { imageWidth, imageHeight } = await taker.getPhotoCapabilities();
+    return await Promise.race([taker.takePhoto({ imageWidth: imageWidth.max, imageHeight: imageHeight.max }), sleep(PHOTO_MS).then(() => { throw problem('TimeoutError', 'no photo'); })]);
+  } catch (err) { console.log('A photo from the video, because:', err?.name, err?.message); }
+  const still = Object.assign(document.createElement('canvas'), { width: view.videoWidth, height: view.videoHeight });
+  still.getContext('2d').drawImage(view, 0, 0);
+  return new Promise(done => still.toBlob(done, 'image/jpeg', 0.92));
+}
+
+async function camera({ data, hand, replace }) {
   const view = makeVideo();
   let stream = null, side = 'environment', turning = false, over = false;
   const track = () => stream.getVideoTracks()[0];
@@ -54,10 +72,11 @@ async function camera({ data, replace }) {
     stream = next;
     view.srcObject = next;
     view.classList.toggle('mirrored', track().getSettings().facingMode === 'user');
-    const mine = track();
+    const mine = track(), { width, height, frameRate } = mine.getSettings();
+    console.log(`Camera: ${mine.label}, ${width}x${height}, ${Math.round(frameRate ?? 0)} pictures a second`);
     findLight(mine).then(has => { if (has && mine === track()) tell({ light: true }); });
   };
-  const can = { light: false };
+  const can = { light: false, photo: true };
   const tell = more => { Object.assign(can, more); data({ can }); };
   show(await openCamera(facing(side)));
 
@@ -77,14 +96,23 @@ async function camera({ data, replace }) {
   }
   return {
     can, view, stream,
-    async act({ turn, light: on }) {
+    async act({ turn, light: on, photo }) {
       if (turn) await reopen(side === 'user' ? 'environment' : 'user');
       if (typeof on === 'boolean' && can.light) {
         await setLight(track(), on);
         tell({ lit: on });
       }
+      if (photo) {
+        const file = await takePhoto(track(), view).catch(() => null);
+        if (!file || !await hand(file, { photo: true })) data({ photo: false });
+        if (can.lit) await setLight(track(), true);   // taking one may have switched it off
+      }
     },
-    async back() { if (track().readyState === 'ended') await reopen(side); },
+    async back() {
+      if (track().readyState === 'ended') return reopen(side);
+      await sleep(RESUME_MS);
+      if (can.lit && !over) await setLight(track(), true);
+    },
     stop() { over = true; stopAll(stream); view.srcObject = null; },
   };
 }
@@ -108,8 +136,8 @@ async function openLight() {
 }
 
 async function flashlight({ data }) {
-  let stream = await openLight(), run = 0;
-  const set = async on => { await setLight(stream.getVideoTracks()[0], on); data({ on }); };
+  let stream = await openLight(), run = 0, lit = false;
+  const set = async on => { await setLight(stream.getVideoTracks()[0], on); lit = on; data({ on }); };
   return {
     async act({ on, sos }) {
       const mine = ++run;
@@ -126,10 +154,10 @@ async function flashlight({ data }) {
       }
     },
     async back() {
-      if (stream.getVideoTracks()[0].readyState !== 'ended') return;
-      run++;
-      stream = await openLight();
-      data({ on: false });
+      const mine = run;
+      if (stream.getVideoTracks()[0].readyState === 'ended') stream = await openLight();
+      else await sleep(RESUME_MS);
+      if (mine === run) await set(lit);
     },
     stop() { run++; stopAll(stream); },
   };
@@ -176,10 +204,13 @@ async function microphone({ replace }) {
 
 const MOST_SAID = 500;           // characters
 
+// iPhones let a page speak later only if it did so in a tap.
+const unlockVoice = () => globalThis.speechSynthesis?.speak(new SpeechSynthesisUtterance(''));
+
 async function speaker({ data }) {
   wakeSound();
   const voice = globalThis.speechSynthesis;
-  voice?.speak(new SpeechSynthesisUtterance(''));   // iPhones let a page speak later only if it did so in a tap
+  unlockVoice();
   beHeard();
   let stopRing = null, playing = null, words = null;
   return {
@@ -210,7 +241,6 @@ async function speaker({ data }) {
 // ---------- screen and vibration ----------
 
 const COLOR = /^#[0-9a-f]{6}$/i;
-const PICTURE = /^data:image\/(jpeg|png|webp);base64,[\w+/=]+$/;
 
 async function screen({ stop }) {
   const cover = document.createElement('div');
@@ -241,18 +271,22 @@ async function screen({ stop }) {
     cover.hidden = false;
   };
   return {
-    act({ text, color, picture: src, live, clear }) {
+    act({ text, color, file, live, clear }) {
       if (typeof color === 'string' && COLOR.test(color)) {
         const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
         Object.assign(cover.style, { backgroundColor: color, color: 0.3 * r + 0.59 * g + 0.11 * b > 140 ? '#101b3b' : '#ffffff' });
       }
       if (typeof text === 'string') { words.textContent = text.slice(0, MOST_SAID); only(words); fit(); }
-      if (typeof src === 'string' && PICTURE.test(src)) { image.src = src; only(image); }
+      if (file) {
+        URL.revokeObjectURL(image.src);
+        image.src = URL.createObjectURL(file);
+        only(image);
+      }
       if (live && video.srcObject) only(video);
       if (clear) cover.hidden = true;
     },
     hear(stream) { video.srcObject = stream; only(video); },
-    stop() { removeEventListener('resize', fit); cover.remove(); },
+    stop() { removeEventListener('resize', fit); URL.revokeObjectURL(image.src); cover.remove(); },
   };
 }
 
@@ -267,7 +301,7 @@ async function vibration() {
 
 // ---------- senses ----------
 
-const TURN_MS = 33;              // between readings
+const TURN_MS = 30;              // between readings
 const SENSE_MS = 3000;           // a phone without the sensor says nothing at all
 
 async function motion({ data, stop }) {
@@ -305,6 +339,12 @@ async function nfc({ data }) {
   });
   await tags.scan({ signal: over.signal });
   return { stop() { over.abort(); } };
+}
+
+/** What browsers allow only in a tap, ahead of time, for someone who has just allowed all there is. */
+export function getReady() {
+  wakeSound();
+  unlockVoice();
 }
 
 /** The drivers for these parts. `reader`: a function that resolves to a QRReader. */
