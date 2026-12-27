@@ -122,6 +122,9 @@ export function mountCalls({ bar, sheet, busy, visit, freeCamera }) {
   const $ = name => sheet.querySelector(`#ringing-${name}`);
   const text = el('span'), line = el('p', {}, icon('call', 20), text);
   let stop = null;
+  // An iPhone lets a page start its sound only in a tap, and after that by itself. So the first tap has to do, whatever it
+  // was for, or it couldn't ring.
+  if (navigator.audioSession) document.addEventListener('click', () => wakeSound(), { once: true });
   bar.append(el('div', { className: 'lent' }, line, button('Open', () => visit(current)), button('Hang up', () => callOf(current).leave())));
 
   return ui = {
