@@ -42,7 +42,7 @@ export function openRoom({ room, screens, tools, onDisconnect, onClose = () => {
     const app = APPS[name].open(room, tools);
     room.showing = name;
     room.seen(name);
-    screens.open({ name, title: APPS[name].label, node: app.node, dark: name === 'parts', onClose() { room.showing = null; app.close(); } });
+    screens.open({ name, title: APPS[name].label, node: app.node, dark: !!APPS[name].dark, onClose() { room.showing = null; app.close(); } });
     if (at) app.go?.(at);
   }
 

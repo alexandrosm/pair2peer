@@ -29,6 +29,7 @@ import { RELAY, TROUBLE } from './net/advice.js';
 import { cleanRelay, hostOf, iceServersFor, letIn, relayInWords, relayed, tryRelay } from './net/relay.js';
 import { aboutDevice, askForLocalNetwork, describeDevice, keptOff, localNetworkPermission, needsNearbyDevices } from './net/trouble.js';
 import { APPS, cleanApps } from './apps/index.js';
+import { inCall, mountCalls } from './apps/call.js';
 import { chat } from './apps/chat.js';
 import { mountDevices } from './apps/devices.js';
 import { mountLending } from './apps/lending.js';
@@ -631,18 +632,19 @@ function send(msg, links = group?.links) {
 // Using each other's camera and so on. Whoever holds the phone is asked first.
 let ourParts = partsHere();
 partsFound().then(found => { ourParts = found; });
+const media = link => ({ iceServers: serversFor([link]), addresses: link.session?.addresses ?? [], prepare: letIn });
 const lending = mountLending({ bar: $('lending'), sheet: $('lend'), here: deviceName() });
 const uses = new Uses({
   send: (msg, link) => send(msg, [link]) > 0,
   confirm: lending.confirm,
   drivers: makeDrivers(ourParts, { reader: qrReader, test: tell => reportFor(tell) }),
-  media: link => ({ iceServers: serversFor([link]), addresses: link.session?.addresses ?? [], prepare: letIn }),
+  media,
 });
 uses.addEventListener('change', () => lending.show(uses, id => uses.distrust(id)));
 
 // The devices that are here, one by one and together, and what to do with them. These stay as they are when somebody
 // goes and comes back.
-const rooms = new Rooms({ links: () => group?.links ?? [], me: () => group?.id, send });
+const rooms = new Rooms({ links: () => group?.links ?? [], me: () => group?.id, send, media });
 const screens = mountScreens({ view: $('view-screen'), onChange: onScreen });
 const notices = mountNotices($('notices'));
 mountDevices({ list: $('devices'), rooms, open: room => visit(room) });
@@ -654,7 +656,10 @@ rooms.addEventListener('news', ({ detail: { room, app, link, text, at } }) => {
   if (!link) notices.clear(k => k === key);
   else if (text && screens.depth && !testing) notices.show({ key, image: app, name: room.kind === 'one' ? link.name : room.kind === 'all' ? `${link.name} to everyone` : `${link.name} to ${room.title}`, text, onOpen: () => visit(room, app, at) });
 });
-rooms.addEventListener('join', ({ detail: { room, link } }) => { for (const app of Object.values(APPS)) app.catchUp?.(room, link); });
+for (const [type, what] of [['join', 'catchUp'], ['left', 'left'], ['moved', 'moved']]) {
+  rooms.addEventListener(type, ({ detail: { room, link } }) => { for (const app of Object.values(APPS)) app[what]?.(room, link); });
+}
+mountCalls({ bar: $('calling'), sheet: $('ringing'), busy: () => testing, visit: room => visit(room, 'call'), freeCamera: () => scanner?.stop() });
 
 /** Open this room, and maybe an app in it, and something in that. */
 async function visit(room, app = null, at = null) {
@@ -734,7 +739,7 @@ function newGroup() {
   g.addEventListener('leave', mine(({ link, reason, bye }) => onLeave(link, reason, bye)));
   g.addEventListener('message', mine(({ link, msg }) => onMessage(link, msg)));
   g.addEventListener('state', mine(showDevices));
-  g.addEventListener('moved', mine(({ link }) => note(rooms.with(link), 'Connected directly now')));
+  g.addEventListener('moved', mine(({ link }) => { note(rooms.with(link), 'Connected directly now'); rooms.tell('moved', link); }));
   ways = new Ways({ group: g });
   ways.addEventListener('change', mine(({ link }) => {
     if (link.way?.relayed === false && !link.via && link.placed === false) rememberPeer(link);
@@ -745,7 +750,7 @@ function newGroup() {
 
 function onJoin(link, again) {
   const { session: s } = link;
-  if (again) uses.drop(link.id);   // whatever went over the old connection
+  if (again) { uses.drop(link.id); rooms.tell('left', link); }   // whatever went over the old connection
   else celebrateConnection();
   send({
     type: 'hello', app: 'pair2peer', version: VERSION, device: ourName, keeps: known.kept, has: ourParts, apps: Object.keys(APPS), relay: !!settings.relay, ...(rolls && { rolls }),
@@ -767,6 +772,7 @@ const note = (room, text) => chat.note(room, `${text} at ${new Date().toLocaleTi
 function onLeave(link, reason, bye) {
   if (bye) leftUs.add(link.id);
   uses.drop(link.id);
+  rooms.tell('left', link);
   note(rooms.with(link), 'Disconnected');
   // If they left on purpose there's nothing more to do with it. Otherwise it goes on once they are back.
   if ((bye && here?.id === link.id) || weLeft.has(link.id)) screens.reset();
@@ -782,7 +788,7 @@ function onLeave(link, reason, bye) {
 }
 
 function endGroup() {
-  for (const link of group?.links ?? []) uses.drop(link.id);
+  for (const link of group?.links ?? []) { uses.drop(link.id); rooms.tell('left', link); }
   group?.leave();
   ways?.close();
   group = ways = null;
@@ -1373,6 +1379,11 @@ window.pair2peer = {
   /** The rooms (rooms/rooms.js), with what has been said and drawn in them. */
   get rooms() { return rooms.list.map(r => ({ id: r.id, kind: r.kind, title: r.title, unread: { ...r.unread }, said: (r.apps.chat?.messages ?? []).map(([, text]) => text), strokes: r.apps.draw?.strokeCount ?? 0, score: r.apps.games?.matches.hockey?.state.score,
     files: [...r.apps.files?.theirs.values() ?? []].flatMap(b => b.items.map(({ about: { name }, size, done, state }) => ({ name, size, done, state }))) })); },
+  /** The call we are in, and who else is. */
+  get call() {
+    const room = inCall(), { active, audio, video, members } = room?.apps.call ?? {};
+    return active ? { room: room.title, audio, video, members: [...members.values()].map(m => ({ name: room.nameOf(m.id), audio: m.audio, video: m.video, screen: m.screen, here: !!m.stream })) } : null;
+  },
   /** What Distance has measured in the open room: { a, b, far } for any two. */
   get distances() { return here?.apps.distance?.ranger?.all ?? null; },
   get strokeCount() { return this.rooms.reduce((n, r) => n + r.strokes, 0); },

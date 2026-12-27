@@ -14,6 +14,7 @@ export const tile = (name, label, onClick, props = {}) => el('button', { type: '
 /** The app: see index.js for what it consists of. */
 export const parts = {
   label: 'Peripherals',
+  dark: true,
   about: room => `Use ${room.kind === 'one' ? 'its camera, microphone, light' : 'their cameras, microphones, lights'} and more from here`,
   /** `uses`: see ../parts/uses.js. `here`: what others call this device. */
   open(room, { screens, uses, here }) {

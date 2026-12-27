@@ -29,12 +29,14 @@ export class Room extends EventTarget {
   #me;
   #names;
   #members;
+  /** Options for sound and picture with one of these devices, see ../parts/media.js. */
+  media;
 
   /**
    * `kind`: 'one', 'all' or 'some'. `links()`: the devices in it that are connected. `members()`: the ids of all others in
    * it, unless it's for everyone. `names`: of all we have met.
    */
-  constructor({ id, kind, links, send, me, names, members }) {
+  constructor({ id, kind, links, send, me, names, members, media }) {
     super();
     this.id = id;
     this.kind = kind;
@@ -43,6 +45,7 @@ export class Room extends EventTarget {
     this.#send = send;
     this.#me = me;
     this.#names = names;
+    this.media = media;
   }
 
   get links() { return this.#links(); }
@@ -77,6 +80,7 @@ export class Room extends EventTarget {
 /**
  * Events: change: there are other rooms, or other people in them. news { room, app, link, text }: something has arrived
  * there that nobody has seen; without `link`: somebody has now. join { room, link }: that device is in there now, or has told us of it, and may know more than we do.
+ * left, moved { room, link }: what tell() was told.
  */
 export class Rooms extends EventTarget {
   #links;
@@ -86,17 +90,22 @@ export class Rooms extends EventTarget {
   #members = new Map();          // id of a room of some -> ids of the links in it
   #names = new Map();            // id -> what it was called last
   #announced = new Set();        // those of some that the others know. They hear of it once there is something to say
+  #media;
 
-  /** `links()`: who is connected. `send(msg, links)`: returns to how many it went. `me()`: our own id, as others have it. */
-  constructor({ links, send, me }) {
+  /**
+   * `links()`: who is connected. `send(msg, links)`: returns to how many it went. `me()`: our own id, as others have it.
+   * `media(link)`: options for sound and picture with that device.
+   */
+  constructor({ links, send, me, media = () => ({}) }) {
     super();
+    this.#media = media;
     this.#links = links;
     this.#send = send;
     this.#me = me;
   }
 
   #add(id, kind, links) {
-    const room = new Room({ id, kind, links, me: this.#me, names: this.#names, members: () => [...this.#members.get(id) ?? [id]], send: (msg, to) => {
+    const room = new Room({ id, kind, links, me: this.#me, names: this.#names, media: this.#media, members: () => [...this.#members.get(id) ?? [id]], send: (msg, to) => {
       if (kind === 'some' && !this.#announced.has(id)) this.#announce(room);
       return this.#send(msg, to);
     } });
@@ -167,6 +176,11 @@ export class Rooms extends EventTarget {
     for (const id of this.#announced) if (this.#members.get(id).has(link.id)) this.#announce(this.#rooms.get(id), [link]);
     this.changed();
     for (const room of this.#rooms.values()) if (room.links.includes(link)) this.dispatchEvent(new CustomEvent('join', { detail: { room, link } }));
+  }
+
+  /** Tell its rooms about this device: it has 'left', or its connection has 'moved' to a better one. */
+  tell(type, link) {
+    for (const [id, room] of this.#rooms) if (room.kind === 'all' || id === link.id || this.#members.get(id)?.has(link.id)) this.dispatchEvent(new CustomEvent(type, { detail: { room, link } }));
   }
 
   /** Others are connected, or what we know of them has changed. */
