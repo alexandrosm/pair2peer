@@ -82,11 +82,11 @@ test('fitStrokesForSync keeps the newest strokes under the byte limit', () => {
 });
 
 test('mountCanvas unlocks drawing on lostpointercapture without pointerup', () => {
-  const listeners = new Map();
+  const listeners = new Map(), lines = [];
   const canvas = {
     width: 0,
     height: 0,
-    getContext: () => ({ scale() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {} }),
+    getContext: () => ({ scale() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo: (x, y) => lines.push([x, y]), stroke() {} }),
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 540 }),
     addEventListener: (t, fn) => listeners.set(t, fn),
     setPointerCapture() {},
@@ -117,6 +117,15 @@ test('mountCanvas unlocks drawing on lostpointercapture without pointerup', () =
   let synced;
   board.receive({ type: 'request-state' }, msg => { synced = msg.state.canvas.strokes; });
   assert.deepEqual(synced.at(-1).points, [{ x: 5, y: 540 }], 'kept on the board');
+
+  // Cleared while someone is drawing: what they had drawn before that comes back when they're done.
+  board.receive(part(2, [10, 10], [20, 20]), null, 'a');
+  board.receive({ type: 'clear-canvas' });
+  assert.equal(board.strokeCount, 0);
+  board.receive(part(2, [30, 30], [40, 40]), null, 'a');
+  lines.length = 0;
+  board.receive({ type: 'add-stroke', number: 2, stroke: { color: '#ef4444', points: [[10, 10], [20, 20], [30, 30], [40, 40]].map(([x, y]) => ({ x, y })) } }, null, 'a');
+  assert.deepEqual(lines, [[20, 20], [30, 30], [40, 40]]);
 });
 
 test('waitForGathering resolves immediately when the peer connection closes', async () => {

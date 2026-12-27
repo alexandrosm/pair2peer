@@ -28,8 +28,10 @@ function camera(use) {
   video.className = 'picture';
   const light = iconButton('flashlight', 'Light', () => use.act({ light: !pressed(light) }), { hidden: true, 'aria-pressed': 'false' });
   // Their phone takes it, because its camera sees far more than the video that arrives here.
-  let taking = null;
+  let taking = null, since = 0, awaited = 0;
   const shoot = button('', () => {
+    since = performance.now();
+    awaited++;
     video.animate?.({ opacity: [0.2, 1] }, 250);
     shoot.disabled = true;
     shoot.dataset.taking = '';
@@ -45,18 +47,32 @@ function camera(use) {
     change() { light.hidden = use.can.light !== true; press(light, use.can.lit); },
     stream(stream) { video.srcObject = stream; },
     data({ photo, file }) {
-      if (typeof photo !== 'boolean') return;
+      if (typeof photo !== 'boolean' || !awaited) return;
+      awaited--;
       done();
-      if (file) save(file, `photo-${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}.${file.type === 'image/png' ? 'png' : 'jpg'}`);
+      if (!file) return;
+      console.log(`A photo, ${(file.size / 1e6).toFixed(1)} MB, ${((performance.now() - since) / 1000).toFixed(1)} s after the tap`);
+      showPhoto(file);
     },
     stop() { clearTimeout(taking); video.srcObject = null; },
   };
 }
 
-function save(blob, name) {
-  const url = URL.createObjectURL(blob);
-  el('a', { href: url, download: name }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+// Over everything until it's closed, also if the connection ends meanwhile. It isn't saved by itself, because browsers
+// want a tap for that.
+function showPhoto(blob) {
+  const name = `photo-${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}.${blob.type === 'image/png' ? 'png' : 'jpg'}`;
+  const file = new File([blob], name, { type: blob.type }), url = URL.createObjectURL(file);
+  const share = button('Share', () => navigator.share({ files: [file] }).catch(() => { /* they changed their mind */ }), { className: 'secondary', hidden: !navigator.canShare?.({ files: [file] }) });
+  const photo = el('dialog', { className: 'photo', 'aria-label': 'Photo', onclose() {
+    photo.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);   // it may still be on its way to the downloads
+  } },
+  iconButton('back', 'Back to the camera', () => photo.close()),
+  el('img', { src: url, alt: 'What the camera saw' }),
+  el('div', { className: 'keys' }, el('a', { className: 'button', href: url, download: name, textContent: 'Save' }), share));
+  document.body.append(photo);
+  photo.showModal();
 }
 
 // What somebody there points at: the newest on top.

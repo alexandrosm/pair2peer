@@ -103,6 +103,8 @@ export function mountCanvas({ canvas, palette, clearButton, send }) {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, W, H);
     strokes.forEach(drawStroke);
+    if (current) drawStroke(current);
+    live.clear();               // what others are drawing right now comes back when they're done with it
   }
 
   function toCanvas(event) {
