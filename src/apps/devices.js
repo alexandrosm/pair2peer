@@ -4,6 +4,7 @@
 import { listed } from '../rooms/rooms.js';
 import { wordFor } from '../parts/catalogue.js';
 import { button, el } from './dom.js';
+import { wayOf } from './relay.js';
 import { fill, row } from './rows.js';
 
 const looks = link => (link.hub ? 'hub' : wordFor(link.name));
@@ -17,7 +18,7 @@ export function mountDevices({ list, rooms, open }) {
     const props = { name: room.title, badge: room.anyUnread, 'data-key': room.id, 'data-kind': room.kind, onclick: () => open(room) };
     if (room.kind !== 'one') return row({ ...props, image: 'group', about: room.latest || (room.kind === 'all' ? `${room.links.map(l => l.name).join(', ')} and you` : 'Just these and you') });
     const [link] = room.links;
-    return row({ ...props, image: looks(link), about: link.session?.phase === 'interrupted' ? 'Reconnecting…' : room.latest || [link.check, link.hub ? 'hub, always reachable' : link.via && `added by ${link.via.name}`].filter(Boolean).join(' · ') });
+    return row({ ...props, image: looks(link), about: link.session?.phase === 'interrupted' ? 'Reconnecting…' : room.latest || [link.check, wayOf(link), link.hub ? 'hub, always reachable' : link.via && `added by ${link.via.name}`].filter(Boolean).join(' · ') });
   };
 
   const choice = ({ links: [link] }) => {

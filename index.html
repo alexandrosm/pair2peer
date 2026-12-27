@@ -50,6 +50,7 @@
         <p id="status" class="status" role="status" aria-live="polite" data-tone="info">Starting…</p>
         <p id="hint" class="hint" hidden></p>
         <button id="again" type="button" class="secondary" hidden></button>
+        <button id="send-reply" type="button" hidden>Send it back as a link</button>
       </div>
 
       <div class="their-half">
@@ -101,6 +102,13 @@
       <pre id="report-text" class="report mono"></pre>
     </section>
 
+    <!-- A link brought a reply, and another tab has the code it answers. -->
+    <section id="view-done" class="view" hidden aria-label="Done">
+      <h2>That did it</h2>
+      <p>The connection is in the tab that you sent your link from. You can close this one.</p>
+      <button id="stay-here" type="button" class="secondary">Use this tab as well</button>
+    </section>
+
     <!-- What lies behind it: a device or several (src/apps/room-view.js), and the apps to use with them. -->
     <section id="view-screen" class="view screen" hidden aria-labelledby="screen-title">
       <div class="screen-head">
@@ -115,7 +123,7 @@
   <dialog id="no-camera" class="sheet" aria-labelledby="no-camera-title">
     <form method="dialog" class="sheet-head"><h2 id="no-camera-title">Pair without scanning</h2><button class="secondary">Close</button></form>
     <div id="send-link-part">
-      <p>Send a link to the other device and open it there. Both have to be on the same Wi-Fi. Keep this page open.</p>
+      <p id="send-link-text"></p>
       <button id="send-link" type="button" class="wide">Send a link</button>
     </div>
     <h3>Or swap codes as text</h3>
@@ -148,6 +156,24 @@
       <span>Allow pairing across networks</span>
     </label>
     <p class="fine">Asks Google's public STUN server for each device's public address, which sometimes lets devices on different networks connect. The server sees the devices' IP addresses, nothing else. Off by default: then nothing but the two devices takes part.</p>
+    <details id="relay" class="panel">
+      <summary>Relay: <span id="relay-name">none</span></summary>
+      <p class="fine">For when two devices can't reach each other, or aren't in the same place. A TURN server then passes on what they send. Whoever runs it sees their addresses and how much they send, but can't read it. The direct way always comes first, and only one of the two needs this.</p>
+      <form id="relay-form" class="stack">
+        <input id="relay-server" aria-label="Server" placeholder="Server, like turn:relay.example.com:3478" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <input id="relay-user" aria-label="Name" placeholder="Name" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <input id="relay-password" aria-label="Password" placeholder="Password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <div class="row"><button type="submit">Save and test</button><button id="relay-cancel" type="button" class="secondary">Cancel</button></div>
+      </form>
+      <p id="relay-about" class="fine">A TURN provider gives you these three, or your own server does. You can paste all it shows at once. They stay on this device.</p>
+      <p id="relay-status" class="notice" role="status" hidden></p>
+      <div id="relay-acts" class="row wrap">
+        <button id="relay-test" type="button" class="secondary">Test</button>
+        <button id="relay-change" type="button" class="secondary">Change</button>
+        <button id="relay-remove" type="button" class="secondary">Remove</button>
+        <button id="relay-give" type="button" class="secondary"></button>
+      </div>
+    </details>
     <label class="toggle">
       <input type="checkbox" id="remember">
       <span>Remember devices I pair with</span>
@@ -208,6 +234,14 @@
     <p id="lend-all-means" class="fine" hidden>Camera, microphone, location and all the rest, without asking again.</p>
     <button id="lend-yes" type="button" class="wide">Allow</button>
     <button id="lend-no" type="button" class="secondary wide">Not now</button>
+  </dialog>
+
+  <!-- A connected device offers its relay (Settings there). -->
+  <dialog id="gift" class="sheet" aria-labelledby="gift-title">
+    <h2 id="gift-title"></h2>
+    <p id="gift-text"></p>
+    <button id="gift-yes" type="button" class="wide">Use it</button>
+    <button id="gift-no" type="button" class="secondary wide">No thanks</button>
   </dialog>
 
   <!-- Shown for a moment on connect: phones held face to face can't see their own screens, but each

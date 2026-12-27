@@ -1,0 +1,171 @@
+// Two phones that can't reach each other, and a relay. It's a real one, on this computer (lab/relay/turn.mjs).
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startRelay } from '../../lab/relay/turn.mjs';
+import { enter, hears, leaveRoom, openApp, phone, sleep, startServer, launchBrowser } from './helpers.mjs';
+
+let server, browser, relay;
+before(async () => { [server, browser, relay] = await Promise.all([startServer(), launchBrowser(), startRelay()]); });
+after(async () => { await browser?.close(); await server?.close(); relay?.close(); });
+
+const until = (d, fn, arg, timeout = 15000) => d.page.waitForFunction(fn, { timeout, polling: 50 }, arg);
+const setting = () => ({ urls: [relay.url], username: relay.user, credential: relay.password });
+// `has`: this phone has the relay in its settings. `walled`: nothing gets in or out directly, until window.walled is false.
+const open = (model, { has = false, walled = false } = {}) => openApp(browser, server.url, { viewport: { width: 390, height: 780, isMobile: true, hasTouch: true }, as: async page => {
+  await phone({ model })(page);
+  await page.evaluateOnNewDocument((relay, walled) => {
+    if (relay) localStorage['pair2peer.settings'] ??= JSON.stringify({ relay });
+    window.walled = walled;
+    window.RTCPeerConnection = class extends RTCPeerConnection { constructor(config) { super({ ...config, ...(window.walled && { iceTransportPolicy: 'relay' }) }); } };
+  }, has ? setting() : null, walled);
+} });
+const code = d => until(d, () => pair2peer.phase === 'offering' && pair2peer.code?.length > 0 && [...pair2peer.code]).then(h => h.jsonValue());
+const reply = d => until(d, () => pair2peer.phase === 'answered' && [...pair2peer.code]).then(h => h.jsonValue());
+const accept = (d, c) => d.page.evaluate(c => pair2peer.accept(c), c);
+const relayCalls = async d => { const { cands } = (await import('../../src/codec/sdp-codec-v3.js')).decode(Uint8Array.from(await code(d))); return cands.map(c => c.kind); };
+const text = (d, selector) => d.page.$eval(selector, el => el.textContent.trim());
+const relayed = (d, is) => until(d, is => pair2peer.members[0]?.relayed === is, is, 40000);
+const press = (d, words) => d.page.evaluate(t => [...document.querySelectorAll('button')].find(b => b.textContent.startsWith(t) && b.offsetParent).click(), words);
+
+test('no direct way: they connect through the relay that one of them has, say why, and change over once there is one', async () => {
+  const a = await open('Pixel 9', { has: true, walled: true }), b = await open('moto g84 5G');
+  await until(a, () => pair2peer.code?.length > 0);
+  await sleep(500);
+  assert.deepEqual(await relayCalls(a), ['relay']);
+  assert.equal(await accept(b, await code(a)), 'answered');
+  await sleep(500);
+  assert.equal(await accept(a, await reply(b)), 'connecting');
+  for (const d of [a, b]) await relayed(d, true);
+  assert.match(await text(a, '#devices small'), /through the relay/);
+  for (const [i, d] of [a, b].entries()) { await d.page.evaluate(i => pair2peer.send(`hello from ${i}`), i); }
+  await hears(b, 'hello from 0');
+  await hears(a, 'hello from 1');
+
+  // Each knows what the other one saw. (The pages can't tell what is in the way here.)
+  await leaveRoom(a);
+  await enter(a);
+  for (const d of [a, b]) await until(d, () => / No direct way: /.test(pair2peer.ways), null, 40000);
+  assert.match(await text(a, '#room-way'), /^Connected through the relay/);
+  await a.page.click('#room-way button');
+  await until(a, () => String(pair2peer.screens) === 'room,way');
+  assert.ok((await text(a, '.way-text')).length > 30);
+  await a.page.click('.way details summary');
+  assert.match(await text(a, '.way .facts'), /This one.*Android 16.*moto g84 5G.*Android 16/s);
+
+  // The wall comes down, and someone asks for it, on the one that doesn't look for it by itself. Meanwhile they go on talking.
+  await a.page.evaluate(() => { window.walled = false; });
+  await until(a, () => [...document.querySelectorAll('.way button')].some(b => b.textContent === 'Look again' && !b.disabled), null, 20000);
+  await press(a, 'Look again');
+  const talk = b.page.evaluate(async () => { for (let i = 0; i < 60; i++) { pair2peer.send(`n${i}`); await new Promise(r => setTimeout(r, 50)); } });
+  for (const d of [a, b]) await relayed(d, false);
+  await talk;
+  assert.equal(await text(a, '.way-text'), 'The moto g84 5G is connected directly now.');
+  await until(a, () => pair2peer.rooms[0].said.includes('n59'));
+  const said = await a.page.evaluate(() => pair2peer.rooms[0].said.filter(t => /^n\d+$/.test(t)));
+  assert.deepEqual(said, Array.from({ length: 60 }, (_, i) => `n${i}`), 'each of them once, and in order');
+  await sleep(2500);             // the old connection is gone by now
+  await a.page.evaluate(() => pair2peer.send('still here'));
+  await hears(b, 'still here');
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await Promise.all([a, b].map(d => d.context.close()));
+});
+
+test('with a relay a direct way still takes one scan, and nothing goes through it', async () => {
+  const a = await open('Pixel 9', { has: true }), b = await open('moto g84 5G');
+  await until(a, () => pair2peer.code?.length > 0);
+  await sleep(700);
+  assert.ok((await relayCalls(a)).includes('relay'));
+  await accept(b, await code(a));
+  for (const d of [a, b]) await relayed(d, false);
+  assert.equal(await a.page.evaluate(() => pair2peer.ways), 'Connected devices\n  moto g84 5G: directly');
+  await enter(a);
+  assert.equal(await a.page.$eval('#room-way', el => el.hidden), true);
+  await Promise.all([a, b].map(d => d.context.close()));
+});
+
+test('someone far away: a link there, and one back, which finds the tab with the code by itself', async () => {
+  const a = await open('Pixel 9', { has: true, walled: true });
+  await until(a, () => pair2peer.code?.length > 0);
+  await sleep(500);
+  await a.page.click('#cant-scan');
+  assert.match(await text(a, '#send-link-text'), /wherever it is.*send back/);
+  await a.page.evaluate(() => document.querySelector('#no-camera').close());
+  const b = await openApp(browser, await a.page.evaluate(() => pair2peer.link), { as: async page => { await phone({ model: 'moto g84 5G' })(page); await page.evaluateOnNewDocument(() => { navigator.share = async what => { window.shared = what; }; }); } });
+  await until(b, () => !document.querySelector('#send-reply').hidden);
+  assert.match(await text(b, '#status'), /send it back to them/);
+  await b.page.click('#send-reply');
+  const { url } = await b.page.evaluate(() => window.shared);
+  // It takes them a while. Browsers have long given up by then, if left to themselves.
+  await sleep(18000);
+  assert.equal(await b.page.evaluate(() => pair2peer.link), url, 'the reply is still the same');
+  const tab = await a.context.newPage();
+  await tab.goto(url);
+  await tab.waitForFunction(() => !document.querySelector('#view-done').hidden, { timeout: 5000 });
+  for (const d of [a, b]) await relayed(d, true);
+  await b.page.evaluate(() => pair2peer.send('from far away'));
+  await hears(a, 'from far away');
+  assert.equal(await b.page.$eval('#send-reply', el => el.hidden), true);
+  // The same link once more: nobody is waiting for it now.
+  await tab.goto('about:blank');
+  await tab.goto(url);
+  await tab.waitForFunction(() => document.querySelector('#status').textContent.startsWith('That link answers a code that is gone'), { timeout: 8000 });
+  await tab.close();
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await Promise.all([a, b].map(d => d.context.close()));
+});
+
+test('settings: paste what a provider shows, try it, let another device have it, and take it out again', async () => {
+  const a = await open('Pixel 9'), b = await open('moto g84 5G');
+  const status = (d, pattern) => until(d, p => new RegExp(p).test(document.querySelector('#relay-status').textContent), pattern);
+  await a.page.click('#open-settings');
+  await a.page.click('#relay summary');
+  const paste = snippet => a.page.evaluate(snippet => {
+    const data = new DataTransfer();
+    data.setData('text', snippet);
+    document.querySelector('#relay-server').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, snippet);
+  await a.page.type('#relay-server', 'nonsense');
+  await a.page.click('#relay-form [type=submit]');
+  await status(a, 'not the address');
+  await paste(`{ urls: "${relay.url}", username: "${relay.user}", credential: "wrong" }`);
+  assert.equal(await a.page.$eval('#relay-server', el => el.value), relay.url);
+  await a.page.click('#relay-form [type=submit]');
+  await status(a, 'doesn\'t accept this name and password');
+  await press(a, 'Change');
+  assert.equal(await a.page.$eval('#relay-password', el => el.value), '', 'it is not shown again');
+  await paste(JSON.stringify([setting()]));
+  await a.page.click('#relay-form [type=submit]');
+  await status(a, '^It works: 127\\.0\\.0\\.1 answers within \\d+ ms');
+  assert.equal(await text(a, '#relay-name'), '127.0.0.1');
+  assert.ok(!(await a.page.$eval('body', el => el.outerHTML)).includes(relay.password));
+  assert.equal(await a.page.$eval('#relay-give', el => el.hidden), true, 'nobody here to give it to');
+  await a.page.evaluate(() => document.querySelector('#settings').close());
+
+  await until(a, () => pair2peer.code?.length > 0);
+  await sleep(500);
+  await accept(b, await code(a));
+  await until(b, () => pair2peer.members[0]?.has.length);
+  await a.page.click('#open-settings');
+  await until(a, () => !document.querySelector('#relay-give').hidden);
+  assert.equal(await text(a, '#relay-give'), 'Also set it up on the moto g84 5G');
+  await a.page.click('#relay-give');
+  await b.page.waitForSelector('#gift[open]');
+  assert.match(await text(b, '#gift'), /Use the Pixel 9's relay too\?/);
+  await b.page.click('#gift-yes');
+  await until(a, () => document.querySelector('#relay-give').hidden);
+  assert.deepEqual(await b.page.evaluate(() => JSON.parse(localStorage['pair2peer.settings']).relay), setting());
+  await press(a, 'Remove');
+  assert.equal(await a.page.evaluate(() => JSON.parse(localStorage['pair2peer.settings']).relay), null);
+  assert.equal(await text(a, '#relay-name'), 'none');
+  // It's in a report, without the password.
+  await b.page.click('#open-settings');
+  await b.page.click('#open-report');
+  await until(b, () => pair2peer.report.done, null, 60000);
+  const report = await b.page.evaluate(() => pair2peer.report.text);
+  assert.match(report, /\nRelay\n +ok +127\.0\.0\.1: It works/);
+  assert.match(report, /\nConnected devices\n +Pixel 9: directly/);
+  assert.ok(!report.includes(relay.password));
+  assert.deepEqual([...a.errors, ...b.errors].filter(e => !/401|turn/i.test(e)), []);
+  await Promise.all([a, b].map(d => d.context.close()));
+});

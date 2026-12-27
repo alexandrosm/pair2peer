@@ -41,10 +41,11 @@ test('names: the desk has the ports after those of the doors', () => {
   // On two networks
   const both = cands.flatMap(c => [c, host(c.port + 100, '10.0.0.7')]);
   assert.deepEqual(deskOf({ cands: both }).map(d => d.map(c => c.port)), [[50004, 50104], [50005, 50105], [50006, 50106]]);
-  // Without one: today's codes, and those with addresses that others would be seen from differently.
+  // Without one: today's codes, and those with too few.
   assert.deepEqual([deskOf({ cands: cands.slice(0, 4) }), deskId({ cands: cands.slice(0, 4) })], [[], null]);
   assert.deepEqual(deskOf({ cands: cands.slice(0, 6) }), []);
-  assert.deepEqual(deskOf({ cands: [...cands, { kind: 'srflx', addr: '203.0.113.5', port: 50000 }] }), []);
+  // Where a relay takes calls for them has nothing to do with it.
+  assert.deepEqual(deskOf({ cands: [...cands, { kind: 'relay', addr: '203.0.113.5', port: 50000 }] }).flat().map(c => c.port), [50004, 50005, 50006]);
 });
 
 test('names: a code with a desk is an ordinary one, and its replies say who has been there', () => {

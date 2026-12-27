@@ -4,13 +4,15 @@
 import './app.css';
 import { installLogCapture, onLogEntry, logEntries, clearLog, logAsText, formatEntry } from './debug/log.js';
 import { VERSION, COMMIT, BUILD_DATE, DEV } from './build-info.js';
-import { loadSettings, saveSettings, iceServersFor } from './settings.js';
+import { loadSettings, saveSettings } from './settings.js';
 import { EXPERIMENTS, loadFlags, saveFlags, describeFlags } from './flags.js';
+import { handOver, takeReplies } from './pairing/hand-over.js';
 import { PairingSession, canChoose } from './pairing/session.js';
 import { placeOf } from './pairing/meet.js';
 import { roomToPair, tidyUp } from './pairing/room.js';
 import { Identity, deviceName, nameOfModel, canDerive } from './pairing/identity.js';
 import { Group, MAX_MEMBERS, cleanName, codeOf, toHex } from './group/group.js';
+import { Ways } from './group/ways.js';
 import { EVERYONE, believe } from './group/capabilities.js';
 import { checkCode } from './pairing/check-code.js';
 import { expectsNames, needsDoor, opensLate } from './pairing/knock.js';
@@ -23,13 +25,16 @@ import { codeToLink, linkToCode, scanToCode, lanBase, viaFromScan } from './code
 import { bytesToFp, decode } from './codec/sdp-codec-v3.js';
 import { MAX_MESSAGE_BYTES, encodeMessage, utf8ByteLength } from './net/protocol.js';
 import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
-import { aboutDevice, askForLocalNetwork, describeDevice, keptOff, localNetworkPermission, mobileDataOn, needsNearbyDevices } from './net/trouble.js';
+import { RELAY, TROUBLE } from './net/advice.js';
+import { cleanRelay, hostOf, iceServersFor, letIn, relayInWords, relayed, tryRelay } from './net/relay.js';
+import { aboutDevice, askForLocalNetwork, describeDevice, keptOff, localNetworkPermission, needsNearbyDevices } from './net/trouble.js';
 import { APPS, cleanApps } from './apps/index.js';
 import { chat } from './apps/chat.js';
 import { mountDevices } from './apps/devices.js';
 import { mountLending } from './apps/lending.js';
 import { askForReports, reportOf } from './apps/reports.js';
 import { mountNotices } from './apps/notices.js';
+import { askForRelay, mountRelay, waysInWords } from './apps/relay.js';
 import { openRoom } from './apps/room-view.js';
 import { mountScreens } from './apps/screens.js';
 import { Rooms, listed } from './rooms/rooms.js';
@@ -54,6 +59,7 @@ let pairing = false;     // there is a code on screen, or will be in a moment
 let session = null;      // its pairing; once it connects it belongs to the group
 let scanner = null;
 let group = null;        // our links to other devices (group/group.js); often just one
+let ways = null;         // and whether they are direct (group/ways.js)
 const connected = () => !!group?.size;
 let ourName = deviceName();   // what others call this device
 // Devices we know connect by themselves (pairing/meet.js), but not those someone has just pressed
@@ -73,6 +79,7 @@ function takeLinkCode() {
   return code;
 }
 let linkCode = testMode ? null : takeLinkCode();
+const isReply = code => { try { return decode(code).type === 'answer'; } catch { return false; } };
 
 // Someone who came in through a link needs no camera: they show one code and the other phone scans
 // it. The camera is asked for only if they want it, or if that attempt fails.
@@ -132,6 +139,7 @@ const GUEST_TEXT = {
   offering: 'Let the other phone scan this code',
   answered: 'Almost there. Let the other phone scan this code',
 };
+const SEND_TEXT = 'Almost there. Let the other phone scan this code, or send it back to them';
 
 // Our front camera is on. If theirs is too, the second scan takes no more than staying put.
 const FACING_TEXT = 'Got it. Stay face to face: their camera has to see this code too';
@@ -140,6 +148,7 @@ const faceToFace = () => useCamera && !!scanner?.running && scanner.front;
 // Someone has scanned our code (we can tell, even before we have scanned theirs).
 const KNOCK_TEXT = 'Your turn: point this phone at their screen';
 const HINT = 'Its normal camera app will do. Both phones need the same Wi-Fi.';
+const FAR_HINT = 'Its normal camera app will do. On another network it takes a second scan.';
 const KNOWN_HINT = name => `${name} connects by itself when this app is open there too.`;
 let knocked = false;
 
@@ -154,7 +163,7 @@ function setStatus(text, tone = 'info', holdMs = 0) {
   $('status').dataset.tone = $('todo').dataset.tone = tone;
   const start = !holdMs && session?.phase === 'offering' && !knocked && !connected();
   const here = start ? friendsHere().filter(p => !p.code) : [];
-  $('hint').textContent = !start ? '' : here.length ? KNOWN_HINT(here.length > 1 ? 'A device you know' : `Your other device (${here[0].name})`) : HINT;
+  $('hint').textContent = !start ? '' : here.length ? KNOWN_HINT(here.length > 1 ? 'A device you know' : `Your other device (${here[0].name})`) : settings.relay ? FAR_HINT : HINT;
   $('hint').hidden = !start;
   $('again').hidden = !start || !weLeft.size || settings.bothScan;
   $('again').textContent = `Reconnect to ${[...weLeft.values()].at(-1)}`;
@@ -176,7 +185,8 @@ function showPhase() {
     return;
   }
   if (!session) return void (pairing || setStatus(group.full ? FULL_TEXT : ALONE_TEXT));
-  const text = (session.phase === 'answered' && session.toHub && HUB_TEXT) || (knocked && session.phase === 'offering' && KNOCK_TEXT) || (connected() && session.phase === 'offering' && NEXT_TEXT) || (!useCamera && GUEST_TEXT[session.phase]) || (session.phase === 'answered' && faceToFace() && FACING_TEXT) || PHASE_TEXT[session.phase];
+  $('send-reply').hidden = !(session.phase === 'answered' && session.far);
+  const text = (session.phase === 'answered' && session.toHub && HUB_TEXT) || (!useCamera && session.phase === 'answered' && session.far && SEND_TEXT) || (knocked && session.phase === 'offering' && KNOCK_TEXT) || (connected() && session.phase === 'offering' && NEXT_TEXT) || (!useCamera && GUEST_TEXT[session.phase]) || (session.phase === 'answered' && faceToFace() && FACING_TEXT) || PHASE_TEXT[session.phase];
   // The other colour means: now you.
   if (text) setStatus(text, session.phase === 'answered' || (knocked && session.phase === 'offering') ? 'turn' : 'info');
 }
@@ -214,6 +224,7 @@ async function startCamera() {
   try {
     await scanner.start();
     updateCameraSwitch();
+    ways?.nowAll();              // some browsers show where this device is only while the camera is on
   } catch (err) {
     console.warn('Camera unavailable:', err.name, err.message);
     showCamera(cameraProblem(err));
@@ -261,6 +272,7 @@ let generation = 0;   // a newer startPairing() call supersedes an older one sti
 let rolls = false;               // we are one
 
 async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
+  $('send-reply').hidden = true;
   const gen = ++generation;
   const offer = linkCode;
   pairing = true;
@@ -415,8 +427,13 @@ function answerDoor() {
   s.start().catch(err => console.warn('Nobody can call now:', err));
 }
 
+// Those from our settings. And if someone here can't be reached directly, those that got us connected all the same.
+const serversFor = links => {
+  const all = [...iceServersFor(settings), ...links.filter(l => l.way?.relayed && l.pc).flatMap(l => l.pc.getConfiguration().iceServers ?? [])];
+  return [...new Map(all.map(s => [[s.urls].flat().join(), s])).values()];
+};
 const newSession = options => new PairingSession({
-  iceServers: iceServersFor(settings), useDerivedCreds: canDerive(),
+  iceServers: serversFor(group?.links ?? []), useDerivedCreds: canDerive(),
   certificate: connected() ? group.certificate : known.certificate,   // the group knows us by this one
   ...options,
 });
@@ -444,10 +461,36 @@ function turnOnCamera() {
 }
 $('use-camera').addEventListener('click', turnOnCamera);
 
+// Someone far away has sent their reply as a link.
+const LATE_TEXT = 'That link answers a code that is gone. Send them a new link.';
+async function takeReply(code) {
+  const result = await session?.accept(code).then(r => r.result, () => null);
+  console.log('Reply from a link:', result);
+  return ['connecting', 'duplicate'].includes(result);
+}
+takeReplies(takeReply);
+
+// Such a link opened this tab, and another one has the code it answers.
+async function passOn(reply) {
+  linkCode = null;
+  useCamera = true;
+  setStatus('One moment…');
+  if (!await handOver(reply)) return startPairing(LATE_TEXT);
+  $('view-pair').hidden = true;
+  $('view-done').hidden = false;
+  window.close();                // which browsers rarely allow
+}
+$('stay-here').addEventListener('click', () => { $('view-done').hidden = true; startPairing(); });
+
 // The app was already open in this tab when a link brought another code.
-window.addEventListener('hashchange', () => {
+window.addEventListener('hashchange', async () => {
   const code = testing ? null : takeLinkCode();
-  if (!code || (connected() && (!group.enabled || group.full))) return;
+  if (!code) return;
+  if (isReply(code)) {
+    if (!await takeReply(code)) setStatus(LATE_TEXT, 'warn', 8000);
+    return;
+  }
+  if (connected() && (!group.enabled || group.full)) return;
   linkCode = code;
   useCamera = false;
   scanner?.stop();
@@ -485,48 +528,6 @@ async function acceptCode(scanned) {
 
 // ---------- when both codes were scanned and it still didn't connect ----------
 
-const netOf = list => [...new Set(list.filter(a => /^[\d.]+$/.test(a)).map(a => a.replace(/\d+$/, 'x')))].join(' and ');
-const SAME_WIFI = 'Check that both show the same Wi-Fi name, and not a guest network. Guest Wi-Fi often keeps phones apart.';
-const NO_VPN = 'Turn off any VPN on both phones.';
-const WIFI_ONLY = ({ ours, theirs }) => (mobileDataOn([...ours, ...theirs]) ? 'Turn off mobile data and any VPN on both phones.' : NO_VPN);
-const NEARBY = (browser = 'Chrome') => `Settings → Apps → ${browser} → Permissions → Nearby devices, and choose Allow.${browser === 'Chrome' ? '' : ' If there\'s no such setting, open pair2peer in Chrome instead.'}`;
-// Chrome doesn't ask again what someone has answered for this page. It shows a message instead.
-const HOW_TO_ALLOW = ({ browser }, permission) => (['granted', 'denied'].includes(permission) ? `${browser} asks at the top of the screen: tap Continue there, then choose Allow.` : `Two questions follow, one from ${browser} and one from Android. Choose Allow both times.`);
-const HOTSPOT = 'Still nothing? Try another Wi-Fi, or turn on one phone\'s hotspot and join it with the other.';
-const TROUBLE = {
-  blocked: () => ({ title: 'The browser is blocking this', text: 'This page isn\'t allowed to reach other devices on your Wi-Fi, so the phones can\'t connect.',
-    steps: ['Tap the icon to the left of the web address, then Permissions, and allow “Local network”.', 'Do the same on the other phone, then try again.'] }),
-  networks: ({ ours, theirs }) => ({ title: 'The phones are on different networks', text: `This phone is on ${netOf(ours)}, the other one on ${netOf(theirs)}.`,
-    steps: ['Connect both to the same Wi-Fi.', NO_VPN] }),
-  mobile: () => ({ title: 'This phone is using mobile data', text: 'It\'s on the Wi-Fi too, but Android sends everything over mobile data, so it can\'t reach the other phone. That happens when the Wi-Fi has no internet.',
-    steps: ['Turn off mobile data on this phone. If Android asks whether to stay on a Wi-Fi without internet, say yes.', 'Do the same on the other phone, then try again.'] }),
-  // `kept`: we know it does. `early`: found out before anyone scanned. `asked`: that didn't help.
-  android: ({ device, kept, early, asked, permission, ...found }) => {
-    const { browser } = device;
-    if (!device.android) return { title: `This device keeps ${browser} off your Wi-Fi`, text: 'Both codes were read, but nothing got through.',
-      steps: [`A firewall or a VPN on it may do that. Let ${browser} reach your local network there, then try again.`] };
-    if (asked) return { title: `${browser} isn't allowed yet`, text: 'You can also allow it in Android\'s settings.', allow: 'Ask again',
-      steps: [`Open ${NEARBY(browser)}`, 'Come back here. This goes away by itself.', 'Already allowed? Then turn off any VPN.'] };
-    if (early) return { title: `Let ${browser} reach the other phone`, text: `Android keeps ${browser} off your Wi-Fi until you allow it. ${HOW_TO_ALLOW(device, permission)}`, allow: 'Continue', steps: [] };
-    if (kept) return { title: `Android is blocking ${browser}`, text: `Nothing got through, because Android keeps ${browser} off your Wi-Fi until you allow it. ${HOW_TO_ALLOW(device, permission)}`, allow: 'Continue',
-      steps: ['The other phone may need the same.'] };
-    return { title: `Android may be blocking ${browser}`, text: `Both codes were read, but nothing got through. Since Android 17, ${browser} can only reach devices on your Wi-Fi if you allow it.`,
-      steps: [`On this phone, open ${NEARBY(browser)}`, 'Do the same on the other phone, then try again.', `Already allowed? ${WIFI_ONLY(found)}`, 'Still nothing? The Wi-Fi may be keeping the phones apart, as guest networks do. Try another one, or one phone\'s hotspot.'] };
-  },
-  // Before the camera is on, Safari doesn't let the page tell where this phone is.
-  camera: () => ({ title: 'The other phone doesn\'t react yet', text: 'This browser hides your phone from it until the page may use the camera. Turn it on, and pair2peer tries again.', allow: 'Turn on the camera', steps: [] }),
-  hidden: ({ ours, theirs }) => ({ title: 'Nothing comes from the other phone', text: 'Its code was read, but its browser left out where it is. So only that phone can make the connection, and nothing it sent got here.',
-    steps: ['On the other phone, tap “Turn on the camera” in pair2peer and allow it. Then let this phone scan its new code.', SAME_WIFI, WIFI_ONLY({ ours, theirs })] }),
-  theirs: () => ({ title: 'The other phone blocks its browser', text: 'The Wi-Fi is fine, because the other phone itself answers. But nothing from here gets through to its browser.',
-    steps: ['Is it an Android phone? On it, open Settings → Apps → the browser with pair2peer → Permissions → Nearby devices, and choose Allow.', 'Is it an iPhone, with another browser than Safari? On it, open Settings → Privacy & Security → Local Network, and switch that browser on.', 'Allowed already? Then turn off any VPN, firewall or ad blocker there.'] }),
-  apart: ({ kept, device, there, ...found }) => (there === false
-    ? { title: 'This Wi-Fi keeps the phones apart', text: 'Both codes were read, but the other phone doesn\'t answer at all. Scanning again won\'t help until that changes.',
-      steps: [SAME_WIFI, WIFI_ONLY(found), HOTSPOT] }
-    : { title: 'The phones can\'t reach each other', text: `Both codes were read, but nothing got through.${kept === false && device?.android >= 17 ? ' Android lets this phone through, so check the other one first.' : ''} Scanning again won't help until that changes.`,
-      steps: [`Does the other phone have Android 17? On it, open ${NEARBY()}`, SAME_WIFI, WIFI_ONLY(found), HOTSPOT] }),
-  unknown: () => ({ title: 'The connection didn\'t come up', text: 'Both codes were read, but the phones didn\'t manage to connect.',
-    steps: [SAME_WIFI, NO_VPN, 'If it happens again, test both phones and share the reports.'] }),
-};
 let troubleWith = null;
 
 function showTrouble(trouble) {
@@ -535,7 +536,15 @@ function showTrouble(trouble) {
   const { title, text, steps, allow } = TROUBLE[trouble.kind](trouble);
   $('trouble-title').textContent = title;
   $('trouble-text').textContent = text;
-  $('trouble-steps').replaceChildren(...steps.map(step => Object.assign(document.createElement('li'), { textContent: step })));
+  const step = textContent => Object.assign(document.createElement('li'), { textContent }), relay = cleanRelay(settings.relay);
+  $('trouble-steps').replaceChildren(...steps.filter(text => !relay || text !== RELAY).map(step));
+  // That should have helped. So what about it?
+  if (relay && !trouble.early) {
+    tryRelay(relay).catch(() => ({ ok: false })).then(result => {
+      console.log('Relay:', JSON.stringify(result));
+      if (troubleWith === trouble) $('trouble-steps').append(step(result.ok ? 'Your relay works, so try once more with a new code.' : `Your relay didn't help. ${relayInWords(result, relay)}`));
+    });
+  }
   // Once refused, only the browser's own settings can change it. Before that, it can ask.
   $('trouble-allow').hidden = !allow && !(trouble.kind === 'blocked' && trouble.permission === 'prompt');
   $('trouble-allow').textContent = allow ?? 'Allow the local network';
@@ -569,10 +578,11 @@ $('trouble-test').addEventListener('click', () => openReport());
 // So look into that as soon as we have a code to show, once. `link`: the code that a link brought. Before anyone has
 // allowed the camera there's no telling. But if `silent`, the other phone doesn't react to us, that's the likely reason.
 let lookedInto = false;
+const home = code => decode(code).cands.filter(c => c.kind === 'host').map(c => c.addr);
 async function askToReach(s, link, silent = false) {
   const device = await aboutDevice();
   if (lookedInto || !needsNearbyDevices(device)) return;
-  const [ours, theirs] = [s.code, link].map(code => (code ? decode(code).cands.map(c => c.addr) : []));
+  const [ours, theirs] = [s.code, link].map(code => (code ? home(code) : []));
   const kept = await keptOff(ours, theirs);
   console.log(`Android ${kept ? 'keeps us off' : kept === false ? 'lets us onto' : 'may or may not let us onto'} the Wi-Fi`);
   if ((kept === null && !silent) || s !== session || $('trouble').open) return;
@@ -585,7 +595,8 @@ async function askToReach(s, link, silent = false) {
 // may not get out onto the Wi-Fi.
 let wantedCamera = false;
 async function onSilence(s, code) {
-  const hidden = !decode(s.code).cands.some(c => /^[\d.]+$/.test(c.addr));
+  if (s.far) return;             // there's another way, whatever keeps them apart here
+  const hidden = !home(s.code).some(address => /^[\d.]+$/.test(address));
   if (!hidden || useCamera || wantedCamera || !opensLate() || !navigator.mediaDevices?.getUserMedia) return askToReach(s, code, true);
   if ($('trouble').open) return;
   wantedCamera = true;
@@ -625,7 +636,7 @@ const uses = new Uses({
   send: (msg, link) => send(msg, [link]) > 0,
   confirm: lending.confirm,
   drivers: makeDrivers(ourParts, { reader: qrReader, test: tell => reportFor(tell) }),
-  media: link => ({ iceServers: iceServersFor(settings), addresses: link.session?.addresses ?? [] }),
+  media: link => ({ iceServers: serversFor([link]), addresses: link.session?.addresses ?? [], prepare: letIn }),
 });
 uses.addEventListener('change', () => lending.show(uses, id => uses.distrust(id)));
 
@@ -650,7 +661,7 @@ async function visit(room, app = null, at = null) {
   await screens.reset();
   if (!room.links.length) return;
   here = room;
-  const view = openRoom({ room, screens, tools: { screens, uses, here: ourName }, onDisconnect: disconnect, onClose() { here = null; } });
+  const view = openRoom({ room, screens, tools: { screens, uses, ways, here: ourName }, onDisconnect: disconnect, onClose() { here = null; } });
   if (app) view.start(app, at);
 }
 
@@ -715,7 +726,7 @@ function newGroup() {
     enabled: !!known.certificate,
     without: weLeft.keys(),
     // Someone a member introduces, or a hub: no camera involved, so no guessing or getting ready.
-    connect: ({ knock }) => newSession({ knock: knock && !settings.bothScan, scanning: false }),
+    connect: ({ knock, direct }) => newSession({ knock: knock && !settings.bothScan, scanning: false, patient: true, ...(direct && { iceServers: [] }) }),
   });
   g.certificate = known.certificate;
   const mine = fn => e => { if (g === group) fn(e.detail); };
@@ -723,6 +734,12 @@ function newGroup() {
   g.addEventListener('leave', mine(({ link, reason, bye }) => onLeave(link, reason, bye)));
   g.addEventListener('message', mine(({ link, msg }) => onMessage(link, msg)));
   g.addEventListener('state', mine(showDevices));
+  g.addEventListener('moved', mine(({ link }) => note(rooms.with(link), 'Connected directly now')));
+  ways = new Ways({ group: g });
+  ways.addEventListener('change', mine(({ link }) => {
+    if (link.way?.relayed === false && !link.via && link.placed === false) rememberPeer(link);
+    showDevices();
+  }));
   return g;
 }
 
@@ -731,7 +748,7 @@ function onJoin(link, again) {
   if (again) uses.drop(link.id);   // whatever went over the old connection
   else celebrateConnection();
   send({
-    type: 'hello', app: 'pair2peer', version: VERSION, device: ourName, keeps: known.kept, has: ourParts, apps: Object.keys(APPS), ...(rolls && { rolls }),
+    type: 'hello', app: 'pair2peer', version: VERSION, device: ourName, keeps: known.kept, has: ourParts, apps: Object.keys(APPS), relay: !!settings.relay, ...(rolls && { rolls }),
     ...(known.kept && s.place && { place: s.place }),
     ...(group.enabled && { kind: 'browser', can: Object.keys(EVERYONE) }),
   }, [link]);
@@ -767,7 +784,8 @@ function onLeave(link, reason, bye) {
 function endGroup() {
   for (const link of group?.links ?? []) uses.drop(link.id);
   group?.leave();
-  group = null;
+  ways?.close();
+  group = ways = null;
   useCamera = usedCamera;
   rooms.changed();
   showLinkState();
@@ -795,7 +813,9 @@ function showDevices() {
 function onMessage(link, msg) {
   if (msg.type === 'hello') return onHello(link, msg);
   if (['knock-proof', 'meet'].includes(msg.type)) return;   // about how to connect, and we have
-  if (uses.receive(link, msg)) return;
+  if (msg.type === 'relay') return onRelay(link, msg.relay);
+  if (msg.type === 'has-relay') { link.relay = true; return relaySettings.draw(); }
+  if (ways.receive(link, msg) || uses.receive(link, msg)) return;
   const room = rooms.receive(link, msg);
   if (msg.type === 'room' || (room && Object.values(APPS).some(app => app.receive?.(room, link, msg)))) return;
   console.log('Ignoring message of type', msg.type);
@@ -809,8 +829,11 @@ function onHello(link, hello) {
     name: cleanName(hello.device), version: theirs, hub, can: believe(hello.can, hub), code: hub ? codeOf(hello.code, link.id) : null,
     has: cleanParts(hello.has), apps: cleanApps(hello.apps),
     joins: !!hello.kind,   // or it can't be introduced to anyone
+    relay: typeof hello.relay === 'boolean' ? hello.relay : null,   // does it have one? Null: it doesn't know of such things
+    hello,
   });
-  if (!link.via) rememberPeer(link, hello);
+  relaySettings.draw();
+  if (!link.via) rememberPeer(link);
   if (hello.rolls === true && expectsNames() && !settings.meetsRolls) {
     console.log(`${link.name} can't choose names any more. From now on we listen for that`);
     settings.meetsRolls = true;
@@ -825,12 +848,16 @@ function onHello(link, hello) {
 // Both sides are proven by now: DTLS matched the fingerprints from the codes. Remember the other
 // device only if it keeps its identity too; otherwise it would be a stranger next time anyway. And
 // not if a member introduced it: we haven't met it ourselves.
-async function rememberPeer(link, hello) {
-  const { fp, name, session: s } = link;
-  if (hello.keeps !== true || !known.kept) return;
-  const ours = s?.addresses ?? [];
-  const place = link.hub ? { from: ours[0] } : placeOf(hello.place, ours);
-  if (await known.remember(fp, name, place, link.hub ? link.code : null)) chat.note(rooms.with(link), `From now on this one and ${name} connect by themselves on this Wi-Fi.`);
+async function rememberPeer(link) {
+  const { fp, name, hello, pc, session: s } = link;
+  if (hello?.keeps !== true || !known.kept) return;
+  // Through a relay it may be anywhere, even if its address looks like one from here.
+  const far = await (async () => relayed(await pc.getStats()))().catch(() => null);
+  const ours = s?.addresses ?? [], isNew = !known.find(fp)?.places?.length;
+  const place = far ? null : link.hub ? { from: ours[0] } : placeOf(hello.place, ours);
+  link.placed = !!place;
+  await known.remember(fp, name, place, link.hub ? link.code : null);
+  if (place && isNew) chat.note(rooms.with(link), `From now on this one and ${name} connect by themselves on this Wi-Fi.`);
   showPeers();
 }
 
@@ -845,7 +872,7 @@ async function refreshDetails() {
     ['This device', formatEndpoint(d.local)],
     ['Other device', formatEndpoint(d.remote)],
     ['Encryption', [d.dtls?.version, d.dtls?.cipher].filter(Boolean).join(', ') || 'DTLS'],
-    ['Outside servers', settings.publicStun ? "Google's STUN server (address discovery only)" : 'none'],
+    ['Outside servers', [settings.relay && `${hostOf(settings.relay)} (relay)`, settings.publicStun && "Google's STUN server (address discovery only)"].filter(Boolean).join(', ') || 'none'],
     ['Their fingerprint', `${bytesToFp(link.fp).slice(0, 23)}…`],
     ['Their app version', link.version || 'unknown'],
     ...(link.can.length ? [['They can', link.can.join(', ')]] : []),
@@ -875,22 +902,30 @@ $('switch-camera').addEventListener('click', async () => {
 // ---------- sheets ----------
 
 $('open-settings').addEventListener('click', () => $('settings').showModal());
-$('cant-scan').addEventListener('click', () => { $('paste-status').hidden = true; $('no-camera').showModal(); });
+$('cant-scan').addEventListener('click', () => {
+  $('paste-status').hidden = true;
+  const anywhere = session?.code && decode(session.code).cands.some(c => c.kind === 'relay');
+  $('send-link-text').textContent = anywhere ? 'Send a link to the other device, wherever it is, and open it there. It gives them a link to send back: open that on this device. Keep this page open until then.'
+    : 'Send a link to the other device and open it there. Both have to be on the same Wi-Fi. Keep this page open.';
+  $('no-camera').showModal();
+});
 for (const id of ['settings', 'no-camera']) {
   $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).close(); });   // a tap beside it
 }
 
-$('send-link').addEventListener('click', async () => {
-  const url = $('qr').dataset.link;
+async function sendLink(button, url) {
+  const label = button.dataset.label ??= button.textContent;
   try {
     if (navigator.share) return void await navigator.share({ title: 'Pair with me', url });
     await navigator.clipboard.writeText(url);
-    $('send-link').textContent = 'Link copied';
-    setTimeout(() => { $('send-link').textContent = 'Send a link'; }, 2000);
+    button.textContent = 'Link copied';
+    setTimeout(() => { button.textContent = label; }, 2000);
   } catch (err) {
-    if (err.name !== 'AbortError') setStatus('The link couldn\'t be shared. Copy the code below instead.', 'warn', 5000);
+    if (err.name !== 'AbortError') setStatus('The link couldn\'t be shared. Copy the code under “Can\'t scan?” instead.', 'warn', 5000);
   }
-});
+}
+$('send-link').addEventListener('click', () => sendLink($('send-link'), $('qr').dataset.link));
+$('send-reply').addEventListener('click', () => { if (session?.far) sendLink($('send-reply'), codeToLink(session.code, linkBase())); });
 
 $('copy-code').addEventListener('click', async () => {
   const text = $('my-code-text').value;
@@ -936,6 +971,28 @@ $('public-stun').addEventListener('change', () => {
   saveSettings(settings);
   renewCode('Network setting changed, so here is a new code.');
 });
+
+const relaySettings = mountRelay({
+  root: $('relay'),
+  get: () => cleanRelay(settings.relay),
+  set(relay) {
+    settings.relay = relay;
+    saveSettings(settings);
+    renewCode(relay ? 'Here is a new code that others can reach through the relay.' : 'Here is a new code without the relay.');
+  },
+  others: () => group?.links.filter(l => l.relay === false) ?? [],
+  give: links => send({ type: 'relay', relay: cleanRelay(settings.relay) }, links),
+});
+
+// A device we're connected to offers its relay. It's theirs to give, and ours to take.
+async function onRelay(link, offered) {
+  const relay = cleanRelay(offered);
+  if (!relay || settings.relay || !await askForRelay({ sheet: $('gift'), link, relay })) return;
+  settings.relay = relay;
+  saveSettings(settings);
+  relaySettings.draw();
+  send({ type: 'has-relay' }, [link]);
+}
 
 // ---------- remembered devices ----------
 
@@ -1012,7 +1069,7 @@ let making = null;       // the test that's running, or was the last one: a prom
 const reportStatus = (text, tone = 'info') => { $('report-status').textContent = text; $('report-status').dataset.tone = tone; };
 // What there is so far, ready to copy at any time: a check that never ends must not keep the rest from you.
 const showReport = text => {
-  report.own = `${text}${report.done ? '' : '\n\n(The test was still running.)'}${before ? `${LOG_TITLE}${before}` : ''}`;
+  report.own = `${text}${waysInWords(group?.links ?? [])}${report.done ? '' : '\n\n(The test was still running.)'}${before ? `${LOG_TITLE}${before}` : ''}`;
   showReports();
 };
 const showReports = () => {
@@ -1129,7 +1186,7 @@ async function startReport() {
   const { runReport } = await import('./debug/report.js');
   const t0 = performance.now();
   reportStatus('Running the checks…');
-  const result = await runReport({ flags, missed: missed(), onProgress: (text, step, progress) => {
+  const result = await runReport({ flags, missed: missed(), relay: cleanRelay(settings.relay), onProgress: (text, step, progress) => {
     if (run !== reportRun) return;
     showReport(text);
     showProgress(step, progress);
@@ -1290,6 +1347,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     keepAwake();
     lookNow();
+    ways?.nowAll();              // they may have allowed something in the settings
     for (const s of [doorbell, (useCamera || connected()) && session]) if (s) s.scanning = true;
     if (session && useCamera && !screens.depth) startCamera().then(showPhase);
   } else {
@@ -1306,7 +1364,9 @@ window.pair2peer = {
   /** Who scanned whom, on our first link or else the code on screen. */
   get role() { return (group?.links[0]?.session ?? session)?.role ?? null; },
   get connected() { return connected(); },
-  get members() { return group?.links.map(l => ({ name: l.name, fp: bytesToFp(l.fp), hub: l.hub, can: l.can, has: l.has, via: l.via?.name ?? null })) ?? []; },
+  get members() { return group?.links.map(l => ({ name: l.name, fp: bytesToFp(l.fp), hub: l.hub, can: l.can, has: l.has, via: l.via?.name ?? null, relayed: l.way?.relayed ?? null })) ?? []; },
+  /** Why some of them aren't connected directly, as far as we know. */
+  get ways() { return waysInWords(group?.links ?? []).trim(); },
   get lending() { return uses.lent.map(u => u.part); },
   get code() { return session?.code ?? null; },
   get codeText() { return session?.code ? codeToText(session.code) : null; },
@@ -1323,6 +1383,7 @@ window.pair2peer = {
   send: text => (group?.size > 1 ? rooms.all : rooms.list[0])?.send({ type: 'chat', text }) ?? false,
   diagnostics: () => (connected() ? collectDiagnostics(group.links[0].pc) : null),
   selfTest: () => runSelfTest({ iceServers: iceServersFor(settings) }),
+  /** To our code, or once we've answered someone, to our reply. */
   get link() { return session?.code ? codeToLink(group?.hub ? group.hub.code : session.code, linkBase()) : null; },
   get peers() { return known?.peers.map(p => ({ name: p.name, fp: bytesToFp(p.fp) })) ?? []; },
   get wakeLock() { return wakeLock; },
@@ -1343,5 +1404,6 @@ if (testMode) {
   }
   showVia(lanBase(offered) && offered !== via ? offered : null);
   keepAwake();
-  startPairing();
+  if (linkCode && isReply(linkCode)) passOn(linkCode);
+  else startPairing();
 }

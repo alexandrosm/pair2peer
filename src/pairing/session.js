@@ -29,10 +29,11 @@
 //   retry  { reason, failures }  an attempt failed before connecting; our offer is on screen again
 //   closed { reason }        an established connection ended
 
-import { encodeSDP, encodeInfo, decode, parseSDP, toSDP, deriveCreds, withIceCreds, hexToBytes, bytesToFp, offerId } from '../codec/sdp-codec-v3.js';
+import { candidateLine, encodeInfo, decode, parseSDP, toSDP, deriveCreds, withIceCreds, hexToBytes, bytesToFp, offerId } from '../codec/sdp-codec-v3.js';
 import { compareBytes, sameBytes } from './bytes.js';
 import { HUB_UFRAG, whisper } from './whisper.js';
-import { aboutDevice, answers, diagnose, keptOff, localNetworkPermission, near, sendsVia, traffic } from '../net/trouble.js';
+import { askWhereWeAre, letIn } from '../net/relay.js';
+import { diagnose, lookAround, traffic } from '../net/trouble.js';
 import { Meeting, placeFrom, portRange, portsOf, waitingCreds } from './meet.js';
 import { counted } from './room.js';
 import { DOORS, ENOUGH, Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, deskId, deskOf, expectsNames, fits, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
@@ -60,6 +61,8 @@ const GUESS_ROUNDS = 3;
 const SETTLED_MS = 4000;         // after this long without a channel, believe a new reply instead
 const GIVE_UP_MS = 10000;        // both codes scanned, but no path: a browser that blocks us never says so
 const REPLY_FOR_MS = 180000;     // how long to keep a reply on screen for the other phone to scan
+const FAR_FOR_MS = 20 * 60000;   // the same, if it may have to be sent to someone
+const CALL_ON_MS = 2000;         // how often to call at a relay until it lets us in. Firefox gives up after 5 s without news
 const LOOK_MS = 1000;            // how often to note what goes over a connection, for when it fails
 const RIVAL_MS = 350;            // two connections formed: how long to wait for the preferred one
 // How to call devices we know. If the other one comes later, it calls us. So once is enough, and twice
@@ -71,6 +74,10 @@ const BUSY_MS = 15000;           // someone has scanned our code: how long until
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const iceUp = pc => pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
+const isHome = c => c.kind === 'host';
+const isV4 = c => /^[\d.]+$/.test(c.addr);
+/** With a single relay a code is short enough: they all lead to us. The first one was the quickest. */
+const oneRelay = cands => cands.filter((c, i) => c.kind !== 'relay' || cands.findIndex(o => o.kind === 'relay') === i);
 
 /** One certificate for every connection, so every code this device shows has the same fingerprint. */
 export async function makeCertificate({ expires } = {}) {
@@ -81,12 +88,18 @@ export async function makeCertificate({ expires } = {}) {
   }
 }
 
-export function waitForGathering(pc, ms = GATHER_TIMEOUT_MS, quietMs = GATHERED_MS) {
+/** Resolves once `pc` knows its addresses. `all`: also those that only a server can tell, if it has any. */
+export function waitForGathering(pc, ms = GATHER_TIMEOUT_MS, quietMs = GATHERED_MS, all = true) {
   if (pc.iceGatheringState === 'complete' || pc.signalingState === 'closed') return Promise.resolve();
   return new Promise(resolve => {
     let quiet;
+    const servers = all ? (pc.getConfiguration?.().iceServers ?? []).flatMap(s => s.urls) : [];
+    const last = servers.some(url => /^turn/.test(url)) ? 'relay' : servers.length ? 'srflx' : null;
+    let enough = !last;
     const found = e => {
-      if (!e.candidate?.candidate || pc.getConfiguration().iceServers?.length) return;
+      if (!e.candidate?.candidate) return;
+      enough ||= e.candidate.candidate.includes(` typ ${last}`);
+      if (!enough) return;
       clearTimeout(quiet);
       quiet = setTimeout(done, quietMs);
     };
@@ -144,6 +157,12 @@ export function canChoose() {
   })().catch(err => { choosing = null; throw err; });
 }
 
+// `reply` for one of our offers, `info` for a reply of ours: what the other side's code says.
+function attemptOf({ pc, reply, info = reply.info, seen = null }) {
+  const home = cands => [...new Set(cands.filter(isHome).map(c => c.addr))];
+  return { ours: home(pc.localDescription ? parseSDP(pc.localDescription.sdp).cands : []), theirs: home(info.cands), seen };
+}
+
 /** The reply a remembered device sends, written from its fingerprint alone. */
 export const expectedReply = fp => ({ type: 'answer', ...deriveCreds(fp), fpAlg: 'sha-256', fp, cands: [] });
 
@@ -175,13 +194,15 @@ export class PairingSession extends EventTarget {
   #meeting = null;
   #calledAt = -Infinity;
   #place = null;
+  #patient;
 
   /**
    * `knownPeers`: fingerprints of the devices we remember, whose replies needn't be scanned. `friends`:
    * those of them to connect to without any scan, as { fp, places, name }. `names`: someone may scan our
-   * code with the Chrome that stops pages choosing ICE credentials (names.js). In Chrome: be that one.
+   * code with the Chrome that stops pages choosing ICE credentials (names.js). In Chrome: be that one. `iceServers`:
+   * see ../net/relay.js. A code is shown before they have answered, and again after that, unless `patient`.
    */
-  constructor({ iceServers = [], certificate = null, useDerivedCreds = true, knownPeers = () => [], friends = () => [], knock = true, scanning = true, faceToFace = () => false, names = false } = {}) {
+  constructor({ iceServers = [], certificate = null, useDerivedCreds = true, knownPeers = () => [], friends = () => [], knock = true, scanning = true, faceToFace = () => false, names = false, patient = false } = {}) {
     super();
     this.#iceServers = iceServers;
     this.#certificate = certificate;
@@ -190,7 +211,8 @@ export class PairingSession extends EventTarget {
     this.#friends = friends;
     this.#scanning = scanning;
     this.#faceToFace = faceToFace;
-    this.#knocking = knock && canKnock() && !iceServers.length;
+    this.#patient = patient;
+    this.#knocking = knock && canKnock();
     this.#names = names && this.#knocking;
     if (this.#rolls) this.#canDerive = false;
   }
@@ -199,7 +221,12 @@ export class PairingSession extends EventTarget {
   /** Our addresses on this network, as far as the browser tells. */
   get addresses() {
     const { sdp } = (this.#link ?? this.#offer)?.pc.localDescription ?? {};
-    return sdp ? [...new Set(parseSDP(sdp).cands.filter(c => c.kind === 'host' && /^[\d.]+$/.test(c.addr)).map(c => c.addr))] : [];
+    return sdp ? [...new Set(parseSDP(sdp).cands.filter(c => isHome(c) && isV4(c)).map(c => c.addr))] : [];
+  }
+  /** How it stands with the connection we are trying to make: { ours, theirs, seen }, addresses at home and traffic() so far, or null. */
+  get attempt() {
+    const connection = this.#reply ?? (this.#offer?.reply && this.#offer);
+    return connection ? attemptOf(connection) : null;
   }
   /** Did we connect without a scan? */
   get met() { return !!this.#link?.met; }
@@ -216,6 +243,8 @@ export class PairingSession extends EventTarget {
   get code() { return this.#shown; }
   /** Is our reply on its way over the network, so that the second scan may not be needed? */
   get sending() { return !!this.#reply?.knocks; }
+  /** Are we answering someone with a relay? Then our reply does its work from anywhere, and for a good while. */
+  get far() { return !!this.#reply?.far; }
   /** Are we answering a hub? It needs no second scan, only to be in reach. */
   get toHub() { return !!this.#reply?.hub; }
   get fingerprint() { return this.#fp; }
@@ -307,18 +336,19 @@ export class PairingSession extends EventTarget {
 
   // A connection of ours, plus `fields`. Operations on a closed RTCPeerConnection never finish, and
   // we close connections whenever another one wins, so every wait on one goes through until().
-  #open(fields) {
-    const pc = this.#newPc();
+  #open(fields, servers) {
+    const pc = this.#newPc(servers);
     let drop;
     const dropped = new Promise((_, reject) => { drop = () => reject(new Error('replaced by another connection')); });
     dropped.catch(() => {});
     return { pc, drop, until: promise => Promise.race([promise, dropped]), ...fields };
   }
 
-  #newPc() {
-    const config = { iceServers: this.#iceServers };
+  #newPc(iceServers = this.#iceServers) {
+    const config = { iceServers };
     if (this.#certificate) config.certificates = [this.#certificate];
     const pc = counted(new RTCPeerConnection(config));
+    if (iceServers.length) letIn(pc);
     this.#follow(pc);
     return pc;
   }
@@ -346,7 +376,7 @@ export class PairingSession extends EventTarget {
   }
 
   #stopTimers(connection) {
-    for (const timer of ['timer', 'stallTimer', 'giveUpTimer', 'busyTimer', 'lookTimer']) clearTimeout(connection[timer]);
+    for (const timer of ['timer', 'stallTimer', 'giveUpTimer', 'busyTimer', 'lookTimer', 'callTimer']) clearTimeout(connection[timer]);
   }
 
   #noteFingerprint(pc) {
@@ -379,7 +409,7 @@ export class PairingSession extends EventTarget {
     try {
       offer.derived = await until(this.#setLocal(pc, await until(pc.createOffer())));
       const doors = this.#knocking && !this.#rolls ? this.#openDoors(offer) : null;
-      await until(waitForGathering(pc));
+      await until(waitForGathering(pc, GATHER_TIMEOUT_MS, GATHERED_MS, this.#patient));
       await until(doors);
       if (this.#knocking && (offer.doors.length || !needsDoor())) offer.reader = new KnockReader(parseSDP(pc.localDescription.sdp).pwd, offer.doors.length || 1);
     } catch (err) {
@@ -389,7 +419,7 @@ export class PairingSession extends EventTarget {
     const publish = () => {
       if (offer !== this.#offer || this.#link) return;
       const info = parseSDP(pc.localDescription.sdp);
-      info.cands.push(...doorAddresses([...offer.doors, ...offer.reception?.desk ?? []], info.cands));
+      info.cands = [...oneRelay(info.cands), ...doorAddresses([...offer.doors, ...offer.reception?.desk ?? []], info.cands.filter(isHome))];
       offer.code = encodeInfo(info, 'offer', { derived: offer.derived });
       const shown = decode(offer.code);
       offer.ids.add(offerId(shown));
@@ -554,7 +584,8 @@ export class PairingSession extends EventTarget {
     }
     this.#stopMeeting();
     this.#drop(this.#reply);
-    const reply = this.#reply = this.#open({ code: null, to: bytes, info, since, fp: info.fp, knocks, byName, hub: info.ufrag === HUB_UFRAG });
+    const servers = [...this.#iceServers, ...askWhereWeAre(info)];
+    const reply = this.#reply = this.#open({ code: null, to: bytes, info, since, fp: info.fp, knocks, byName, hub: info.ufrag === HUB_UFRAG }, servers);
     const { pc, until } = reply;
     pc.addEventListener('datachannel', e => this.#watchChannel(reply, e.channel));
     this.#noteTraffic(reply);
@@ -565,12 +596,15 @@ export class PairingSession extends EventTarget {
       // it as soon as there's a path, and then try again less and less often. If it has a desk, we can leave
       // that to Firefox, because it knows the reply to be ours by its id.
       const wait = !byName && /^[0-9a-f]{8}$/.test(info.ufrag) && !/Firefox/.test(navigator.userAgent);
-      const { main, doors } = splitDoors(info.cands);
-      const call = () => {
-        for (const c of main) pc.addIceCandidate({ candidate: `candidate:1 1 udp 2122260223 ${c.addr} ${c.port} typ ${c.kind}`, sdpMid: '0' }).catch(() => {});
-      };
+      const { main, doors } = splitDoors(info.cands), far = main.filter(c => !isHome(c));
+      const add = cands => { for (const c of cands) pc.addIceCandidate({ candidate: candidateLine(c), sdpMid: '0' }).catch(() => {}); };
+      const call = () => add(main.filter(isHome));
       if (wait) reply.call = call;
-      await until(pc.setRemoteDescription({ type: 'offer', sdp: toSDP({ ...info, cands: wait ? [] : main, setup: byName ? 'active' : null }) }));
+      // A relay lets us in only once it has our reply, so there we can start calling right away. And we go on until then: a
+      // connection that has given up can't be reached any more, or in some browsers comes back with another name.
+      reply.far = far.length > 0;
+      if (reply.far) reply.callTimer = setInterval(add, CALL_ON_MS, far);
+      await until(pc.setRemoteDescription({ type: 'offer', sdp: toSDP({ ...info, cands: wait ? far : main, setup: byName ? 'active' : null }) }));
       const derived = await until(this.#setLocal(pc, await until(pc.createAnswer()), reply.knocks ? await agreedCreds(info.pwd) : null));
       // Now rather than when we knock: the channel mustn't open before we can prove ourselves.
       if (reply.knocks) {
@@ -580,11 +614,12 @@ export class PairingSession extends EventTarget {
       }
       await until(waitForGathering(pc));
       if (opensLate() && !parseSDP(pc.localDescription.sdp).cands.length) await until(waitForGathering(pc, LATE_MS));
-      if (wait && !parseSDP(pc.localDescription.sdp).cands.some(c => /^[\d.]+$/.test(c.addr))) call();
+      const answer = parseSDP(pc.localDescription.sdp);
+      if (wait && !answer.cands.some(c => isHome(c) && isV4(c))) call();
       if (reply.hub) whisper(info, pc.localDescription.sdp).catch(err => console.warn('Whispering failed:', err));   // it names our ports
       if (this.#link) return { result: 'answered' };   // a device that knows us was that quick
       if (this.#closed || reply !== this.#reply) return { result: 'ignored' };
-      reply.code = encodeSDP(pc.localDescription.sdp, 'answer', { derived, replyTo: byName ? deskId(info) : offerId(info) });
+      reply.code = encodeInfo({ ...answer, cands: oneRelay(answer.cands) }, 'answer', { derived, replyTo: byName ? deskId(info) : offerId(info) });
     } catch (error) {
       if (this.#link) return { result: 'answered' };
       if (reply === this.#reply) this.#withdrawReply();
@@ -724,7 +759,7 @@ export class PairingSession extends EventTarget {
       if (ufrag === info.ufrag && pwd === info.pwd && sameBytes(fp, info.fp)) {
         // The same device renewed its reply: all that changed is where to reach it.
         offer.reply.bytes = bytes;
-        for (const c of info.cands) offer.pc.addIceCandidate({ candidate: `candidate:1 1 udp 2122260223 ${c.addr} ${c.port} typ ${c.kind}`, sdpMid: '0' }).catch(() => {});
+        for (const c of info.cands) offer.pc.addIceCandidate({ candidate: candidateLine(c), sdpMid: '0' }).catch(() => {});
         return { result: 'duplicate' };
       }
       // A second reply to the same offer: the other device started over, or it's another device.
@@ -890,8 +925,9 @@ export class PairingSession extends EventTarget {
   // than a browser waits. Otherwise our offer goes back on screen, a fresh one if that was what failed.
   #attemptFailed(connection, reason) {
     if (this.#closed || this.#link || connection.failed || (connection !== this.#offer && connection !== this.#reply)) return;
-    connection.failed = true;   // ICE and the connection both report it
     const isReply = connection === this.#reply;
+    if (isReply && connection.far && performance.now() - connection.since < FAR_FOR_MS) return;   // it goes on calling
+    connection.failed = true;   // ICE and the connection both report it
     if (isReply && connection.code && performance.now() - connection.since < REPLY_FOR_MS) {
       console.log('Reply not used yet, making it anew');
       this.#enqueue(async () => {
@@ -910,12 +946,8 @@ export class PairingSession extends EventTarget {
     else this.#enqueue(async () => { if (connection === this.#offer) await this.#makeOffer(); }).then(() => this.#getReady());
   }
 
-  async #explain({ pc, reply, seen = null }) {
-    const ours = [...new Set(pc.localDescription ? parseSDP(pc.localDescription.sdp).cands.filter(c => c.kind === 'host').map(c => c.addr) : [])];
-    const theirs = [...new Set(reply.info.cands.map(c => c.addr))];
-    const at = near(ours, theirs);
-    const [permission, kept, there, device] = await Promise.all([localNetworkPermission(), keptOff(ours, theirs), at && answers(at), aboutDevice()]);
-    const trouble = diagnose({ ours, theirs, seen, permission, kept, device, via: sendsVia(), there });
+  async #explain(connection) {
+    const trouble = diagnose(await lookAround(attemptOf(connection)));
     if (!this.#closed) this.#emit('trouble', trouble);
   }
 }

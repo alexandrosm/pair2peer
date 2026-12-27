@@ -47,6 +47,42 @@ export function diagnose({ ours, theirs, seen, permission, kept = null, device =
 }
 
 /**
+ * Why two devices that are connected through a relay have no direct way. Both have tried, and each says what it saw, as
+ * from lookAround(), and in `outside`, which addresses it has as seen from the internet. Together that's more than either
+ * can tell alone. Returns { kind, at }, `at` being 'here', 'there', 'both' or 'between':
+ *
+ *   android, blocked, mobile, hidden, networks, unknown: as for diagnose()
+ *   mute       what that one sends doesn't arrive, though it gets what the other one sends
+ *   deaf       that one answers, but its browser hears nothing
+ *   apart      they are on the same network, and it keeps them apart
+ */
+export function compare(here, there) {
+  const both = [here, there];
+  const some = (kind, is) => {
+    const [a, b] = both.map(is);
+    return a || b ? { kind, at: a && b ? 'both' : a ? 'here' : 'there' } : null;
+  };
+  const [a, b] = both.map(x => x.ours.filter(isV4)), heard = both.map(x => (x.seen?.heard ?? 0) > 0), answered = both.map(x => (x.seen?.answered ?? 0) > 0);
+  const shared = a.some(x => b.some(y => network(x) === network(y)));
+  // Behind different routers? Most homes use the same few networks, so theirs may look like ours from the other end of the world.
+  const outside = both.map(x => x.outside ?? []), away = outside.every(o => o.length) && !outside[0].some(o => outside[1].includes(o));
+  const mobile = some('mobile', x => x.via === 'cellular');
+  if (mobile && (shared || !away)) return mobile;
+  if (away) return { kind: 'networks', at: 'between' };
+  const known = some('android', x => x.kept === true)
+    ?? some('blocked', x => x.permission === 'denied' || (x.permission === 'prompt' && !!x.seen?.counted && x.seen.sent === 0));
+  if (known) return known;
+  if (heard[0] && heard[1]) return { kind: 'unknown', at: 'between' };
+  // It hears the other one, and that one gets neither calls nor answers.
+  if (heard[0] || heard[1]) return answered[heard[0] ? 1 : 0] ? { kind: 'unknown', at: 'between' } : { kind: 'mute', at: heard[0] ? 'here' : 'there' };
+  if (a.length && b.length && !shared) return { kind: 'networks', at: 'between' };
+  return some('hidden', x => !x.ours.some(isV4))
+    ?? (here.there && there.there ? { kind: 'unknown', at: 'between' } : null)
+    ?? some('deaf', x => (x === here ? there : here).there === true)
+    ?? { kind: 'apart', at: 'between' };
+}
+
+/**
  * What this phone sends everything over: 'wifi', 'cellular'… Null where the browser doesn't say. Android
  * picks one network for all. That is mobile data, if it is on, when the Wi-Fi has no internet. Then a
  * page can't reach anything on the Wi-Fi, although the phone has an address there.
@@ -185,6 +221,16 @@ export async function answers(address) {
 
 /** Theirs on a network that we are on, too. */
 export const near = (ours, theirs) => theirs.find(t => isV4(t) && ours.some(o => isV4(o) && network(o) === network(t))) ?? null;
+
+/**
+ * All that this device can tell about a connection that didn't work. `ours`, `theirs`, `seen`: see diagnose(), which
+ * takes the result.
+ */
+export async function lookAround({ ours, theirs, seen }) {
+  const at = near(ours, theirs);
+  const [permission, kept, there, device] = await Promise.all([localNetworkPermission(), keptOff(ours, theirs), at && answers(at), aboutDevice()]);
+  return { ours, theirs, seen, permission, kept, device, via: sendsVia(), there };
+}
 
 /** May this page use the local network? Null where the browser doesn't have that permission. */
 export async function localNetworkPermission() {
