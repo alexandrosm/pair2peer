@@ -10,9 +10,15 @@ permissions:
   contents: read
 
 jobs:
+  # One after another the end-to-end tests take a quarter of an hour, so five machines share the files.
   test:
     name: Test
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v7
 
@@ -24,10 +30,11 @@ jobs:
       - run: npm ci
 
       - name: Unit tests
+        if: matrix.share == 1
         run: npm run test:unit
 
       - name: End-to-end tests (headless Chrome)
-        run: npm run test:e2e
+        run: node scripts/build.mjs && node --test --test-concurrency=1 --test-shard=${{ matrix.share }}/5 "test/e2e/*.test.mjs"
         env:
           CHROME_PATH: /usr/bin/google-chrome   # preinstalled on GitHub's Ubuntu runners
 

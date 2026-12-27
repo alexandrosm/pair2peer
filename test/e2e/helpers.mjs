@@ -29,7 +29,8 @@ export async function startServer(dir = DIST) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
-  return { url: `http://localhost:${port}${BASE_PATH}`, port, close: () => new Promise(r => server.close(r)) };
+  // Chrome may have opened a connection in advance, and then closing would wait for minutes.
+  return { url: `http://localhost:${port}${BASE_PATH}`, port, close: () => new Promise(r => { server.close(r); server.closeAllConnections(); }) };
 }
 
 export function chromePath() {
