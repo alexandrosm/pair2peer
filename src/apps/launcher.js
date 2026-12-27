@@ -56,8 +56,8 @@ export function mountLauncher({ view, uses, together }) {
       const link = owner();
       title.textContent = PARTS[name].label;
       body.hidden = false;
-      const part = openPart({ root: body, uses, link, part: name });
-      open = { name, link, close() { part.close(); body.hidden = true; } };
+      const part = openPart({ root: body, uses, link: () => links.find(l => l.id === link.id) ?? link, part: name });
+      open = { name, close() { part.close(); body.hidden = true; } };
     }
     title.focus();
   }

@@ -1,12 +1,14 @@
-// Shared drawing canvas. Strokes travel in a 400x300 coordinate space (as in pair2peer 3.0),
-// whatever size the canvas is on each screen.
+// Shared drawing canvas. Strokes travel in a coordinate space 400 wide and 540 high, whatever size the canvas is on
+// each screen. The others see a stroke while it's being drawn (stroke-part), and get the whole of it when it's done
+// (add-stroke), which is what counts. Versions before 3.18 only know the latter, and only show the upper 300.
 
 import { MAX_MESSAGE_BYTES, encodeMessage, utf8ByteLength } from '../net/protocol.js';
 
 const W = 400;
-const H = 300;
+const H = 540;
 const MAX_STROKES = 2000;
 const MAX_POINTS = 4000;
+const PART_MS = 30;             // how often to send what has been drawn since
 const COLOR = /^#[0-9a-f]{6}$/i;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
@@ -45,6 +47,10 @@ export function mountCanvas({ canvas, palette, clearButton, send }) {
   let color = '#000000';
   let current = null;
   let activePointerId = null;
+  let number = 0;               // of the stroke
+  let sent = 0;                 // how many of its points the others have
+  let timer = null;
+  const live = new Map();       // who -> { number, color, last, count }, the strokes that others are drawing
 
   function applyStrokeStyle(strokeColor) {
     ctx.strokeStyle = strokeColor;
@@ -74,6 +80,25 @@ export function mountCanvas({ canvas, palette, clearButton, send }) {
     ctx.stroke();
   }
 
+  function sendPart() {
+    timer = null;
+    if (!current || sent === current.points.length) return;
+    send({ type: 'stroke-part', number, color: current.color, points: current.points.slice(sent) });
+    sent = current.points.length;
+  }
+
+  function drawPart(who, msg) {
+    const part = cleanStroke(msg);
+    if (!part || !Number.isInteger(msg.number)) return;
+    let stroke = live.get(who);
+    if (stroke?.number !== msg.number) live.set(who, stroke = { number: msg.number, last: part.points[0], count: 0 });
+    for (const p of part.points) {
+      segment(stroke.last, p, part.color);
+      stroke.last = p;
+      stroke.count++;
+    }
+  }
+
   function paint() {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, W, H);
@@ -97,6 +122,9 @@ export function mountCanvas({ canvas, palette, clearButton, send }) {
     activePointerId = event.pointerId;
     canvas.setPointerCapture?.(event.pointerId);
     current = { color, points: [p] };
+    number++;
+    sent = 0;
+    sendPart();
     segment(p, p, color);
   });
 
@@ -108,6 +136,7 @@ export function mountCanvas({ canvas, palette, clearButton, send }) {
     if (p.x === prev.x && p.y === prev.y) return;
     if (current.points.length < MAX_POINTS) current.points.push(p);
     segment(prev, p, current.color);
+    timer ??= setTimeout(sendPart, PART_MS);
   });
 
   const finish = event => {
@@ -117,7 +146,7 @@ export function mountCanvas({ canvas, palette, clearButton, send }) {
     activePointerId = null;
     if (strokes.length < MAX_STROKES) {
       strokes.push(stroke);
-      send({ type: 'add-stroke', stroke });
+      send({ type: 'add-stroke', number, stroke });
     }
   };
   canvas.addEventListener('pointerup', finish);
@@ -140,14 +169,18 @@ export function mountCanvas({ canvas, palette, clearButton, send }) {
   paint();
 
   return {
-    /** `reply` sends to whoever `msg` came from. */
-    receive(msg, reply = send) {
+    /** `reply` sends to whoever `msg` came from, and `who` tells them from others. */
+    receive(msg, reply = send, who = null) {
       switch (msg.type) {
+        case 'stroke-part':
+          drawPart(who, msg);
+          return true;
         case 'add-stroke': {
-          const stroke = cleanStroke(msg.stroke);
+          const stroke = cleanStroke(msg.stroke), seen = live.get(who);
+          live.delete(who);
           if (stroke && strokes.length < MAX_STROKES) {
             strokes.push(stroke);
-            drawStroke(stroke);
+            if (seen?.number !== msg.number || seen?.count !== stroke.points.length) drawStroke(stroke);
           }
           return true;
         }

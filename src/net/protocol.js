@@ -5,7 +5,8 @@
 //                kind: 'browser' or 'hub'; can: its abilities (group/capabilities.js); code: a hub's
 //                has: the parts others can ask to use, such as 'camera' (parts/catalogue.js)
 //   chat         { text }
-//   add-stroke   { stroke: { color, points: [{x, y}] } }  canvas coordinates are 400x300
+//   stroke-part            { number, color, points }: what someone has drawn since the last one, while they draw
+//   add-stroke   { stroke: { color, points: [{x, y}] } }  canvas coordinates are 400x540
 //   clear-canvas {}
 //   use, use-…             using the other one's camera and the like (parts/uses.js)
 //   members, signal, bye   how a group forms (group/group.js)

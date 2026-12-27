@@ -1,14 +1,23 @@
-// Text chat over the data channel. Messages are rendered with textContent, never as HTML.
+// Text chat over the data channel. Messages are shown as text, never as HTML; only web addresses can be tapped.
 
+import { el } from './dom.js';
+
+/** The text in parts, with its web addresses as links. */
+function linked(text) {
+  return text.split(/(https?:\/\/[^\s<>"]+)/i).flatMap((part, i) => {
+    if (i % 2 === 0) return part;
+    // What follows it isn't part of it: a full stop, or a bracket that wasn't opened in it.
+    const [end] = /[.,;:!?'\]]*$/.exec(part.includes('(') ? part : part.replace(/\)+(?=[.,;:!?'\]]*$)/, m => '.'.repeat(m.length)));
+    const href = part.slice(0, part.length - end.length);
+    return [el('a', { href, target: '_blank', rel: 'noopener noreferrer', textContent: href }), part.slice(href.length)];
+  });
+}
 const MAX_TEXT = 4000;
 const MAX_MESSAGES = 500;
 
 export function mountChat({ list, form, input, send }) {
   function add(kind, text) {
-    const item = document.createElement('li');
-    item.className = `msg ${kind}`;
-    item.textContent = text;
-    list.append(item);
+    list.append(el('li', { className: `msg ${kind}` }, ...linked(text)));
     while (list.childElementCount > MAX_MESSAGES) list.firstElementChild.remove();
     list.scrollTop = list.scrollHeight;
   }

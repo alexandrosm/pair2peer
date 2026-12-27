@@ -3,7 +3,7 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, launchBrowser, openApp, sleep } from './helpers.mjs';
+import { startServer, launchBrowser, openApp, phone, sleep } from './helpers.mjs';
 
 let server;
 before(async () => { server = await startServer(); });
@@ -31,6 +31,19 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
           assert.equal(checks[0], checks[1]);
           assert.match(await peer(a), /^(\w\w:){31}\w\w$/);
           assert.deepEqual([...a.errors, ...b.errors], []);
+          await close(a, b);
+        }
+      });
+
+      await t.test('once connected, that connection is all each of them has open', async () => {
+        for (let i = 0; i < 5; i++) {
+          const [a, b] = [await open('', { as: phone() }), await open('', { as: phone() })];
+          await accept(b, await code(a));
+          await Promise.all([connected(a), connected(b)]);
+          for (const d of [a, b]) {
+            await d.page.waitForFunction(() => { const open = pcs.filter(pc => pc.signalingState !== 'closed').map(pc => pc.signalingState); return open.join() === 'stable'; }, { timeout: 5000 })
+              .catch(async () => assert.fail(JSON.stringify(await d.page.evaluate(() => pcs.filter(pc => pc.signalingState !== 'closed').map(pc => `${pc.signalingState} ${pc.connectionState}`)))));
+          }
           await close(a, b);
         }
       });

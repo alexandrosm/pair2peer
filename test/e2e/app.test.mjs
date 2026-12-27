@@ -92,9 +92,15 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
     await waitFor(a, text => [...document.querySelectorAll('#messages .theirs')].some(li => li.textContent === text), evil);
     assert.equal(await a.page.evaluate(() => document.querySelector('#messages img')), null);
     assert.equal(await a.page.evaluate(() => window.__owned), undefined);
+
+    // Web addresses can be tapped, and nothing else becomes a link.
+    const message = 'See https://example.org/a?b=1&c=(2), (or http://192.168.1.5:8080/x). Not javascript:alert(1) or ftp://x.y';
+    await b.page.evaluate(text => pair2peer.send(text), message);
+    await waitFor(a, text => document.querySelector('#messages').lastElementChild.textContent === text, message);
+    assert.deepEqual(await a.page.$$eval('#messages li:last-child a', all => all.map(el => `${el.textContent} ${el.rel}`)), ['https://example.org/a?b=1&c=(2) noopener noreferrer', 'http://192.168.1.5:8080/x noopener noreferrer']);
   });
 
-  await t.test('a stroke drawn on one canvas appears on the other', async () => {
+  await t.test('a stroke drawn on one canvas appears on the other, while it is being drawn', async () => {
     await a.page.click('#app-back');
     await waitFor(a, () => !document.querySelector('#home').hidden);
     await a.page.click('#open-draw');
@@ -102,10 +108,18 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
     await a.page.mouse.move(box.x + 40, box.y + 40);
     await a.page.mouse.down();
     for (let i = 1; i <= 10; i++) await a.page.mouse.move(box.x + 40 + i * 15, box.y + 40 + i * 8);
+    // How much is drawn over there, in dark pixels.
+    const dark = d => d.page.evaluate(() => { const c = document.querySelector('#board'), { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height); let n = 0; for (let i = 0; i < data.length; i += 4) if (data[i] < 128) n++; return n; });
+    await sleep(200);
+    const [mine, theirs] = [await dark(a), await dark(b)];
+    assert.ok(mine > 300 && Math.abs(theirs - mine) < 5, `${theirs} of ${mine} before the finger is lifted`);
+    assert.equal(await b.page.evaluate(() => pair2peer.strokeCount), 0);
     await a.page.mouse.up();
     await waitFor(b, () => pair2peer.strokeCount === 1);
+    assert.ok(Math.abs(await dark(b) - mine) < 5, 'and the same after');
     await a.page.click('#clear-canvas');
     await waitFor(b, () => pair2peer.strokeCount === 0);
+    assert.equal(await dark(b), 0);
     await a.page.click('#app-back');
   });
 

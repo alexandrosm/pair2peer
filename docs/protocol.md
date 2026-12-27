@@ -501,7 +501,8 @@ JSON object with a string `type`:
 | `members`, `signal` | | how a group forms (`src/group/group.js`) |
 | `use`, `use-…` | `id`, … | using each other's parts (5.3) |
 | `chat` | `text` | rendered as text, never HTML |
-| `add-stroke` | `stroke: { color: "#rrggbb", points: [{x, y}] }` | canvas coordinates are 400×300 whatever the screen size |
+| `stroke-part` | `number`, `color`, `points` | what someone has drawn since the last one, while they still draw; from 3.18 on |
+| `add-stroke` | `stroke: { color: "#rrggbb", points: [{x, y}] }`, `number` | a whole stroke. The canvas is 400 wide and 540 high whatever the screen size; 300 high before 3.18 |
 | `clear-canvas` | | |
 | `request-state` | | sent on open by the answerer; when two meet again, by whoever has no drawing |
 | `state-sync` | `state: { canvas: { strokes } }` | reply to `request-state` |
@@ -538,16 +539,17 @@ A connected device can use parts of the other one, if whoever holds that one all
 | `use-ok` | `can` | it's running, and what is special about this one |
 | `use-no` | `why` | `refused`, `silent` (nobody answered for a minute), `busy`, `missing`, `blocked` (by the browser) or `failed` |
 | `use-do` | an order | for the part |
-| `use-data` | a reading | from the part. Or `can`, when that changes, or `away: true` while the page there isn't in front |
+| `use-data` | a reading | from the part. Or `can`, when that changes, `asked: true` once someone has the question on screen, or `away: true` while the page there isn't in front |
+| `use-file` | `no`, `of`, `data`; the first one also `about`, `mime` | a piece of a file, both ways: an order or a reading (`about`) that comes with one. 194 kB in base64, up to 200 of them |
 | `use-media` | `sdp` or `ice` | sets up sound and picture, both ways |
 | `use-end` | `why` | it's over, both ways |
 
 | part | orders | readings |
 |---|---|---|
-| `camera` | `turn: true` for the other camera, `light` on or off | the picture; `can: { light, lit }` |
+| `camera` | `turn: true` for the other camera, `light` on or off, `photo: true` | the picture; `can: { light, lit }`; `photo: true` with a file, or `false` if there is none |
 | `microphone` | | the sound |
 | `speaker` | `say` with `lang`, `ring` on or off; sound to play | `said`, `ring`; `howl` when it hears itself |
-| `screen` | `text`, `color`, `picture` (a `data:` address), `clear`; a picture to show | |
+| `screen` | `text`, `color`, a picture as a file, `clear`; a video to show, and `live: true` for it again | |
 | `flashlight` | `on` or off, `sos: true` | `on` or off, as it changes |
 | `vibration` | `buzz`: milliseconds, or a pattern of them | |
 | `motion` | | `turn: [alpha, beta, gamma]`, 30 times a second |
@@ -559,6 +561,9 @@ A connected device can use parts of the other one, if whoever holds that one all
   something else. After three refusals in a row, or ten questions, nobody there is asked about anything by the same
   device until it has been quiet for a minute. Allowing a part lasts until the two disconnect or someone presses *Stop*
   there.
+- **Everything at once.** Whoever is asked can allow all parts together. That device says so for as long as it holds, and
+  *Stop*, for any part or for none, takes it all back. If a browser wants a tap for one of them, as iPhones do for motion,
+  someone is asked for that one after all.
 - **Sound and picture** go over a second WebRTC connection, which the two set up through the first. So the first one
   is never touched, and since it's authenticated the second one is too. Whoever sends makes the offer. Browsers may
   hide addresses behind `.local` names once the camera is off, so each side puts in those it knows from pairing.

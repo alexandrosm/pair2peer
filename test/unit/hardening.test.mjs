@@ -87,7 +87,7 @@ test('mountCanvas unlocks drawing on lostpointercapture without pointerup', () =
     width: 0,
     height: 0,
     getContext: () => ({ scale() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {} }),
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 540 }),
     addEventListener: (t, fn) => listeners.set(t, fn),
     setPointerCapture() {},
   };
@@ -105,7 +105,18 @@ test('mountCanvas unlocks drawing on lostpointercapture without pointerup', () =
   listeners.get('pointerdown')({ pointerId: 2, clientX: 20, clientY: 20, preventDefault() {} });
   listeners.get('pointerup')({ pointerId: 2 });
   assert.equal(board.strokeCount, 2);
-  assert.equal(sent.length, 2);
+  assert.deepEqual(sent.map(m => m.type), ['stroke-part', 'add-stroke', 'stroke-part', 'add-stroke']);
+
+  // Two others draw at the same time, one of them with a version that only sends whole strokes.
+  const part = (number, ...points) => ({ type: 'stroke-part', number, color: '#ef4444', points: points.map(([x, y]) => ({ x, y })) });
+  for (const [who, msg] of [['a', part(1, [1, 1], [2, 2])], ['b', part(1, [9, 9])], ['a', part(1, [3, 3])], ['a', part('?', [3, 3])], ['a', part(1)]]) assert.equal(board.receive(msg, null, who), true);
+  assert.equal(board.strokeCount, 2, 'not before they are done');
+  board.receive({ type: 'add-stroke', number: 1, stroke: { color: '#ef4444', points: [{ x: 1, y: 1 }, { x: 2, y: 2 }, { x: 3, y: 3 }] } }, null, 'a');
+  board.receive({ type: 'add-stroke', stroke: { color: '#ef4444', points: [{ x: 5, y: 999 }] } }, null, 'c');
+  assert.equal(board.strokeCount, 4);
+  let synced;
+  board.receive({ type: 'request-state' }, msg => { synced = msg.state.canvas.strokes; });
+  assert.deepEqual(synced.at(-1).points, [{ x: 5, y: 540 }], 'kept on the board');
 });
 
 test('waitForGathering resolves immediately when the peer connection closes', async () => {

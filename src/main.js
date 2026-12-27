@@ -26,7 +26,7 @@ import { mountChat } from './apps/chat.js';
 import { mountCanvas } from './apps/canvas.js';
 import { mountLauncher } from './apps/launcher.js';
 import { mountLending } from './apps/lending.js';
-import { cleanParts, partsHere } from './parts/catalogue.js';
+import { cleanParts, partsFound, partsHere } from './parts/catalogue.js';
 import { makeDrivers } from './parts/drivers.js';
 import { Uses } from './parts/uses.js';
 import { runSelfTest } from './debug/selftest.js';
@@ -531,7 +531,8 @@ const chat = mountChat({ list: $('messages'), form: $('chat-form'), input: $('ch
 const board = mountCanvas({ canvas: $('board'), palette: $('palette'), clearButton: $('clear-canvas'), send });
 
 // Using each other's camera and so on. Whoever holds the phone is asked first.
-const ourParts = partsHere();
+let ourParts = partsHere();
+partsFound().then(found => { ourParts = found; });
 const lending = mountLending({ bar: $('lending'), sheet: $('lend'), here: deviceName() });
 const uses = new Uses({
   send,
@@ -539,7 +540,7 @@ const uses = new Uses({
   drivers: makeDrivers(ourParts, { reader: qrReader }),
   media: link => ({ iceServers: iceServersFor(settings), addresses: link.session?.addresses ?? [] }),
 });
-uses.addEventListener('change', () => lending.show(uses.lent));
+uses.addEventListener('change', () => lending.show(uses, id => uses.distrust(id)));
 const launcher = mountLauncher({ view: $('view-connected'), uses, together: { chat: $('panel-chat'), draw: $('panel-draw') } });
 
 const connectedTo = () => (group?.size > 1 ? `Connected to ${group.size} devices` : 'Connected');
@@ -673,7 +674,7 @@ function onMessage(link, msg) {
   if (['knock-proof', 'meet'].includes(msg.type)) return;   // about how to connect, and we have
   if (uses.receive(link, msg)) return;
   if (chat.receive(msg, group.size > 1 ? link.name : null)) return launcher.news('chat');
-  if (board.receive(msg, answer => send(answer, link))) return;
+  if (board.receive(msg, answer => send(answer, link), link.id)) return;
   console.log('Ignoring message of type', msg.type);
 }
 

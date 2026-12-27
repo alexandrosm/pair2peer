@@ -42,5 +42,14 @@ export function partsHere(win = globalThis) {
   return Object.keys(PARTS).filter(name => has[name]);
 }
 
+const NEEDS = { videoinput: ['camera', 'scanner', 'flashlight'], audioinput: ['microphone'] };
+
+/** The same without cameras and microphones that aren't there, as on some computers. Browsers tell that much without asking. */
+export async function partsFound(win = globalThis) {
+  const kinds = await Promise.resolve(win.navigator.mediaDevices?.enumerateDevices?.()).then(list => (list ?? []).map(d => d.kind), () => []);
+  const lacks = kinds.length ? Object.keys(NEEDS).filter(kind => !kinds.includes(kind)).flatMap(kind => NEEDS[kind]) : [];
+  return partsHere(win).filter(part => !lacks.includes(part));
+}
+
 /** What to call a device with this name: "this phone's camera", "this computer's camera". */
 export const wordFor = name => (/iPad|tablet/i.test(name) ? 'tablet' : /computer|PC$|^Mac$|Chromebook/.test(name) ? 'computer' : 'phone');

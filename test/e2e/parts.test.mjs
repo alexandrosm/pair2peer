@@ -104,10 +104,18 @@ test('the camera: a live picture, its light, the other camera, a photo', async (
   const before = await b.page.evaluate(() => document.querySelector('.app-camera video').getVideoPlaybackQuality().totalVideoFrames);
   await waitFor(b, n => document.querySelector('.app-camera video').getVideoPlaybackQuality().totalVideoFrames > n + 5, before);
 
-  await b.page.evaluate(() => { HTMLAnchorElement.prototype.click = async function () { window.saved = { name: this.download, size: (await (await fetch(this.href)).blob()).size }; }; });
-  await b.page.click('[aria-label="Take a photo"]');
-  await waitFor(b, () => window.saved?.size > 5000);
-  assert.match(await b.page.evaluate(() => saved.name), /^photo-\d{14}\.jpg$/);
+  // Taken over there, by the camera itself if it can, else from its video before that is squeezed through the air.
+  // (The make-believe camera has photos no larger than its video, but tells them apart by the format.)
+  await b.page.evaluate(() => { HTMLAnchorElement.prototype.click = async function () { const image = await createImageBitmap(await (await fetch(this.href)).blob()); window.saved = `${this.download} ${image.width}x${image.height}`; }; });
+  await a.page.evaluate(() => { const { takePhoto } = ImageCapture.prototype; ImageCapture.prototype.takePhoto = function (how) { did.push(`photo ${JSON.stringify(how)}`); return takePhoto.call(this, how); }; });
+  for (const [kind, before] of [['png', () => {}], ['jpg', () => { ImageCapture.prototype.takePhoto = () => Promise.reject(new DOMException('it would rather not', 'UnknownError')); }]]) {
+    await a.page.evaluate(before);
+    await b.page.waitForSelector('[aria-label="Take a photo"]:not([disabled])');
+    await b.page.click('[aria-label="Take a photo"]');
+    await waitFor(b, () => window.saved);
+    assert.match(await b.page.evaluate(() => { const s = window.saved; window.saved = null; return s; }), new RegExp(`^photo-\\d{14}\\.${kind} 1280x720$`));
+  }
+  assert.equal((await did(a)).at(-1), 'photo {"imageWidth":1920,"imageHeight":1080}', 'as large as that camera can');
 
   await home(b);
   await waitFor(a, () => !pair2peer.lending.length && document.querySelector('#lending').hidden);
@@ -216,7 +224,7 @@ test('the screen: words, a colour and a picture, until whoever holds it stops th
   assert.ok(photo.length > 1e6);
   fs.writeFileSync(path.join(dir, 'photo.jpg'), Buffer.from(photo, 'base64'));
   await (await b.page.$('.app input[type=file]')).uploadFile(path.join(dir, 'photo.jpg'));
-  await waitFor(a, () => document.querySelector('.cover img').naturalWidth > 500 && !document.querySelector('.cover img').hidden, null, 20000);
+  await waitFor(a, () => document.querySelector('.cover img').naturalWidth === 2560 && !document.querySelector('.cover img').hidden, null, 20000);
 
   await a.page.click('.cover button');
   await waitFor(b, () => /They stopped it on the Pixel 9/.test(document.querySelector('.asking')?.textContent));
@@ -347,6 +355,66 @@ test('no is an answer, and after three of them nobody is asked for a while', asy
   await start(a, 'vibration');
   await a.page.waitForSelector('.app-vibration');
   assert.equal(await b.page.$('#lend[open]'), null);
+  await leave(a, b);
+});
+
+test('everything at once, for as long as nobody presses Stop', async () => {
+  const [a, b] = await pair();
+  await start(b, 'vibration');
+  await a.page.waitForSelector('#lend[open]');
+  assert.equal(await a.page.$eval('#lend-all', el => el.checked), false);
+  await a.page.click('#lend-all');
+  await a.allow();
+  await b.page.waitForSelector('.app-vibration');
+  for (const part of ['camera', 'speaker', 'motion', 'location']) {
+    await home(b);
+    await waitFor(a, () => /The Samsung phone may use everything here/.test(document.querySelector('#lending').textContent));
+    await start(b, part);
+    await b.page.waitForSelector(`.app-${part}`);
+    assert.equal(await a.page.$('#lend[open]'), null, `${part} without asking`);
+  }
+  // Only this way round.
+  await start(a, 'vibration');
+  await b.page.waitForSelector('#lend[open]');
+  await b.page.click('#lend-no');
+
+  await home(b);
+  await a.page.click('#lending button');
+  await waitFor(a, () => document.querySelector('#lending').hidden);
+  await start(b, 'camera');
+  await a.page.waitForSelector('#lend[open]');
+  assert.equal(await a.page.$eval('#lend-all', el => el.checked), false, 'and it has to be chosen again');
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await leave(a, b);
+});
+
+test('an iPhone wants a tap for its motion sensors, so someone is asked even if everything is allowed', async () => {
+  const iphone = async page => {
+    await phone({ nfc: false })(page);
+    await page.evaluateOnNewDocument(() => {
+      let inTap = false, granted = false;
+      addEventListener('click', () => { inTap = true; setTimeout(() => { inTap = false; }); }, true);
+      DeviceOrientationEvent.requestPermission = async () => {
+        if (!granted && !inTap) throw new DOMException('Requesting device orientation access requires a user gesture to prompt', 'NotAllowedError');
+        granted = true;
+        return 'granted';
+      };
+    });
+  };
+  const [a, b] = await pair(iphone);
+  await start(b, 'vibration');
+  await a.page.waitForSelector('#lend[open]');
+  await a.page.click('#lend-all');
+  await a.allow();
+  await b.page.waitForSelector('.app-vibration');
+  await home(b);
+  await start(b, 'motion');
+  await a.allow();
+  await b.page.waitForSelector('.app-motion');
+  await home(b);
+  await start(b, 'motion');
+  await b.page.waitForSelector('.app-motion');
+  assert.equal(await a.page.$('#lend[open]'), null, 'once');
   await leave(a, b);
 });
 

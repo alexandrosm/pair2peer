@@ -4,7 +4,11 @@
 let context = null;
 
 export function wakeSound() {
-  context ??= new (globalThis.AudioContext ?? globalThis.webkitAudioContext)();
+  if (!context) {
+    context = new (globalThis.AudioContext ?? globalThis.webkitAudioContext)();
+    // A call, or another app, silences it on iPhones until someone asks for it again.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) wakeSound(); });
+  }
   if (context.state !== 'running') context.resume().catch(() => {});
   return context;
 }
