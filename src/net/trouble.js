@@ -28,19 +28,20 @@ export function traffic(stats) {
  *   mobile     this phone sends everything over mobile data
  *   theirs     the other phone answers, but its browser doesn't: it's kept off the network there
  *   apart      same network, but nothing gets through: guest Wi-Fi, a VPN, or if `there` is null, any of these
+ *   hidden     their code has no address in it, so only they can call, and nothing came
  *   unknown    something got through, or we can't tell
  */
 export function diagnose({ ours, theirs, seen, permission, kept = null, device = null, via = null, there = null }) {
   const [a, b] = [ours, theirs].map(list => list.filter(isV4));
   const shared = a.some(x => b.some(y => network(x) === network(y)));
   const through = !!seen && seen.answered + seen.heard > 0;
-  const silent = !!seen && !through;
-  const kind = kept && silent ? 'android' : permission === 'denied' || (permission === 'prompt' && silent && seen.counted && seen.sent === 0) ? 'blocked'
+  const hidden = !theirs.some(isV4), silent = !through && (!!seen || hidden);   // where there's nobody to call, nothing is counted
+  const kind = kept && silent ? 'android' : permission === 'denied' || (permission === 'prompt' && silent && seen?.counted && seen.sent === 0) ? 'blocked'
     : through ? 'unknown'
       : a.length && b.length && !shared ? 'networks'
         : !silent ? 'unknown'
           : via === 'cellular' ? 'mobile'
-            : there ? 'theirs'
+            : hidden ? 'hidden' : there ? 'theirs'
               : needsNearbyDevices(device) && kept === null ? 'android' : 'apart';
   return { kind, ours, theirs, seen, permission, kept, device, via, there };
 }

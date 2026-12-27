@@ -25,7 +25,7 @@
 //   knock  {}                someone we don't know has scanned our offer: scan their reply
 //   open   { channel, pc, early }   the data channel is open; early: messages that already arrived
 //   slow   {}                a reply was applied a while ago and there is still no connection
-//   silence { code }  we have sent our reply to this code by knocking, and nobody there reacts
+//   silence { code }  we have answered this code, and nobody there reacts
 //   retry  { reason, failures }  an attempt failed before connecting; our offer is on screen again
 //   closed { reason }        an established connection ended
 
@@ -35,12 +35,13 @@ import { HUB_UFRAG, whisper } from './whisper.js';
 import { aboutDevice, answers, diagnose, keptOff, localNetworkPermission, near, sendsVia, traffic } from '../net/trouble.js';
 import { Meeting, placeFrom, portRange, portsOf, waitingCreds } from './meet.js';
 import { counted } from './room.js';
-import { DOORS, Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, deskId, deskOf, expectsNames, fits, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
+import { DOORS, ENOUGH, Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, deskId, deskOf, expectsNames, fits, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
 import { Reception, Roller } from './names.js';
 
 const GATHER_TIMEOUT_MS = 2500;
 const GATHERED_MS = 300;         // no more addresses for this long: Safari takes 3 s to say it has them all
-const SOCKETS_MS = 3000;         // show our reply without waiting any longer for sockets
+const SOCKETS_MS = 3000;         // give up on knocking if the sockets aren't open by then
+const LATE_MS = 8000;            // how much longer to wait for an address if there is none yet
 const CALL_AFTER_MS = 300;       // when to connect to a Firefox that has heard our knocks
 const SLOW_AFTER_MS = 12000;
 const STALL_MS = 10000;          // the network path works but the encrypted channel doesn't open
@@ -515,10 +516,19 @@ export class PairingSession extends EventTarget {
     if (sameBytes(bytes, this.#reply?.to) && !this.#reply.failed) return { result: 'duplicate' };
     // Firefox hears only those who go by the name it expects. If we can't, ask for the second scan now.
     const byName = this.#rolls && deskOf(info).length > 0;
-    const knocks = this.#canKnockAt(info) && !(this.#faceToFace() && goesQuiet()) && (byName || fits(info) || await this.#agreeable());
+    let knocks = this.#canKnockAt(info) && !(this.#faceToFace() && goesQuiet()) && (byName || fits(info) || await this.#agreeable());
     if (knocks && opensLate()) {
-      await Promise.race([this.#prepareKnocker(), new Promise(r => setTimeout(r, SOCKETS_MS))]);
+      await Promise.race([this.#prepareKnocker(), sleep(SOCKETS_MS)]);
       if (this.#link || this.#closed) return { result: 'ignored' };
+      const ready = this.#knocker?.ready ?? 0;
+      if (ready < ENOUGH) {
+        // An iPhone may open them one after the other. The connection for our reply would have to queue up behind them,
+        // and a reply that says nothing of where we are is of no use to anyone.
+        console.log(`Only ${ready} of ${this.#knocker?.size ?? 0} sockets were ready in time, so there's no knocking`);
+        knocks = false;
+        this.#knocker?.close();
+        this.#knocker = null;
+      }
     }
     this.#stopMeeting();
     this.#drop(this.#reply);
@@ -547,6 +557,7 @@ export class PairingSession extends EventTarget {
         if (doors.length) reply.knocking = this.#knock(reply, info);   // it doesn't matter there where we are ourselves
       }
       await until(waitForGathering(pc));
+      if (opensLate() && !parseSDP(pc.localDescription.sdp).cands.length) await until(waitForGathering(pc, LATE_MS));
       if (wait && !parseSDP(pc.localDescription.sdp).cands.some(c => /^[\d.]+$/.test(c.addr))) call();
       if (reply.hub) whisper(info, pc.localDescription.sdp).catch(err => console.warn('Whispering failed:', err));   // it names our ports
       if (this.#link) return { result: 'answered' };   // a device that knows us was that quick
@@ -563,6 +574,7 @@ export class PairingSession extends EventTarget {
       await Promise.race([reply.knocking ?? this.#knock(reply, info), sleep(DRAW_AFTER_MS)]);
     }
     if (reply === this.#reply) this.#show();
+    if (!knocks && opensLate()) setTimeout(() => { if (reply === this.#reply && !this.#link) this.#emit('silence', { code: bytes }); }, NOTE_AFTER_MS);
     return { result: 'answered' };
   }
 

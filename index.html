@@ -78,7 +78,7 @@
 
     <section id="view-report" class="view" hidden aria-label="Browser report">
       <h2>Test this phone</h2>
-      <p class="fine">Checks what this browser can do and adds what happened when you tried to pair. If another phone is connected, its report comes along once someone allows it there. If none is, run this on both. Nothing is sent anywhere else unless you share it. It includes the phones' addresses on your Wi-Fi.</p>
+      <p class="fine">Checks what this browser can do and adds what happened when you tried to pair. If another phone is connected, its report comes along once someone allows it there. If they can't connect, tap “Show as codes” on that one, and point this one's camera at it. Nothing is sent anywhere else unless you share it. It includes the phones' addresses on your Wi-Fi.</p>
       <p id="report-status" class="status" role="status" aria-live="polite" data-tone="info">Starting…</p>
       <progress id="report-progress" max="1" value="0" aria-label="Test progress"></progress>
       <p id="report-wait" class="fine" hidden></p>
@@ -86,6 +86,8 @@
       <div class="row wrap">
         <button id="report-copy" type="button">Copy report</button>
         <button id="report-share" type="button" class="secondary" hidden>Share</button>
+        <button id="report-show" type="button" class="secondary">Show as codes</button>
+        <button id="report-read" type="button" class="secondary">Read another phone's</button>
         <button id="report-again" type="button" class="secondary" disabled>Run again</button>
         <button id="report-back" type="button" class="secondary">Back</button>
       </div>
@@ -221,6 +223,13 @@
     </details>
 
     <button id="version" type="button" class="fine version" title="Show or hide the debug tools"></button>
+  </dialog>
+
+  <!-- This phone's report, for the other one's camera. -->
+  <dialog id="report-codes" class="codes" aria-labelledby="report-codes-title">
+    <form method="dialog" class="sheet-head"><h2 id="report-codes-title">Point the other phone's camera here</h2><button class="secondary">Done</button></form>
+    <canvas id="report-code"></canvas>
+    <p>Have pair2peer open there. Its camera reads these codes one after the other, <span id="report-codes-of"></span> in all, and adds this report to its own.</p>
   </dialog>
 
   <!-- Both codes were scanned and it still didn't connect: another scan won't help, this might. -->

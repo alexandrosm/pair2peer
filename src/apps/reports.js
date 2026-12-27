@@ -12,6 +12,9 @@ const WHY = {
   gone: 'the connection is gone.',
 };
 
+/** Another phone's report, to go below ours. */
+export const reportOf = (name, text) => `\n\n\n========== ${name} ==========\n\n${text}`;
+
 /**
  * `links()`: the devices we're connected to. `list`: an element for how far each of them is. `onChange()`: there's
  * something new in `text`, what to put below our own report, or in `waiting`, how many are still at it.
@@ -60,7 +63,7 @@ export function askForReports({ uses, links, list, onChange }) {
   return {
     get count() { return all.length; },
     get waiting() { return all.filter(one => one.waiting).length; },
-    get text() { return all.map(one => `\n\n\n========== ${one.name} ==========\n\n${one.text ?? `No report: ${one.say}`}`).join(''); },
+    get text() { return all.map(one => reportOf(one.name, one.text ?? `No report: ${one.say}`)).join(''); },
     stop() {
       over = true;
       for (const { use } of all) use?.end();

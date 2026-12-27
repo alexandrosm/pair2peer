@@ -3,7 +3,8 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer, launchBrowser, openApp, phone, sleep } from './helpers.mjs';
+import { startServer, launchBrowser, openApp, phone, slowIphone, sleep } from './helpers.mjs';
+import { decode } from '../../src/codec/sdp-codec-v3.js';
 
 let server;
 before(async () => { server = await startServer(); });
@@ -152,4 +153,23 @@ test('“Both phones must scan” is a setting, off by default and kept', async 
     await accept(a, await code(b));
     await Promise.all([connected(a), connected(b)]);
   } finally { await browser.close(); }
+});
+
+test('an iPhone that is slow to open sockets doesn\'t knock, and its code says where it is', async () => {
+  const browser = await launchBrowser();
+  try {
+    const a = await openApp(browser, server.url), said = [];
+    const context = await browser.createBrowserContext(), page = await context.newPage();
+    await slowIphone(page);
+    page.on('console', m => said.push(m.text()));
+    await page.goto(await a.page.evaluate(() => pair2peer.link), { waitUntil: 'load' });
+    await page.waitForFunction(() => window.pair2peer?.phase === 'answered' || window.pair2peer?.connected, { timeout: 25000 });
+    assert.ok(said.some(text => /no knocking/.test(text)), said.join('\n'));
+    const code = await page.evaluate(() => Array.from(pair2peer.code));
+    assert.ok(decode(Uint8Array.from(code)).cands.length > 0);
+    await accept(a, code);
+    await Promise.all([connected(a), page.waitForFunction(() => pair2peer.connected, { timeout: 8000 })]);
+  } finally {
+    await browser.close();
+  }
 });
