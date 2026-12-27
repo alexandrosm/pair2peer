@@ -10,6 +10,7 @@ import { decode, encodeSDP, parseSDP, toSDP } from '../codec/sdp-codec-v3.js';
 import { qrPixels } from '../qr/render.js';
 import { qrReader } from '../qr/wasm.js';
 import { sameBytes } from '../pairing/bytes.js';
+import { counted } from '../pairing/room.js';
 import { waitForGathering, setLocalDerived, expectedReply } from '../pairing/session.js';
 import { collectDiagnostics } from '../net/diagnostics.js';
 
@@ -23,8 +24,8 @@ export async function runSelfTest({ iceServers = [], timeoutMs = 10000 } = {}) {
   const results = [];
   let step = 'Offer code';
   const pass = detail => { results.push({ name: step, ok: true, detail }); };
-  const a = new RTCPeerConnection({ iceServers });
-  const b = new RTCPeerConnection({ iceServers });
+  const a = counted(new RTCPeerConnection({ iceServers }));
+  const b = counted(new RTCPeerConnection({ iceServers }));
   try {
     const channel = a.createDataChannel('selftest');
     await a.setLocalDescription(await a.createOffer());
@@ -72,8 +73,8 @@ async function recognitionChecks({ timeoutMs }) {
   const out = [];
   const names = ['Recognising: rewritten ICE credentials', 'Recognising: noticing a connection', 'Recognising: connection without scanning the reply'];
   const add = (ok, detail) => out.push({ name: names[out.length], ok, detail, optional: true });
-  const offerer = new RTCPeerConnection();
-  const answerer = new RTCPeerConnection();
+  const offerer = counted(new RTCPeerConnection());
+  const answerer = counted(new RTCPeerConnection());
   try {
     const channel = offerer.createDataChannel('recognise');
     channel.onopen = () => channel.send('ping');

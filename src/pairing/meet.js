@@ -17,6 +17,7 @@
 
 import { parseSDP, toSDP, withIceCreds } from '../codec/sdp-codec-v3.js';
 import { compareBytes } from './bytes.js';
+import { counted, roomFor } from './room.js';
 
 /** Every socket that may have to knock goes by this name, because Firefox hears no others (knock.js). */
 export const SOCKET_UFRAG = 'knck';
@@ -100,38 +101,6 @@ export function placeOf(theirs, ours) {
  * 2,000 times isn't polite.
  */
 export const placeFrom = (places, ours) => places?.find(p => ours.includes(p.from)) ?? null;
-
-// ---------- room for many connections ----------
-
-// Chrome lets a page have 500, and one that is closed counts until the memory is tidied up, which can
-// take minutes. So keep count. When it gets tight, drop something big: that makes it tidy up.
-const MOST = 350;             // leaves plenty for everything that isn't one of dozens
-const BIG = 64 * 2 ** 20;     // never written to, so it takes no memory
-let remaining = 0;
-const collected = new FinalizationRegistry(() => { remaining--; });
-
-/** Count `pc`, for as long as Chrome does. */
-export function counted(pc) {
-  remaining++;
-  collected.register(pc);
-  return pc;
-}
-
-/** Closing hundreds takes a while, so other things come first. */
-export async function closeAll(pcs) {
-  for (const pc of pcs) {
-    pc?.close();
-    await new Promise(r => setTimeout(r));
-  }
-}
-
-/** Resolves to whether there's room for `count` more, after making some if need be. */
-export async function roomFor(count, most = MOST) {
-  if (remaining + count <= most || !/Chrom(e|ium)\//.test(navigator.userAgent)) return true;
-  try { if (!new ArrayBuffer(BIG).byteLength) return false; } catch { /* then wait and see */ }
-  for (let i = 0; i < 20 && remaining + count > most; i++) await new Promise(r => setTimeout(r, 50));
-  return remaining + count <= most;
-}
 
 // ---------- connections that wait or call ----------
 

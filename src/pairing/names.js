@@ -30,7 +30,7 @@ import { AT_HOME } from '../net/trouble.js';
 import { sameBytes } from './bytes.js';
 import { chooseCalls } from './calls.js';
 import { DOORS, KNOCKER, KnockReader, addressToward, addressesOf, agreedCreds, callersOf, deskOf, encodeKnock, iceOf, inParts, isUp, portToward, theirAnswer, vector, withCheck, xorInto } from './knock.js';
-import { closeAll, counted, roomFor } from './meet.js';
+import { closeAll, counted, roomFor } from './room.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -109,7 +109,7 @@ export class Reception {
     this.#reader = new KnockReader(this.#creds.pwd, DOORS);
     this.#config = { bundlePolicy: 'max-compat', certificates: [await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' })] };
     this.#desk = await Promise.all(Array.from({ length: DOORS }, async () => {
-      const pc = new RTCPeerConnection(this.#config);
+      const pc = counted(new RTCPeerConnection(this.#config));
       pc.createDataChannel('desk');
       await this.#offer(pc);
       await gathered(pc);
@@ -142,7 +142,7 @@ export class Reception {
 
   // Resolves to the number of sockets they take.
   async #openDoors(gathered, lasting) {
-    const pc = new RTCPeerConnection(this.#config);
+    const pc = counted(new RTCPeerConnection(this.#config));
     await pc.setRemoteDescription(nobodysOffer(TOGETHER));
     silence(pc.getTransceivers());
     await pc.setLocalDescription(await pc.createAnswer());

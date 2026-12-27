@@ -9,6 +9,7 @@ import { loadSettings, saveSettings, iceServersFor } from './settings.js';
 import { EXPERIMENTS, loadFlags, saveFlags, describeFlags } from './flags.js';
 import { PairingSession } from './pairing/session.js';
 import { placeOf } from './pairing/meet.js';
+import { roomToPair, tidyUp } from './pairing/room.js';
 import { Identity, deviceName, nameOfModel, canDerive } from './pairing/identity.js';
 import { Group, MAX_MEMBERS, cleanName, codeOf, toHex } from './group/group.js';
 import { EVERYONE, believe } from './group/capabilities.js';
@@ -239,7 +240,8 @@ function drawCode(bytes, kind) {
 
 let generation = 0;   // a newer startPairing() call supersedes an older one still in progress
 
-async function startPairing(note = '', { tone = 'warn' } = {}) {
+// `tries`: how often in a row it hasn't even started.
+async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
   const gen = ++generation;
   const offer = linkCode;
   session?.close();
@@ -253,6 +255,7 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
 
   if (useCamera) await startCamera();
   known = await identity;
+  await roomToPair();
   if (gen !== generation) return;
   knocked = false;
   const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), friends, knock: !settings.bothScan, scanning: useCamera, faceToFace, names: flags.has('names') });
@@ -304,7 +307,10 @@ async function startPairing(note = '', { tone = 'warn' } = {}) {
     }
   } catch (err) {
     console.error('Failed to start pairing:', err);
-    if (gen === generation) setStatus(`Couldn't prepare a pairing code (${err?.message || err}).`, 'error');
+    if (gen !== generation) return;
+    setStatus(`Couldn't prepare a pairing code (${err?.message || err}).`, 'error');
+    // Chrome may still be counting connections that are long gone.
+    if (tidyUp() && tries < 5) setTimeout(() => { if (gen === generation) { linkCode ??= offer; startPairing(note, { tone, tries: tries + 1 }); } }, 500 * (tries + 1));
     return;
   } finally {
     if (offer === linkCode) linkCode = null;

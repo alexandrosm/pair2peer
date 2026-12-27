@@ -2,6 +2,8 @@
 // this works it out from what it does tell: whether it sent anything, whether anything came back, and
 // which networks the two are on.
 
+import { counted } from '../pairing/room.js';
+
 const isV4 = address => /^\d+(\.\d+){3}$/.test(address);
 const network = address => address.split('.').slice(0, 3).join('.');
 /** Addresses that home networks use. */
@@ -93,7 +95,7 @@ const AT_ONCE_MS = 1200, SOON_MS = 500;
 // anyone being asked or shown anything. Resolves to what it says about it, soon if there's nothing more to come.
 async function contact(urls, only, ms = AT_ONCE_MS) {
   const since = performance.now(), failed = new Map();
-  const pc = new RTCPeerConnection({ iceServers: urls.map(url => ({ urls: url, username: 'nobody', credential: 'nobody' })), iceTransportPolicy: only });
+  const pc = counted(new RTCPeerConnection({ iceServers: urls.map(url => ({ urls: url, username: 'nobody', credential: 'nobody' })), iceTransportPolicy: only }));
   try {
     await new Promise((resolve, reject) => {
       setTimeout(resolve, ms);

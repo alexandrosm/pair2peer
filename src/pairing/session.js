@@ -34,6 +34,7 @@ import { compareBytes, sameBytes } from './bytes.js';
 import { HUB_UFRAG, whisper } from './whisper.js';
 import { aboutDevice, answers, diagnose, keptOff, localNetworkPermission, near, sendsVia, traffic } from '../net/trouble.js';
 import { Meeting, placeFrom, portRange, portsOf, waitingCreds } from './meet.js';
+import { counted } from './room.js';
 import { DOORS, Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, deskId, deskOf, expectsNames, fits, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
 import { Reception, Roller } from './names.js';
 
@@ -295,7 +296,7 @@ export class PairingSession extends EventTarget {
   #newPc() {
     const config = { iceServers: this.#iceServers };
     if (this.#certificate) config.certificates = [this.#certificate];
-    const pc = new RTCPeerConnection(config);
+    const pc = counted(new RTCPeerConnection(config));
     this.#follow(pc);
     return pc;
   }
@@ -647,7 +648,7 @@ export class PairingSession extends EventTarget {
   }
 
   async #tryChoosing() {
-    const pc = new RTCPeerConnection();
+    const pc = counted(new RTCPeerConnection());
     try {
       pc.createDataChannel('x');
       return await setLocalDerived(pc, await pc.createOffer());

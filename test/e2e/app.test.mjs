@@ -304,6 +304,19 @@ test('the test is in the app: from Settings, with what happened before it, and b
   await a.context.close();
 });
 
+test('pairing starts although Chrome still counts hundreds of connections that are gone', async () => {
+  const a = await openApp(browser, server.url);
+  await a.page.click('#open-settings');
+  await a.page.click('#open-report');
+  // As many as a page may have, and not by way of the app, so it can't know.
+  const left = await a.page.evaluate(() => { let n = 0; try { for (; n < 600; n++) new RTCPeerConnection().close(); } catch { /* that's all of them */ } return n; });
+  assert.ok(left < 600, 'Chrome still has a limit');
+  await a.page.click('#report-back');
+  await a.page.waitForFunction(() => pair2peer.code?.length > 0, { timeout: 15000 });
+  assert.equal(await a.page.$eval('#qr-card', el => el.dataset.state), 'ready');
+  await a.context.close();
+});
+
 test('the report can be copied while a check hangs, and no check hangs for ever; the log survives a reload', async () => {
   const context = await browser.createBrowserContext();
   await context.overridePermissions(new URL(server.url).origin, ['clipboard-read', 'clipboard-write', 'camera']);

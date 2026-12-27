@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { callingCreds, openSocket, placeFrom, placeOf, portRange, roomFor, somePorts, waitingCreds } from '../../src/pairing/meet.js';
+import { callingCreds, openSocket, placeFrom, placeOf, portRange, somePorts, waitingCreds } from '../../src/pairing/meet.js';
+import { roomFor } from '../../src/pairing/room.js';
 
 const rnd = n => new Uint8Array(randomBytes(n));
 

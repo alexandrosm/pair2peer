@@ -15,6 +15,8 @@
 // The app's search must accept the hub only when DTLS verifies its fingerprint, and keep searching
 // otherwise: the ICE password follows from a public fingerprint.
 
+import { counted } from '../pairing/room.js';
+
 // The identity of the rediscovery lab's stand-in hub (lab/rediscovery/stand-in-hub.mjs), so the
 // browser report can search for it. Its ICE credentials are deriveCreds(LAB_HUB_FINGERPRINT).
 export const LAB_HUB_FINGERPRINT = Uint8Array.from({ length: 32 }, (_, i) => (i * 37 + 11) & 0xff);
@@ -68,7 +70,7 @@ export async function findHub({ addresses, port, hub, connections = 32, firstOnI
     const timer = setTimeout(() => resolve(null), timeoutMs);
     for (const group of groups) {
       if (!group.length) continue;
-      const pc = new RTCPeerConnection();
+      const pc = counted(new RTCPeerConnection());
       pcs.push(pc);
       pc.createDataChannel('find-hub');
       pc.addEventListener('iceconnectionstatechange', () => {

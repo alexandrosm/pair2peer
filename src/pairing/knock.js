@@ -28,7 +28,8 @@ import { bytesToFp, parseSDP, withIceCreds } from '../codec/sdp-codec-v3.js';
 import { AT_HOME } from '../net/trouble.js';
 import { sameBytes } from './bytes.js';
 import { chooseCalls } from './calls.js';
-import { SOCKET_UFRAG, breathe, closeAll, openSocket, portsOf, roomFor } from './meet.js';
+import { SOCKET_UFRAG, breathe, openSocket, portsOf } from './meet.js';
+import { closeAll, counted, roomFor } from './room.js';
 
 const FP = 20;
 const CREDS = 21;
@@ -336,7 +337,7 @@ export class Knocker {
   async #openMany(count) {
     this.#count += count;
     const codecs = globalThis.RTCRtpReceiver?.getCapabilities?.('audio')?.codecs.filter(c => /pcmu/i.test(c.mimeType)).slice(0, 1);
-    const pc = new RTCPeerConnection({ bundlePolicy: 'max-compat', ...this.#config });
+    const pc = counted(new RTCPeerConnection({ bundlePolicy: 'max-compat', ...this.#config }));
     this.#shared.push(pc);
     for (let i = 0; i < count; i++) {
       const transceiver = pc.addTransceiver('audio', { direction: 'inactive' });
@@ -441,8 +442,8 @@ export const callersOf = async pc => [...(await pc.getStats()).values()].filter(
  * argument.
  */
 export class Door {
-  #door = new RTCPeerConnection();
-  #companion = new RTCPeerConnection();
+  #door = counted(new RTCPeerConnection());
+  #companion = counted(new RTCPeerConnection());
   #own = new Set();
 
   async open(offer, gathered) {
@@ -541,7 +542,7 @@ export async function ownSha1(certificate) {
 }
 
 async function showAndLook(certificate) {
-  const [a, b] = [0, 1].map(() => new RTCPeerConnection({ certificates: [certificate] }));
+  const [a, b] = [0, 1].map(() => counted(new RTCPeerConnection({ certificates: [certificate] })));
   try {
     a.onicecandidate = e => e.candidate && b.addIceCandidate(e.candidate).catch(() => {});
     b.onicecandidate = e => e.candidate && a.addIceCandidate(e.candidate).catch(() => {});
