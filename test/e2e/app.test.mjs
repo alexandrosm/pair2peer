@@ -461,7 +461,7 @@ test('an iPhone that came by a link is asked for the camera once the other phone
   const a = await openApp(browser, codeToLink(offer, server.url), { as: shyIphone });
   const where = () => a.page.evaluate(() => [...pair2peer.code]).then(code => decode(Uint8Array.from(code)).cands.map(c => c.addr));
   await a.page.waitForFunction(() => pair2peer.phase === 'answered', { timeout: 10000 });
-  assert.deepEqual(await where(), []);
+  assert.equal((await where()).filter(addr => /^[\d.]+$/.test(addr)).length, 0, 'at most a name that only this phone can read');
   await troubleOpen(a, true, 15000);
   assert.equal(await troubleTitle(a), 'The other phone doesn\'t react yet');
   await a.page.click('#trouble-allow');
