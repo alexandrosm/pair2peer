@@ -24,6 +24,7 @@ const LINES = {
   hub: '<rect x="3" y="4.5" width="18" height="6" rx="1.8"/><rect x="3" y="13.5" width="18" height="6" rx="1.8"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/>',
   group: '<circle cx="8.5" cy="8" r="3.2"/><path d="M2.5 19.5c0-3.4 2.6-5.6 6-5.6s6 2.2 6 5.6M15.5 5.2a3.2 3.2 0 0 1 0 5.7M17.3 14.3c2.5.6 4.2 2.6 4.2 5.2"/>',
   games: '<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8.2 8.2h.01M15.8 15.8h.01M12 12h.01M15.8 8.2h.01M8.2 15.8h.01" stroke-width="2.6"/>',
+  distance: '<path d="M3 12h18M3 12l3.5-3.5M3 12l3.5 3.5M21 12l-3.5-3.5M21 12l-3.5 3.5"/><path d="M12 8V5M12 19v-3"/>',
   dice: '<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8.2 8.2h.01M15.8 15.8h.01M12 12h.01" stroke-width="2.6"/>',
   four: '<circle cx="7.5" cy="7.5" r="3.4" fill="currentColor"/><circle cx="16.5" cy="7.5" r="3.4"/><circle cx="7.5" cy="16.5" r="3.4"/><circle cx="16.5" cy="16.5" r="3.4" fill="currentColor"/>',
   ships: '<path d="M4 15.5h16l-2.2 4.2H6.2zM12 15.5v-11l5.5 7.5H12M9 7v5H6.5z"/>',

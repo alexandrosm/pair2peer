@@ -11,10 +11,11 @@
 
 import { draw } from './canvas.js';
 import { chat } from './chat.js';
+import { distance } from './distance.js';
 import { games } from './games.js';
 import { parts } from './peripherals.js';
 
-export const APPS = Object.freeze({ parts, chat, draw, games });
+export const APPS = Object.freeze({ parts, chat, draw, games, distance });
 
 /** The apps to believe a device has, from the list it sent. Before 4.0 there was no list, and these. */
 export const cleanApps = list => (Array.isArray(list) ? Object.keys(APPS).filter(name => list.includes(name)) : ['parts', 'chat', 'draw']);
