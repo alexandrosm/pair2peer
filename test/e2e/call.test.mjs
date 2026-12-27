@@ -3,7 +3,7 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { enter, hears, launchBrowser, leaveRoom, openApp, phone, startServer } from './helpers.mjs';
+import { BROWSERS, enter, hears, launchBrowser, leaveRoom, openApp, phone, startServer } from './helpers.mjs';
 
 let server, browser;
 before(async () => { server = await startServer(); browser = await launchBrowser(); });
@@ -189,6 +189,26 @@ test('not now, missed, voice only, and no microphone', async () => {
   await waitFor(a, () => document.querySelector('.call .notice:not([hidden])')?.textContent.startsWith('The browser doesn\'t let this page use the microphone'));
   assert.equal(await b.page.$('#ringing[open]'), null, 'nobody was called');
   assert.deepEqual([...a.errors, ...b.errors], []);
+  await leave(a, b);
+});
+
+test('an iPhone rings, too, although nobody has tapped anything for that', async () => {
+  const iphone = async page => {
+    await BROWSERS.iphone(page);
+    await page.evaluateOnNewDocument(() => {
+      Object.defineProperty(navigator, 'audioSession', { value: { type: 'auto' } });
+      window.AudioContext = class extends AudioContext { constructor(...args) { super(...args); window.sound = this; window.inTap = navigator.userActivation.isActive; } };
+    });
+  };
+  const a = await open('Pixel 9'), b = await openApp(browser, server.url, { as: iphone, viewport: { width: 390, height: 780, isMobile: true, hasTouch: true } });
+  assert.equal(await b.page.evaluate(() => !!window.sound), false);
+  await connect(a, b);
+  for (const d of [a, b]) await knows(d, 1);
+  await b.page.click('#open-settings');
+  await b.page.keyboard.press('Escape');
+  assert.deepEqual(await b.page.evaluate(() => [sound.state, inTap]), ['running', true]);
+  await call(a);
+  await b.page.waitForSelector('#ringing[open]');
   await leave(a, b);
 });
 
