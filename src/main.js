@@ -7,6 +7,7 @@ import { VERSION, COMMIT, BUILD_DATE, DEV } from './build-info.js';
 import { loadSettings, saveSettings } from './settings.js';
 import { EXPERIMENTS, loadFlags, saveFlags, describeFlags } from './flags.js';
 import { answerTabs, handOver, openElsewhere } from './pairing/hand-over.js';
+import { HUB_UFRAG } from './pairing/whisper.js';
 import { PairingSession, canChoose } from './pairing/session.js';
 import { placeOf } from './pairing/meet.js';
 import { roomToPair, tidyUp } from './pairing/room.js';
@@ -81,6 +82,7 @@ function takeLinkCode() {
 }
 let linkCode = testMode ? null : takeLinkCode();
 const isReply = code => { try { return decode(code).type === 'answer'; } catch { return false; } };
+const isHubs = code => { try { return decode(code).ufrag === HUB_UFRAG; } catch { return false; } };
 
 // Someone who came in through a link needs no camera: they show one code and the other phone scans
 // it. The camera is asked for only if they want it, or if that attempt fails.
@@ -508,9 +510,9 @@ async function passOn(reply) {
 }
 
 // Someone has tapped a link again, to get back here, say. No need to wait for the answer: it takes a moment if there is one,
-// and until then nothing is lost.
+// and until then nothing is lost. (A hub's code is scanned time and again, and always works.)
 async function askTabs(code) {
-  if (!await openElsewhere(code) || connected()) return;
+  if (isHubs(code) || !await openElsewhere(code) || connected()) return;
   stopPairing();
   linkCode = null;
   leaveIt('It\'s open already', 'You opened this link before, and it goes on in that tab.');
