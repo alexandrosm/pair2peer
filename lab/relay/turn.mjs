@@ -86,9 +86,10 @@ const MOST_CHANNELS = 4, OPEN_NET = '2001:db8:0:1:2:3:0:';   // where the open o
  * relay from, as [first, last]; any if left out. `seen`: what to tell those who ask for their own address, for tests with no
  * router in between. `open`: do as the free one does that the app uses (src/net/relay.js, https://github.com/evan-brass/swbrd).
  * That one takes any name, relays from IPv6 addresses only, and lets in whoever calls there. Here only its own clients can,
- * so this computer needs no IPv6 for it. Resolves to { address, port, user, password, url, counts, close() }.
+ * so this computer needs no IPv6 for it. `delay`: how far away it is, in milliseconds each way. Resolves to { address, port, user,
+ * password, url, counts, close() }.
  */
-export async function startRelay({ address = '127.0.0.1', port = 0, open = false, user = open ? 'user' : 'pair', password = open ? 'password' : randomBytes(9).toString('base64url'), realm = open ? 'none' : 'pair2peer', most = 200, ports = null, seen = from => from } = {}) {
+export async function startRelay({ address = '127.0.0.1', port = 0, open = false, user = open ? 'user' : 'pair', password = open ? 'password' : randomBytes(9).toString('base64url'), realm = open ? 'none' : 'pair2peer', most = 200, ports = null, seen = from => from, delay = 0 } = {}) {
   const keyOf = name => createHash('md5').update(`${name}:${realm}:${password}`).digest(), secret = randomBytes(16);
   const clients = new Map();               // 'address:port' -> allocation
   const counts = { allocations: 0, passedOn: 0, kept: 0 };
@@ -186,7 +187,13 @@ export async function startRelay({ address = '127.0.0.1', port = 0, open = false
     }
   }
 
-  main.on('message', (msg, client) => {
+  // From far away everything takes a while, there and back.
+  if (delay) {
+    const send = main.send.bind(main);
+    main.send = (...args) => { setTimeout(() => { try { send(...args); } catch { /* closed meanwhile */ } }, delay); };
+  }
+  const far = then => (msg, client) => { if (delay) setTimeout(then, delay, Buffer.from(msg), client); else then(msg, client); };
+  main.on('message', far((msg, client) => {
     const a = clients.get(`${client.address}:${client.port}`);
     if ((msg[0] & 0xc0) === 0x40) {        // on a channel
       const to = msg.length >= 4 && a?.channels.get(msg.readUInt16BE());
@@ -198,7 +205,7 @@ export async function startRelay({ address = '127.0.0.1', port = 0, open = false
       const peer = readAddress(m.get(ATTR.peer), m.id), data = m.get(ATTR.data);
       if (a && peer && data) passOn(a, data, peer);
     } else if (m?.kind === 0) answer(m, client).catch(err => console.warn('TURN:', err.message));
-  });
+  }));
   await new Promise((resolve, reject) => { main.once('error', reject); main.bind(port, address, resolve); });
   main.on('error', () => {});
 

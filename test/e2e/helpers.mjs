@@ -165,7 +165,7 @@ export async function disconnect(dev, title = null) {
 }
 /** What has been said in all rooms, what the app itself put there included. */
 export const said = ({ page }) => page.evaluate(() => pair2peer.rooms.flatMap(r => r.said).join('\n'));
-export const hears = ({ page }, text, timeout = 5000) => page.waitForFunction(t => pair2peer.rooms.some(r => r.said.some(s => s.includes(t))), { timeout }, text);
+export const hears = ({ page }, text, timeout = 5000) => page.waitForFunction(t => pair2peer.rooms.some(r => r.said.some(s => s.includes(t))), { timeout, polling: 50 }, text);   // also in a tab that nobody looks at
 
 // A phone with Android 17, at home. `keeps`: does it keep Chrome off the Wi-Fi? Then it refuses to send
 // anything there, and Chrome closes the socket. `allows`: does the person choose Allow when asked? The page can change
