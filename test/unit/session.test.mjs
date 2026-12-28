@@ -194,6 +194,8 @@ test('where a relay lets in whoever calls, whoever replies leaves the start of t
     await c.accept(early);
     assert.equal(startsAt(c.peerConnection), 'actpass');
     assert.equal(decode(c.code).replyTo, port);
+    // It may be answered from anywhere, more than once. So the credentials are those of that connection, and not of the device.
+    assert.deepEqual([decode(b.code).derived, decode(c.code).derived], [false, true]);
     const wrong = decode(b.code);
     assert.equal((await a.accept(encodeInfo(wrong, 'answer', { derived: wrong.derived, replyTo: port ^ 0x00ff }))).result, 'stale');
     assert.equal((await a.accept(b.code)).result, 'connecting');

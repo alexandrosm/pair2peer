@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startRelay } from '../../lab/relay/turn.mjs';
 import { encodeInfo } from '../../src/codec/sdp-codec-v3.js';
-import { enter, hears, leaveRoom, openApp, phone, sleep, startServer, launchBrowser } from './helpers.mjs';
+import { disconnect, enter, hears, leaveRoom, openApp, phone, sleep, startServer, launchBrowser } from './helpers.mjs';
 
 // `google`: in place of its server, which isn't there for the tests. It says what one behind a router would hear. `free`: in
 // place of the free relay that the app uses.
@@ -197,12 +197,15 @@ test('someone far away: a link there, and one back, which finds the tab with the
   await b.page.evaluate(() => pair2peer.send('from far away'));
   await hears(a, 'from far away');
   assert.equal(await b.page.$eval('#send-reply', el => el.hidden), true);
-  // The same link once more: nobody is waiting for it now.
-  await tab.goto('about:blank');
-  await tab.goto(url);
-  await tab.waitForFunction(() => document.querySelector('#status').textContent.startsWith('That link answers a code that is gone'), { timeout: 8000 });
-  await tab.close();
+  // The same link once more: it has done its work. And once they are gone, nobody is waiting for it.
+  const again = async () => { await tab.goto('about:blank'); await tab.goto(url); };
+  await again();
+  await tab.waitForFunction(() => !document.querySelector('#view-done').hidden && document.querySelector('#done-title').textContent === 'That did it', { timeout: 5000 });
   assert.deepEqual([...a.errors, ...b.errors], []);
+  await disconnect(b);
+  await until(a, () => !pair2peer.connected);
+  await again();
+  await tab.waitForFunction(() => document.querySelector('#status').textContent.startsWith('That link answers a code that is gone'), { timeout: 8000 });
   await Promise.all([a, b].map(d => d.context.close()));
 });
 
@@ -278,6 +281,29 @@ test('they\'re somewhere else, and no router lets anything in: with nothing set 
   await a.page.evaluate(() => pair2peer.send('good to hear you'));
   await hears(b, 'good to hear you');
   assert.ok(free.counts.passedOn > 10);
+
+  // Someone taps the link again, to get back to the app. It opens in a new tab, which says that there is one already.
+  const both = async when => {
+    await a.page.evaluate(t => pair2peer.send(t), `${when}, to b`);
+    await b.page.evaluate(t => pair2peer.send(t), `${when}, to a`);
+    await hears(b, `${when}, to b`);
+    await hears(a, `${when}, to a`);
+  };
+  const more = async lonely => {
+    const page = await b.context.newPage();
+    await withServers(phone({ model: 'moto g84 5G' }), { walled: true })(page);
+    if (lonely) await page.evaluateOnNewDocument(() => { delete window.BroadcastChannel; });
+    await page.goto(await a.page.evaluate(() => shared.url));
+    return { page };
+  };
+  const second = await more(false);
+  await until(second, () => !document.querySelector('#view-done').hidden && document.querySelector('#done-title').textContent === 'It\'s open already');
+  await both('with a second tab');
+  // If the tabs don't hear each other, it answers once more, as the same device. The connection there is stays as it is.
+  const third = await more(true);
+  await until(third, () => pair2peer.phase === 'answered');
+  await sleep(1500);
+  await both('with a third');
   // It isn't at home here, though the two relayed addresses look like it.
   assert.deepEqual(await b.page.evaluate(() => pair2peer.rooms[0].said.filter(t => /by themselves/.test(t))), []);
   assert.deepEqual([...a.errors, ...b.errors], []);

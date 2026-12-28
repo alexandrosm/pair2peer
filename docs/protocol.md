@@ -99,7 +99,7 @@ over. With the right one ICE connects and DTLS verifies the certificate; a wrong
 If nobody matches, it waits for a scanned reply as usual.
 
 The second device needs no part in this beyond using derived credentials, which today means a
-Chromium browser. It doesn't matter whether it remembers the first. Measured in Chrome on one
+Chromium browser, and a code that is good at home only (1.5). It doesn't matter whether it remembers the first. Measured in Chrome on one
 machine: 40 to 60 ms for the most recent device, about 2 s for the last of 12, plus up to 250 ms to
 notice the scan.
 
@@ -404,6 +404,15 @@ with it. Browsers give up on that after about 160 seconds, for ever, and a link 
 that names a relay at an IPv6 address leaves the start to the other side (`a=setup:passive`), which goes ahead once it has the reply.
 It says so without taking more room: in the offer id (2), or in the check when it's knocked (1.3). With that, replies that came
 back after 5, 10 and 19 minutes connected within 0.1 s in Chrome, Firefox and WebKit. Without it, after 5 minutes only Firefox did.
+
+**Credentials of their own.** At home a reply's ICE credentials follow from the code (1.3) or from the device (2.2). A code that works
+from outside can be answered from anywhere, for as long as the connection lasts: someone taps the link once more to get back to
+the app, say, and a second tab answers. With the same credentials the first device's browser takes that for the same peer, finds
+its address better (a peer-reflexive one ranks above one from a server), and sends everything there from then on: the
+second tab can't read it, and the first one hears nothing any more. So replies to codes with an address outside the network always have
+credentials that nobody else has. That makes the reply 21 bytes longer, and it's knocked as a long message (1.3). Nor does 1.2 work
+with such codes. (Tabs of one browser ask each other as well, over the `BroadcastChannel`: the second one then says that the link is
+open already.)
 
 **Finding a direct way.** Two devices that are connected through a relay look for a direct way as well: right away,
 then after 6, 12, 25 and 50 seconds and every two minutes from then on, and whenever someone returns to the app or asks for it.
@@ -808,7 +817,7 @@ admit members.
   copy is only usable from the same network, because pairing is LAN-only. With a relay or public STUN there are ways in
   from elsewhere, but none that takes a single scan: the device that showed the code has to scan or open the reply, too. That
   holds for a relay that lets in whoever calls as well: doors are at home, and an offer without them doesn't listen for knocks
-  while it can be reached from outside. (A device that it knows may get in with one, 1.2: that one proves who it is.)
+  while it can be reached from outside.
   FIDO's cross-device sign-in adds a Bluetooth proximity check for
   this reason; pair2peer relies on the network boundary and the check code.
 - **Network exposure.** With default settings no ICE servers are configured: the browser contacts

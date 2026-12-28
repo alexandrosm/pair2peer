@@ -6,7 +6,7 @@ import { installLogCapture, onLogEntry, logEntries, clearLog, logAsText, formatE
 import { VERSION, COMMIT, BUILD_DATE, DEV } from './build-info.js';
 import { loadSettings, saveSettings } from './settings.js';
 import { EXPERIMENTS, loadFlags, saveFlags, describeFlags } from './flags.js';
-import { handOver, takeReplies } from './pairing/hand-over.js';
+import { answerTabs, handOver, openElsewhere } from './pairing/hand-over.js';
 import { PairingSession, canChoose } from './pairing/session.js';
 import { placeOf } from './pairing/meet.js';
 import { roomToPair, tidyUp } from './pairing/room.js';
@@ -483,9 +483,20 @@ const LATE_TEXT = 'That link answers a code that is gone. Send them a new link.'
 async function takeReply(code) {
   const result = await session?.accept(code).then(r => r.result, () => null);
   console.log('Reply from a link:', result);
-  return ['connecting', 'duplicate'].includes(result);
+  return ['connecting', 'duplicate'].includes(result) || hereAlready(code);     // tapped twice, perhaps
 }
-takeReplies(takeReply);
+const isOurs = code => !!session?.answers(code) || hereAlready(code);
+answerTabs({ use: takeReply, has: isOurs });
+
+// Another tab has it.
+function leaveIt(title, text) {
+  $('view-pair').hidden = true;
+  $('done-title').textContent = title;
+  $('done-text').textContent = `${text} You can close this one.`;
+  $('view-done').hidden = false;
+  window.close();                // which browsers rarely allow
+}
+$('stay-here').addEventListener('click', () => { $('view-done').hidden = true; startPairing(); });
 
 // Such a link opened this tab, and another one has the code it answers.
 async function passOn(reply) {
@@ -493,11 +504,17 @@ async function passOn(reply) {
   useCamera = true;
   setStatus('One moment…');
   if (!await handOver(reply)) return startPairing(LATE_TEXT);
-  $('view-pair').hidden = true;
-  $('view-done').hidden = false;
-  window.close();                // which browsers rarely allow
+  leaveIt('That did it', 'The connection is in the tab that you sent your link from.');
 }
-$('stay-here').addEventListener('click', () => { $('view-done').hidden = true; startPairing(); });
+
+// Someone has tapped a link again, to get back here, say. No need to wait for the answer: it takes a moment if there is one,
+// and until then nothing is lost.
+async function askTabs(code) {
+  if (!await openElsewhere(code) || connected()) return;
+  stopPairing();
+  linkCode = null;
+  leaveIt('It\'s open already', 'You opened this link before, and it goes on in that tab.');
+}
 
 // The app was already open in this tab when a link brought another code.
 window.addEventListener('hashchange', async () => {
@@ -507,6 +524,7 @@ window.addEventListener('hashchange', async () => {
     if (!await takeReply(code)) setStatus(LATE_TEXT, 'warn', 8000);
     return;
   }
+  if (isOurs(code)) return void (hereAlready(code) && setStatus('That one is connected already.', 'info', 4000));
   if (connected() && (!group.enabled || group.full)) return;
   linkCode = code;
   useCamera = false;
@@ -1463,5 +1481,8 @@ if (testMode) {
   showVia(lanBase(offered) && offered !== via ? offered : null);
   keepAwake();
   if (linkCode && isReply(linkCode)) passOn(linkCode);
-  else startPairing();
+  else {
+    if (linkCode) askTabs(linkCode);
+    startPairing();
+  }
 }

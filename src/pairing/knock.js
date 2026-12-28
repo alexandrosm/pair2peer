@@ -31,6 +31,7 @@ import { chooseCalls } from './calls.js';
 import { SOCKET_UFRAG, breathe, openSocket, portsOf } from './meet.js';
 import { closeAll, counted, roomFor } from './room.js';
 
+const half = (length, parts) => Math.ceil(length / parts);
 const FP = 20;
 const CREDS = 21;
 const CHECK = 2;
@@ -39,7 +40,8 @@ export const LONG = CREDS + FP + CHECK;
 export const DOORS = 3;
 const PARTS = 2;                // bits a socket can say with that many
 const SPARE = 12;               // more sockets than bits of a part: no solution once in 4000 times
-export const ENOUGH = SHORT * 8 / PARTS + 4;
+/** How many sockets it takes at least to say a message of this length at three doors. */
+export const enough = length => half(length, PARTS) * 8 + 4;
 const TRIES = 4;                // Then as many more help. Likewise if some have no port yet, as on a busy phone
 // Sockets have a connection of their own, so that a device we know can call one and go on from there. Not
 // in Chrome once pages can't choose credentials: nobody can call them then, and it takes more of them, so
@@ -98,6 +100,9 @@ export async function agreedCreds(secret) {
   return toCreds(new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(secret), new TextEncoder().encode('pair2peer reply'))));
 }
 
+/** Some that nobody else has, for a browser whose own don't fit in a message. */
+export const freshCreds = () => toCreds(crypto.getRandomValues(new Uint8Array(CREDS)));
+
 /** Do these credentials fit in a message? Those Firefox makes up don't. */
 export const fits = ({ ufrag, pwd }) => /^[A-Za-z0-9+/]{4}$/.test(ufrag) && /^[A-Za-z0-9+/]{24}$/.test(pwd);
 
@@ -117,7 +122,6 @@ export async function encodeKnock({ ufrag, pwd, sha1, waits = false }, agreed) {
   return waits ? youStart(message) : message;
 }
 
-const half = (length, parts) => Math.ceil(length / parts);
 /** A message in `parts` pieces, the last of them perhaps shorter. */
 export const inParts = (message, parts) => Array.from({ length: parts }, (_, i) => message.slice(i * half(message.length, parts), (i + 1) * half(message.length, parts)));
 

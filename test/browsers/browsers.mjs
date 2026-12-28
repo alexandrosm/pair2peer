@@ -31,16 +31,16 @@ const errors = [];
 // A star means: with the switch on for what gives the strict one and Firefox one scan (src/pairing/names.js). The strict one
 // turns that on by itself.
 // `relay`: it has this one in its settings, and gets nowhere without it until window.walled is false. `free`: where the free
-// relay is that the app uses over the internet, and likewise.
-const wall = ({ relay, free }) => {
+// relay is that the app uses over the internet, and likewise. `home`: there's no wall.
+const wall = ({ relay, free, home = false }) => {
   if (relay) localStorage['pair2peer.settings'] ??= JSON.stringify({ relay });
-  window.walled = true;
+  window.walled = !home;
   const real = o => ({ ...o, urls: [...new Set([o.urls].flat().map(u => (/^turns?:turn\.evan-brass\.net\b/.test(u) ? free : /^stun:stun\.l\.google/.test(u) ? free.replace('turn:', 'stun:') : u)))] });
   window.RTCPeerConnection = class extends RTCPeerConnection { constructor(config) { super({ ...config, ...(free && { iceServers: (config?.iceServers ?? []).map(real) }), ...(window.walled && { iceTransportPolicy: 'relay' }) }); } };
 };
-const open = async (starred, { relay = null, free = null } = {}) => {
+const open = async (starred, { relay = null, free = null, home = false } = {}) => {
   const [name, star] = starred.split(/(?=\*)/), url = server.url + (star ? '?flags=names' : '');
-  if (name === 'chrome' && (relay || free)) return (await openApp(chrome, url, { as: page => page.evaluateOnNewDocument(wall, { relay, free }) })).page;
+  if (name === 'chrome' && (relay || free)) return (await openApp(chrome, url, { as: page => page.evaluateOnNewDocument(wall, { relay, free, home }) })).page;
   if (name === 'chrome') return (await openApp(chrome, url)).page;
   if (name === 'strict') return (await openApp(strict, url)).page;
   const page = await (await others[name].newContext()).newPage();
@@ -52,7 +52,7 @@ const open = async (starred, { relay = null, free = null } = {}) => {
       return d && { type: d.type, sdp: d.sdp.replace(/\S+\.local/g, ip) };
     } });
   }, lanAddress());
-  if (relay || free) await page.addInitScript(wall, { relay, free });
+  if (relay || free) await page.addInitScript(wall, { relay, free, home });
   page.on('pageerror', e => errors.push(`${name}: ${e.message}`));
   await page.goto(url);
   for (let i = 0; i < 100 && !await page.evaluate(() => window.pair2peer?.code?.length > 0); i++) await sleep(100);
@@ -234,6 +234,23 @@ try {
     const since = Date.now(), result = await accept(a, await code(b)), ms = await within(8000, a, b);
     if (ms === null) failed++;
     console.log(`${shows.padEnd(8)} ~~ ${scans.padEnd(8)} over the internet, through the free relay: the link was ready after ${ready} ms, ${ms === null ? `${result}, NO CONNECTION` : `connected ${Date.now() - since} ms after the reply`}`);
+    await a.close();
+    await b.close();
+  }
+  // And if they are in the same place after all, one scan is enough, as always.
+  for (const shows of names) for (const scans of names) {
+    const [a, b] = [await open(shows, { free: free.url, home: true }), await open(scans, { free: free.url, home: true })];
+    await sleep(1000);
+    await a.evaluate(() => { document.querySelector('#cant-scan').click(); document.querySelector('#elsewhere').click(); });
+    for (let i = 0; i < 100 && await a.evaluate(() => document.querySelector('#send-link').disabled); i++) await sleep(50);
+    await accept(b, await code(a));
+    let ms = await within(8000, a, b), two = null;
+    if (ms === null) {
+      failed++;
+      const result = await accept(a, await code(b));
+      two = `${result}, ${await within(8000, a, b)} ms after the second`;
+    }
+    console.log(`${shows.padEnd(8)} <- ${scans.padEnd(8)} at home, with a code for the internet: ${ms === null ? `NOT WITH ONE SCAN (${two})` : `one scan, ${ms} ms`}`);
     await a.close();
     await b.close();
   }
