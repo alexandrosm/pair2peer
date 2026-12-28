@@ -56,6 +56,9 @@ export async function launchBrowser(extra = []) {
 export async function openApp(browser, url, { context: existing = null, as = null, bothScan = false, viewport = { width: 390, height: 844, deviceScaleFactor: 2 } } = {}) {
   const context = existing ?? await browser.createBrowserContext();
   const page = await context.newPage();
+  // Look every 50 ms, and not when the browser draws: it hardly does that for a page that nobody looks at.
+  const wait = page.waitForFunction.bind(page);
+  page.waitForFunction = (fn, options = {}, ...args) => wait(fn, { polling: 50, ...options }, ...args);
   await page.setViewport(viewport);
   if (as) await as(page);
   // The setting for two scans, unless the page has changed it since.
@@ -165,7 +168,7 @@ export async function disconnect(dev, title = null) {
 }
 /** What has been said in all rooms, what the app itself put there included. */
 export const said = ({ page }) => page.evaluate(() => pair2peer.rooms.flatMap(r => r.said).join('\n'));
-export const hears = ({ page }, text, timeout = 5000) => page.waitForFunction(t => pair2peer.rooms.some(r => r.said.some(s => s.includes(t))), { timeout, polling: 50 }, text);   // also in a tab that nobody looks at
+export const hears = ({ page }, text, timeout = 5000) => page.waitForFunction(t => pair2peer.rooms.some(r => r.said.some(s => s.includes(t))), { timeout }, text);
 
 // A phone with Android 17, at home. `keeps`: does it keep Chrome off the Wi-Fi? Then it refuses to send
 // anything there, and Chrome closes the socket. `allows`: does the person choose Allow when asked? The page can change

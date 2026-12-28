@@ -39,12 +39,11 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
       await t.test('once connected, that connection is all each of them has open', async () => {
         for (let i = 0; i < 5; i++) {
           const [a, b] = [await open('', { as: phone() }), await open('', { as: phone() })];
+          // It lasts for 2 seconds or so, until there is a code for the next one. So watch both from the start.
+          const alone = [a, b].map(d => d.page.waitForFunction(() => pair2peer.connected && pcs.filter(pc => pc.signalingState !== 'closed').map(pc => pc.signalingState).join() === 'stable', { timeout: 10000, polling: 25 })
+            .catch(async () => assert.fail(JSON.stringify(await d.page.evaluate(() => pcs.filter(pc => pc.signalingState !== 'closed').map(pc => `${pc.signalingState} ${pc.connectionState}`))))));
           await accept(b, await code(a));
-          await Promise.all([connected(a), connected(b)]);
-          for (const d of [a, b]) {
-            await d.page.waitForFunction(() => { const open = pcs.filter(pc => pc.signalingState !== 'closed').map(pc => pc.signalingState); return open.join() === 'stable'; }, { timeout: 5000 })
-              .catch(async () => assert.fail(JSON.stringify(await d.page.evaluate(() => pcs.filter(pc => pc.signalingState !== 'closed').map(pc => `${pc.signalingState} ${pc.connectionState}`)))));
-          }
+          await Promise.all(alone);
           await close(a, b);
         }
       });
