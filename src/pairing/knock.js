@@ -31,6 +31,7 @@ import { chooseCalls } from './calls.js';
 import { SOCKET_UFRAG, breathe, openSocket, portsOf } from './meet.js';
 import { closeAll, counted, roomFor } from './room.js';
 
+const half = (length, parts) => Math.ceil(length / parts);
 const FP = 20;
 const CREDS = 21;
 const CHECK = 2;
@@ -39,7 +40,8 @@ export const LONG = CREDS + FP + CHECK;
 export const DOORS = 3;
 const PARTS = 2;                // bits a socket can say with that many
 const SPARE = 12;               // more sockets than bits of a part: no solution once in 4000 times
-export const ENOUGH = SHORT * 8 / PARTS + 4;
+/** How many sockets it takes at least to say a message of this length at three doors. */
+export const enough = length => half(length, PARTS) * 8 + 4;
 const TRIES = 4;                // Then as many more help. Likewise if some have no port yet, as on a busy phone
 // Sockets have a connection of their own, so that a device we know can call one and go on from there. Not
 // in Chrome once pages can't choose credentials: nobody can call them then, and it takes more of them, so
@@ -98,20 +100,28 @@ export async function agreedCreds(secret) {
   return toCreds(new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(secret), new TextEncoder().encode('pair2peer reply'))));
 }
 
+/** Some that nobody else has, for a browser whose own don't fit in a message. */
+export const freshCreds = () => toCreds(crypto.getRandomValues(new Uint8Array(CREDS)));
+
 /** Do these credentials fit in a message? Those Firefox makes up don't. */
 export const fits = ({ ufrag, pwd }) => /^[A-Za-z0-9+/]{4}$/.test(ufrag) && /^[A-Za-z0-9+/]{24}$/.test(pwd);
 
 export const withCheck = async body => Uint8Array.of(...body, ...(await sha(body)).slice(0, CHECK));
+// The same message with every bit of the check the other way round, which says: you start the encryption.
+const youStart = message => message.map((x, i) => (i < message.length - CHECK ? x : x ^ 255));
 
-/** Resolves to the message; without credentials if they are the `agreed` ones. Null if it can't be one. */
-export async function encodeKnock({ ufrag, pwd, sha1 }, agreed) {
+/**
+ * Resolves to the message; without credentials if they are the `agreed` ones. Null if it can't be one. `waits`: whoever replies
+ * leaves it to the other side to start the encryption.
+ */
+export async function encodeKnock({ ufrag, pwd, sha1, waits = false }, agreed) {
   if (sha1?.length !== FP) return null;
-  if (ufrag === agreed.ufrag && pwd === agreed.pwd) return withCheck(sha1);
-  if (!fits({ ufrag, pwd })) return null;
-  return withCheck(Uint8Array.of(...fromB64(ufrag), ...fromB64(pwd), ...sha1));
+  const usual = ufrag === agreed.ufrag && pwd === agreed.pwd;
+  if (!usual && !fits({ ufrag, pwd })) return null;
+  const message = await withCheck(usual ? sha1 : Uint8Array.of(...fromB64(ufrag), ...fromB64(pwd), ...sha1));
+  return waits ? youStart(message) : message;
 }
 
-const half = (length, parts) => Math.ceil(length / parts);
 /** A message in `parts` pieces, the last of them perhaps shorter. */
 export const inParts = (message, parts) => Array.from({ length: parts }, (_, i) => message.slice(i * half(message.length, parts), (i + 1) * half(message.length, parts)));
 
@@ -119,10 +129,10 @@ export const inParts = (message, parts) => Array.from({ length: parts }, (_, i) 
 export async function decodeKnock(sums, agreed) {
   for (const length of [SHORT, LONG]) {
     const message = Uint8Array.from(sums.flatMap(sum => [...sum.slice(0, half(length, sums.length))])).slice(0, length);
-    const body = message.slice(0, length - CHECK);
-    if (!sameBytes(await withCheck(body), message)) continue;
+    const body = message.slice(0, length - CHECK), right = await withCheck(body), waits = sameBytes(youStart(right), message);
+    if (!waits && !sameBytes(right, message)) continue;
     const creds = length === SHORT ? agreed : toCreds(body);
-    return { type: 'answer', ufrag: creds.ufrag, pwd: creds.pwd, fpAlg: 'sha-1', fp: body.slice(-FP), cands: [] };
+    return { type: 'answer', ufrag: creds.ufrag, pwd: creds.pwd, fpAlg: 'sha-1', fp: body.slice(-FP), cands: [], ...(waits && { setup: 'passive' }) };
   }
   return null;
 }

@@ -6,10 +6,11 @@ Where pair2peer is, and the order of the next steps. The why is in [design.md](d
 
 - One scan pairs two browsers on the same network (a second one is the backup),
   with no servers involved
-  (a relay or public STUN only if the user sets it up).
+  (servers on the internet only once someone has chosen that, or set one up).
 - With a relay, devices also pair where they can't reach each other, or from afar with a link there and one back. Then they
   find out together what's in the way, and change to a direct connection once there is one
-  ([protocol 1.5](protocol.md#15-through-a-relay-and-over-the-internet)). Two homes need no relay for that.
+  ([protocol 1.5](protocol.md#15-through-a-relay-and-over-the-internet)). Two homes mostly need no relay for that, and for the rest there's a
+  free one.
 - The codec is specified, validated, and byte-compatible with 3.0; codes from future formats are
   recognised (see [protocol](protocol.md)).
 - Role conflicts can't happen; failed half-finished attempts recover by themselves.

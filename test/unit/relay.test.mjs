@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import { createHash, randomBytes } from 'node:crypto';
-import { build, parse, startRelay } from '../../lab/relay/turn.mjs';
-import { COMMON_RELAY, abroad, askWhereWeAre, cleanRelay, hostOf, iceServersFor, letIn, reachable, readRelay, relayFor, relayInWords, relayed } from '../../src/net/relay.js';
+import { build, parse, readAddress, startRelay } from '../../lab/relay/turn.mjs';
+import { COMMON_RELAY, abroad, answersEarly, askWhereWeAre, cleanRelay, commonRelay, fromOutside, hostOf, iceServersFor, letIn, once, reachable, readRelay, relayFor, relayInWords, relayed } from '../../src/net/relay.js';
 import { wayInWords } from '../../src/net/advice.js';
 import { compare } from '../../src/net/trouble.js';
 import { Ways, cleanSaw, whyNot } from '../../src/group/ways.js';
@@ -51,6 +51,17 @@ test('relay: a code says where it takes calls, for 14 bytes, and only then does 
   assert.deepEqual(askWhereWeAre({ cands: [host, out] }), [{ urls: ['stun:stun.l.google.com:19302'] }], 'the other one allows pairing across networks');
 });
 
+test('relay: one that takes calls at IPv6 addresses only, which most can do only through that same relay', () => {
+  const at6 = { kind: 'relay', addr: '2001:0db8:0000:0001:0002:0003:0000:001f', port: 50000 };
+  const read = decode(encodeInfo(info([host, out, { ...at6, addr: '2001:db8:0:1:2:3:0:1f' }]), 'offer', { includeIPv6: true }));
+  assert.deepEqual(read.cands, [host, out, at6]);
+  const ask = askWhereWeAre(read);
+  assert.deepEqual(ask, [{ urls: ['stun:stun.l.google.com:19302'] }, COMMON_RELAY], 'it is not asked where we are');
+  assert.deepEqual(once([...iceServersFor({ relay: null }, true), ...ask]).filter(s => s.username), [COMMON_RELAY], 'we may be using it already');
+  assert.deepEqual(askWhereWeAre({ cands: [host, out, at] }).filter(s => s.username), [], 'anybody can call the others');
+  assert.deepEqual([[host, out], [host, at], read.cands].map(answersEarly), [false, false, true]);
+});
+
 test('relay: it lets in those from the same router and the same relay, once there is someone to connect to', () => {
   const pc = Object.assign(new EventTarget(), { remoteDescription: null, added: [], addIceCandidate(c) { this.added.push(c.candidate); return Promise.resolve(); } });
   const found = candidate => pc.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: candidate && { candidate } }));
@@ -90,16 +101,37 @@ test('relay: over the internet, or on a network that both are on', () => {
   // A code that is to work from outside names an IPv6 address like one that a server has told.
   assert.equal(abroad(stats('host', 'srflx', '2001:db8:a::31', '2001:db8:a:0:9c1:22ff:fe33:4455')), false, 'the same home');
   assert.equal(abroad(stats('host', 'srflx', '2001:db8:b::31', '2001:db8:a::20')), true);
+  assert.equal(abroad(stats('relay', 'relay', '2001:db8:c::31', '2001:db8:c::20')), true, 'the relay\'s home, not ours');
 });
 
 test('relay: over the internet, for those who have set up nothing', () => {
   const stun = { urls: 'stun:stun.l.google.com:19302' }, own = { urls: ['turn:mine.example.com:3478'], username: 'me', credential: 'pw' };
-  assert.equal(COMMON_RELAY, null, 'there is none unless someone has built one in');
   assert.deepEqual(iceServersFor({ relay: null, publicStun: false }), [], 'nobody is asked anything');
-  assert.deepEqual(iceServersFor({ relay: null, publicStun: false }, true), [stun]);
+  assert.deepEqual(iceServersFor({ relay: null, publicStun: false }, true), [COMMON_RELAY, stun]);
   assert.deepEqual(iceServersFor({ relay: own, publicStun: false }, true), [own, stun]);
-  assert.deepEqual([relayFor({ relay: own }), relayFor({ relay: null }, true)], [own, null]);
+  assert.deepEqual([relayFor({ relay: own }), relayFor({ relay: null }), relayFor({ relay: null }, true)], [own, null, COMMON_RELAY]);
   assert.deepEqual([reachable([{ kind: 'host' }]), reachable([]), reachable([{ kind: 'host' }, { kind: 'srflx' }])], [false, false, true]);
+});
+
+test('relay: the one for everyone is a free one, or what the app was built with, or none', () => {
+  assert.equal(hostOf(COMMON_RELAY), 'turn.evan-brass.net');
+  assert.deepEqual(cleanRelay(COMMON_RELAY), COMMON_RELAY);
+  assert.deepEqual(commonRelay(''), COMMON_RELAY);
+  assert.deepEqual(commonRelay('turn:relay.example.com:3478 username: u password: p'), { urls: ['turn:relay.example.com:3478'], username: 'u', credential: 'p' });
+  assert.equal(commonRelay(' none\n'), null);
+  assert.match(relayInWords({ ok: false }, COMMON_RELAY, false), /doesn't answer\. Is this device online\?$/, 'nobody here has entered its address');
+});
+
+test('relay: what a device looks like from outside decides whether it takes one', () => {
+  const wifi6 = { kind: 'host', addr: '2001:db8:a::20', port: 50001 }, moved = { ...out, port: 41234 }, mobile = { kind: 'srflx', addr: '198.51.100.9', port: 1025 };
+  for (const [cands, is] of [
+    [[host], { v4: false, v6: false, moves: false }],
+    [[host, out], { v4: true, v6: false, moves: false }],
+    [[host, out, wifi6], { v4: true, v6: true, moves: false }],
+    [[host, out, moved], { v4: true, v6: false, moves: true }],
+    [[host, out, mobile, at, { ...at, addr: '2001:db8:f::1' }], { v4: true, v6: false, moves: false }],
+    [[{ kind: 'host', addr: 'fe80::1', port: 1 }, { kind: 'host', addr: 'fd00::1', port: 1 }], { v4: false, v6: false, moves: false }],
+  ]) assert.deepEqual(fromOutside(cands), is);
 });
 
 // ---------- why there's no direct way ----------
@@ -235,4 +267,36 @@ test('turn: a small server that gives out addresses, lets in who it is told to, 
   send(build(0x0001, randomBytes(12), []));
   let last; while ((last = parse(await next()))?.kind !== 0x100) { /* turned down */ }
   relay.close(); client.close(); peer.close();
+});
+
+test('turn: like the free one, it takes any name, relays from IPv6 addresses, and lets in whoever calls', async () => {
+  const relay = await startRelay({ open: true }), clients = ['ann', 'bob'].map(name => ({ name, socket: dgram.createSocket('udp4'), got: [] }));
+  await Promise.all(clients.map(c => new Promise(r => c.socket.bind(0, '127.0.0.1', r))));
+  for (const c of clients) {
+    c.socket.on('message', m => c.got.push(m));
+    c.next = async () => { for (let i = 0; i < 100 && !c.got.length; i++) await new Promise(r => setTimeout(r, 10)); return c.got.shift() ?? null; };
+    const key = createHash('md5').update(`${c.name}:none:password`).digest(), want = [0x0019, Buffer.from([17, 0, 0, 0])];
+    let nonce = Buffer.alloc(0);
+    c.ask = async (type, attributes) => {
+      c.socket.send(build(type, randomBytes(12), [...attributes, [0x0006, Buffer.from(c.name)], [0x0014, Buffer.from('none')], [0x0015, nonce]], key), relay.port, '127.0.0.1');
+      return parse(await c.next());
+    };
+    nonce = Buffer.from((await c.ask(0x0003, [want])).get(0x0015));
+    const yes = await c.ask(0x0003, [want]);
+    c.at = readAddress(yes.get(0x0016), yes.id);
+    c.raw = [yes.get(0x0016), yes.id];
+  }
+  const [ann, bob] = clients;
+  assert.match(ann.at.address, /^2001:db8:/);
+  assert.notEqual(ann.at.address, bob.at.address);
+  assert.equal(ann.at.port, ann.socket.address().port, 'the port stays the same');
+  // Bob calls, and Ann has never heard of him. (An address is XORed with the id of its message.)
+  const id = randomBytes(12), moved = Buffer.from(ann.raw[0].map((x, i) => (i < 8 ? x : x ^ ann.raw[1][i - 8] ^ id[i - 8])));
+  bob.socket.send(build(0x0016, id, [[0x0012, moved], [0x0013, Buffer.from('hi')]]), relay.port, '127.0.0.1');
+  const data = parse(await ann.next());
+  assert.deepEqual([data.get(0x0013).toString(), readAddress(data.get(0x0012), data.id)], ['hi', bob.at]);
+  const v4 = Buffer.alloc(8, 1);
+  assert.deepEqual([...(await bob.ask(0x0008, [[0x0012, v4]])).get(0x0009).subarray(2, 4)], [4, 43], 'only IPv6');
+  relay.close();
+  for (const c of clients) c.socket.close();
 });

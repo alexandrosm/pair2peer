@@ -103,10 +103,10 @@
       <pre id="report-text" class="report mono"></pre>
     </section>
 
-    <!-- A link brought a reply, and another tab has the code it answers. -->
+    <!-- Another tab has what a link brought: a reply to its code, or a code that it has answered. -->
     <section id="view-done" class="view" hidden aria-label="Done">
-      <h2>That did it</h2>
-      <p>The connection is in the tab that you sent your link from. You can close this one.</p>
+      <h2 id="done-title"></h2>
+      <p id="done-text"></p>
       <button id="stay-here" type="button" class="secondary">Use this tab as well</button>
     </section>
 
@@ -162,6 +162,7 @@
     <details id="relay" class="panel">
       <summary>Relay: <span id="relay-name">none</span></summary>
       <p class="fine">For when two devices can't reach each other, or aren't in the same place. A TURN server then passes on what they send. Whoever runs it sees their addresses and how much they send, but can't read it. The direct way always comes first, and only one of the two needs this.</p>
+      <p id="relay-common" class="fine" hidden></p>
       <form id="relay-form" class="stack">
         <input id="relay-server" aria-label="Server" placeholder="Server, like turn:relay.example.com:3478" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
         <input id="relay-user" aria-label="Name" placeholder="Name" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">

@@ -178,6 +178,32 @@ test('a new address found while the offer is on screen updates the code, keeping
   });
 });
 
+test('where a relay lets in whoever calls, whoever replies leaves the start of the encryption to the other side', async () => {
+  await withMockWebRTC(async () => {
+    const [a, b, c] = [1, 2, 3].map(n => new PairingSession({ knock: false, certificate: { fp256: new Uint8Array(32).fill(n) } }));
+    await a.start();
+    const early = a.code, { pc: offer } = { pc: a.peerConnection };
+    offer.localDescription = { ...offer.localDescription, sdp: `${offer.localDescription.sdp}a=candidate:2 1 udp 58665471 2001:db8:0:1:2:3:0:1f 41000 typ relay raddr 0.0.0.0 rport 0 generation 0\r\n` };
+    offer.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: { candidate: 'x' } }));
+    assert.deepEqual(decode(a.code).cands.map(c => c.kind), ['host', 'relay']);
+    const { port } = decode(a.code).cands[0], startsAt = pc => /a=setup:(\w+)/.exec(pc.remoteDescription.sdp)[1];
+    await b.accept(a.code);
+    assert.equal(startsAt(b.peerConnection), 'active');
+    assert.equal(decode(b.code).replyTo, port ^ 0xffff);
+    // Someone who has the code from before the relay answered knows nothing of that.
+    await c.accept(early);
+    assert.equal(startsAt(c.peerConnection), 'actpass');
+    assert.equal(decode(c.code).replyTo, port);
+    // It may be answered from anywhere, more than once. So the credentials are those of that connection, and not of the device.
+    assert.deepEqual([decode(b.code).derived, decode(c.code).derived], [false, true]);
+    const wrong = decode(b.code);
+    assert.equal((await a.accept(encodeInfo(wrong, 'answer', { derived: wrong.derived, replyTo: port ^ 0x00ff }))).result, 'stale');
+    assert.equal((await a.accept(b.code)).result, 'connecting');
+    assert.equal(startsAt(offer), 'passive');
+    for (const s of [a, b, c]) s.close();
+  });
+});
+
 test('where to call us: IPv6 only for someone who may be anywhere, and then as an address seen from outside', () => {
   const at = (kind, addr, port) => ({ kind, addr, port });
   const wifi = at('host', '192.168.1.20', 50000), out = at('srflx', '203.0.113.7', 50000), relay = at('relay', '198.51.100.7', 60000);
@@ -185,5 +211,6 @@ test('where to call us: IPv6 only for someone who may be anywhere, and then as a
   assert.deepEqual(placesToCall([wifi, ...v6], false), [wifi]);
   assert.deepEqual(placesToCall([wifi, v6[2]], true), [wifi], 'no server has answered yet');
   assert.deepEqual(placesToCall([wifi, ...v6, out, relay], true), [wifi, out, relay, at('srflx', '2001:db8:a::20', 50003), at('srflx', '2a01:79c::5', 50004)], 'two at most, each once');
-  assert.deepEqual(placesToCall([at('relay', '2001:db8:f::1', 60000), wifi], true), [wifi]);
+  const relay6 = at('relay', '2001:db8:f::1', 60000);
+  assert.deepEqual(placesToCall([wifi, out, relay6, v6[2]], true), [wifi, out, relay6, at('srflx', '2001:db8:a::20', 50003)], 'a relay may take calls at such an address only');
 });

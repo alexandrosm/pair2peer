@@ -12,10 +12,10 @@ import { row } from './rows.js';
 // ---------- settings ----------
 
 /**
- * `root`: the element in index.html. `get()` and `set(relay)`: what is saved, or null. `others()`: connected devices that could
- * have it too. `give(links)`: let them have it.
+ * `root`: the element in index.html. `common`: the name of the one for everyone, if there is one. `get()` and `set(relay)`: what is
+ * saved, or null. `others()`: connected devices that could have it too. `give(links)`: let them have it.
  */
-export function mountRelay({ root, get, set, others, give }) {
+export function mountRelay({ root, common = null, get, set, others, give }) {
   const $ = name => root.querySelector(`#relay-${name}`);
   const [server, name, password] = ['server', 'user', 'password'].map($), fields = [server, name, password];
   let editing = false, run = 0;
@@ -28,7 +28,8 @@ export function mountRelay({ root, get, set, others, give }) {
 
   function draw() {
     const relay = get(), form = editing || !relay, able = relay ? others() : [];
-    $('name').textContent = relay ? hostOf(relay) : 'none';
+    $('name').textContent = relay ? hostOf(relay) : common ? 'none of your own' : 'none';
+    $('common').hidden = !!relay || !common;
     $('form').hidden = !form;
     $('about').hidden = !form;
     $('acts').hidden = form;
@@ -73,6 +74,7 @@ export function mountRelay({ root, get, set, others, give }) {
     give(to);
     say(`Asked on ${listed(to.map(l => `the ${l.name}`))}.`);
   });
+  if (common) $('common').textContent = `Without one of your own, ${common} helps out, but only over the internet: after a tap on “They're somewhere else” or “Try over the internet”.`;
   draw();
   return { draw };
 }

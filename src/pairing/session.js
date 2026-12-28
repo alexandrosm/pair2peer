@@ -32,11 +32,11 @@
 import { candidateLine, encodeInfo, decode, parseSDP, toSDP, deriveCreds, withIceCreds, hexToBytes, bytesToFp, offerId } from '../codec/sdp-codec-v3.js';
 import { compareBytes, sameBytes } from './bytes.js';
 import { HUB_UFRAG, whisper } from './whisper.js';
-import { askWhereWeAre, letIn } from '../net/relay.js';
+import { answersEarly, askWhereWeAre, letIn, once } from '../net/relay.js';
 import { diagnose, lookAround, traffic } from '../net/trouble.js';
 import { Meeting, placeFrom, portRange, portsOf, waitingCreds } from './meet.js';
 import { counted } from './room.js';
-import { DOORS, ENOUGH, Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, deskId, deskOf, expectsNames, fits, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
+import { DOORS, Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, deskId, deskOf, enough, expectsNames, fits, freshCreds, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
 import { Reception, Roller } from './names.js';
 
 const GATHER_TIMEOUT_MS = 2500;
@@ -73,6 +73,8 @@ const CALL_AGAIN_MS = 10000;     // at most this often, for someone who keeps sw
 const BUSY_MS = 15000;           // someone has scanned our code: how long until we call again
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// A reply names the code that it answers by this id, or by this one if it leaves the start of the encryption to us.
+const youStart = id => id ^ 0xffff;
 const iceUp = pc => pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
 const isHome = c => c.kind === 'host';
 const isV4 = c => /^[\d.]+$/.test(c.addr);
@@ -86,7 +88,7 @@ const asks = pc => (pc.getConfiguration?.().iceServers ?? []).length > 0;
  */
 const GLOBAL_V6 = /^[23][0-9a-f]{3}:/i, MOST_V6 = 2;    // of the Wi-Fi and of a mobile network
 export const placesToCall = (cands, anywhere) => {
-  const rest = cands.filter(c => !c.addr.includes(':'));
+  const rest = cands.filter(c => c.kind === 'relay' || !c.addr.includes(':'));    // a relay may have nothing else
   if (!anywhere || cands.every(isHome)) return rest;
   const v6 = cands.filter(c => c.kind !== 'relay' && GLOBAL_V6.test(c.addr));
   return [...rest, ...v6.filter((c, i) => v6.findIndex(o => o.addr === c.addr) === i).slice(0, MOST_V6).map(c => ({ ...c, kind: 'srflx' }))];
@@ -186,7 +188,7 @@ export class PairingSession extends EventTarget {
   #certificate;
   #canDerive;
   #knownPeers;
-  #offer = null;       // { pc, doors, code, derived, reply: { info, bytes, scanned } | null, knocks: Set }
+  #offer = null;       // { pc, doors, code, far, derived, reply: { info, bytes, scanned } | null, knocks: Set }
   #reply = null;       // { pc, code, to: <offer bytes>, fp }
   #link = null;        // the connection in use: { pc, channel, role, fp }
   #held = null;        // an open connection waiting to see whether the preferred one opens too
@@ -260,6 +262,8 @@ export class PairingSession extends EventTarget {
   get sending() { return !!this.#reply?.knocks; }
   /** Are we answering someone with a relay? Then our reply does its work from anywhere, and for a good while. */
   get far() { return !!this.#reply?.far; }
+  /** Is this the code that we are answering? */
+  answers(bytes) { return !!this.#reply?.code && sameBytes(bytes, this.#reply.to); }
   /** Are we answering a hub? It needs no second scan, only to be in reach. */
   get toHub() { return !!this.#reply?.hub; }
   get fingerprint() { return this.#fp; }
@@ -402,10 +406,11 @@ export class PairingSession extends EventTarget {
   // After a failure use the browser's own random credentials, so that nothing left over from the
   // last attempt can get mixed up with the next.
   // An offer that listens for knocks needs them too: its password is what the knocker proves to know.
-  // A reply sent by knocking uses the credentials `agreed` for that instead, if the browser allows it.
-  async #setLocal(pc, desc, agreed = null) {
+  // A reply sent by knocking uses the credentials `agreed` for that instead, if the browser allows it. And one that has to have
+  // credentials of its own (`own`) uses the browser's, or those.
+  async #setLocal(pc, desc, { agreed = null, own = false } = {}) {
     let derived = false;
-    const secret = this.#knocking && desc.type === 'offer';
+    const secret = own || (this.#knocking && desc.type === 'offer');
     if (agreed && await this.#agreeable()) await setLocalDerived(pc, desc, agreed);
     else if (!secret && !agreed && this.#canDerive && this.#failures === 0) derived = this.#canDerive = await setLocalDerived(pc, desc);
     else await pc.setLocalDescription(desc);
@@ -434,6 +439,7 @@ export class PairingSession extends EventTarget {
     const publish = () => {
       if (offer !== this.#offer || this.#link) return;
       const info = parseSDP(pc.localDescription.sdp);
+      offer.far = !info.cands.every(isHome);
       info.cands = [...oneRelay(placesToCall(info.cands, asks(pc))), ...doorAddresses([...offer.doors, ...offer.reception?.desk ?? []], info.cands.filter(isHome))];
       offer.code = encodeInfo(info, 'offer', { derived: offer.derived, includeIPv6: true });
       const shown = decode(offer.code);
@@ -516,11 +522,13 @@ export class PairingSession extends EventTarget {
           clearTimeout(offer.busyTimer);
           offer.busyTimer = setTimeout(() => this.#getReady(), BUSY_MS);
         }
-        const reply = await offer.reader?.hear(atDoors.length ? atDoors : [atOffer]);
+        // From outside anyone may call the offer itself, and a relay may let them. Then it takes the second scan: nobody gets in
+        // from out there who only has our code. (Doors are at home.)
+        const reply = offer.doors.length || !offer.far ? await offer.reader?.hear(atDoors.length ? atDoors : [atOffer]) : null;
         if (reply && waiting()) await onReply(reply);
         if (someoneNew && waiting() && !this.#stillKnocking(offer)) {
           someoneNew = false;
-          const known = !(needsDoor() && offer.doors.length) && await this.#recognise(offer, waiting).catch(err => { console.warn('Recognising failed:', err); return false; });
+          const known = !offer.far && !(needsDoor() && offer.doors.length) && await this.#recognise(offer, waiting).catch(err => { console.warn('Recognising failed:', err); return false; });
           if (!known && waiting()) {
             if (offer.reader?.count > FEW_KNOCKS) console.log(`Heard ${offer.reader.count} knocks, but no reply in them`);
             this.#emit('knock');
@@ -584,11 +592,17 @@ export class PairingSession extends EventTarget {
     // Firefox hears only those who go by the name it expects. If we can't, ask for the second scan now.
     const byName = this.#rolls && deskOf(info).length > 0;
     let knocks = this.#canKnockAt(info) && !(this.#faceToFace() && goesQuiet()) && (byName || fits(info) || await this.#agreeable());
+    // A code that works from outside can be answered from anywhere, again and again, for as long as the connection lasts: someone taps
+    // the link once more, say. If those replies had the same credentials, as they do when they follow from the code or the device,
+    // the browser there would take the new one for us and send to that one from then on. So this takes credentials of its own,
+    // and a longer message to knock with.
+    const own = !info.cands.every(isHome), length = own ? LONG : SHORT;
+    if (own && opensLate() && knockTargets(info).length < DOORS) knocks = false;     // that would take too many sockets there
     if (knocks && opensLate()) {
-      await Promise.race([this.#prepareKnocker(), sleep(SOCKETS_MS)]);
+      await Promise.race([this.#prepareKnocker(length), sleep(SOCKETS_MS)]);
       if (this.#link || this.#closed) return { result: 'ignored' };
       const ready = this.#knocker?.ready ?? 0;
-      if (ready < ENOUGH) {
+      if (ready < enough(length)) {
         // An iPhone may open them one after the other. The connection for our reply would have to queue up behind them,
         // and a reply that says nothing of where we are is of no use to anyone.
         console.log(`Only ${ready} of ${this.#knocker?.size ?? 0} sockets were ready in time, so there's no knocking`);
@@ -599,8 +613,8 @@ export class PairingSession extends EventTarget {
     }
     this.#stopMeeting();
     this.#drop(this.#reply);
-    const servers = [...this.#iceServers, ...askWhereWeAre(info)];
-    const reply = this.#reply = this.#open({ code: null, to: bytes, info, since, fp: info.fp, knocks, byName, hub: info.ufrag === HUB_UFRAG }, servers);
+    const servers = once([...this.#iceServers, ...askWhereWeAre(info)]), waits = answersEarly(info.cands);
+    const reply = this.#reply = this.#open({ code: null, to: bytes, info, since, fp: info.fp, knocks, byName, waits, hub: info.ufrag === HUB_UFRAG }, servers);
     const { pc, until } = reply;
     pc.addEventListener('datachannel', e => this.#watchChannel(reply, e.channel));
     this.#noteTraffic(reply);
@@ -621,8 +635,10 @@ export class PairingSession extends EventTarget {
       // connection that has given up can't be reached any more, or in some browsers comes back with another name.
       reply.far = far.length > 0;
       if (reply.far) reply.callTimer = setInterval(add, CALL_ON_MS, far);
-      await until(pc.setRemoteDescription({ type: 'offer', sdp: toSDP({ ...info, cands: wait ? far : main, setup: byName ? 'active' : null }) }));
-      const derived = await until(this.#setLocal(pc, await until(pc.createAnswer()), reply.knocks ? await agreedCreds(info.pwd) : null));
+      await until(pc.setRemoteDescription({ type: 'offer', sdp: toSDP({ ...info, cands: wait ? far : main, setup: byName || waits ? 'active' : null }) }));
+      const ours = await until(pc.createAnswer());
+      const agreed = !reply.knocks ? null : !own ? await agreedCreds(info.pwd) : fits(parseSDP(ours.sdp)) ? null : freshCreds();
+      const derived = await until(this.#setLocal(pc, ours, { agreed, own }));
       // Now rather than when we knock: the channel mustn't open before we can prove ourselves.
       if (reply.knocks) {
         const { fp } = parseSDP(pc.localDescription.sdp);
@@ -636,7 +652,7 @@ export class PairingSession extends EventTarget {
       if (reply.hub) whisper(info, pc.localDescription.sdp).catch(err => console.warn('Whispering failed:', err));   // it names our ports
       if (this.#link) return { result: 'answered' };   // a device that knows us was that quick
       if (this.#closed || reply !== this.#reply) return { result: 'ignored' };
-      reply.code = encodeInfo({ ...answer, cands: oneRelay(placesToCall(answer.cands, asks(pc))) }, 'answer', { derived, includeIPv6: true, replyTo: byName ? deskId(info) : offerId(info) });
+      reply.code = encodeInfo({ ...answer, cands: oneRelay(placesToCall(answer.cands, asks(pc))) }, 'answer', { derived, includeIPv6: true, replyTo: byName ? deskId(info) : waits ? youStart(offerId(info)) : offerId(info) });
     } catch (error) {
       if (this.#link) return { result: 'answered' };
       if (reply === this.#reply) this.#withdrawReply();
@@ -655,9 +671,11 @@ export class PairingSession extends EventTarget {
   // Do we need names that spell ports? Only Chrome can roll them.
   get #rolls() { return this.#names && !needsDoor(); }
 
-  // Open the sockets while the person is still aiming the camera. Resolves when they are open.
-  #prepareKnocker() {
-    if (!this.#knocking || this.#closed || this.#link || (this.#knocker && [undefined, this.#reply].includes(this.#knocker.usedFor))) return this.#knocker?.opened;
+  // Open the sockets while the person is still aiming the camera. Resolves when they are open. `length`: of the message.
+  #prepareKnocker(length = SHORT) {
+    if (!this.#knocking || this.#closed || this.#link || (this.#knocker && [undefined, this.#reply].includes(this.#knocker.usedFor))) {
+      return length === SHORT ? this.#knocker?.opened : this.#knocker?.opened.then(() => this.#knocker?.open(length));
+    }
     this.#knocker?.close();
     ownSha1(this.#certificate);   // so that we know it by then
     const since = performance.now();
@@ -668,7 +686,7 @@ export class PairingSession extends EventTarget {
     return knocker.opened = this.#agreeable().then(async can => {
       if (!can) return knocker.open(LONG, 1);   // the other phone likely has no doors either
       if (this.#fp) knocker.names = await waitingCreds(this.#fp);
-      return knocker.open(SHORT);
+      return knocker.open(length);
     }).then(() => console.log(`${knocker.size} sockets ready after ${Math.round(performance.now() - since)} ms`)).catch(err => console.warn('Opening sockets failed:', err));
   }
 
@@ -752,7 +770,7 @@ export class PairingSession extends EventTarget {
     const sha1 = await ownSha1(this.#certificate);
     if (reply !== this.#reply) return;
     reply.timer = setTimeout(() => knocker.close(), KNOCK_FOR_MS);
-    const count = await knocker.knock(info, { ufrag, pwd, sha1, sdp }, bytesToFp(info.fp));
+    const count = await knocker.knock(info, { ufrag, pwd, sha1, sdp, waits: reply.waits }, bytesToFp(info.fp));
     if (count) {
       console.log(`Knocking from ${count} ports`);
       setTimeout(() => {
@@ -769,8 +787,11 @@ export class PairingSession extends EventTarget {
     if (!offer?.code) return { result: 'ignored' };
     if (sameBytes(bytes, offer.reply?.bytes)) return { result: 'duplicate' };
     // Left on their screen from before one of us started over. (3.4 and earlier don't say.)
-    if (offer.deskIds.has(info.replyTo)) info.setup = 'passive';
-    else if (info.replyTo !== null && !offer.ids.has(info.replyTo)) return { result: 'stale' };
+    const { ids, deskIds } = offer, { replyTo } = info;
+    if (replyTo !== null && !ids.has(replyTo)) {
+      if (!deskIds.has(replyTo) && !ids.has(youStart(replyTo))) return { result: 'stale' };
+      info.setup = 'passive';
+    }
     if (offer.reply?.scanned) {
       const { ufrag, pwd, fp } = offer.reply.info;
       if (ufrag === info.ufrag && pwd === info.pwd && sameBytes(fp, info.fp)) {

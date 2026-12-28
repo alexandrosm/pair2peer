@@ -22,6 +22,8 @@ test('a message carries the reply, and leaves out credentials both sides know', 
     message[5] ^= 1;
     assert.equal(await decodeKnock([padded(message)], agreed), null);
   }
+  // Who starts the encryption goes along for nothing.
+  for (const r of [long(), short()]) for (const waits of [true, false]) assert.equal((await decodeKnock([padded(await encodeKnock({ ...r, waits }, agreed))], agreed)).setup, waits ? 'passive' : undefined);
   assert.equal(await encodeKnock({ ...long(), ufrag: 'deadbeef' }, agreed), null);   // Firefox
   assert.equal(await encodeKnock({ ...long(), sha1: null }, agreed), null);
 });

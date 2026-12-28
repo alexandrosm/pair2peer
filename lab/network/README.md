@@ -91,5 +91,15 @@ only have a STUN server. The routers forget a way in after 30 to 120 seconds wit
 | the same, with a relay | 0.4 s | 0.2 s | never |
 | on the same Wi-Fi after all | 0.1 s | | |
 
+Since 4.7 the app has a free relay for that, which is imitated here ([lab/relay](../relay/README.md), `--open`), and nobody
+sets up anything. `NONE=1` is as if it were gone, which gives the table above.
+
+| | the link comes back after 5 s | later |
+|---|---|---|
+| in another home | connected within 0.4 s, directly | 0.4 s after 10 minutes |
+| in another home, where the router uses a random port for every address | 0.2 to 0.5 s, through the relay | 0.3 to 0.5 s after 10 minutes |
+| on mobile data | 0.2 to 0.5 s, through the relay | 0.3 s after 2.5 minutes |
+| on the same Wi-Fi after all | one link is enough | |
+
 Chrome's local network rule is in Chrome 159 and 162 but off (December 2026). When it blocks a connection, the
 connection doesn't fail: it sends nothing and stays as it is.

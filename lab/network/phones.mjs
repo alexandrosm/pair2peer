@@ -8,7 +8,8 @@
 //
 // CAMERA=1: once connected, each watches the other one's camera (src/parts/).
 // In those with a link the two are in different places, and only a link goes there and one comes back. LATE=60000: so much
-// later. What Google's STUN server does, the one out there does.
+// later. What Google's STUN server does, the one out there does. And another one does as the free relay that the app uses.
+// NONE=1: as if that one were gone.
 //
 // AGAIN=10: once connected, one of them closes the app and opens it again, ten times. Then they should
 // find each other without a scan (src/pairing/meet.js). KILL=5: the same, but its browser is killed
@@ -133,8 +134,9 @@ ip netns add net; ip -n net link set lo up; ip -n ap link add wan0 type veth pee
 ip -n net link add nowhere type veth peer name nobody; ip -n net link set nowhere arp off up; ip -n net link set nobody up; ip -n net route add default dev nowhere    # as on the internet, what is for a private address gets lost
 ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t nat -A POSTROUTING -o wan0 -j MASQUERADE`;
   const RELAY = { urls: ['turn:203.0.113.2:3478'], username: 'pair', credential: 'let-me-through' };
-  const relayServer = () => {
-    const args = process.env.RELAY === 'coturn' ? ['turnserver', '-n', '--no-cli', '--no-tls', '--no-dtls', '--listening-ip=203.0.113.2', '--relay-ip=203.0.113.2', '--lt-cred-mech', `--user=${RELAY.username}:${RELAY.credential}`, '--realm=lab', '--log-file=/tmp/coturn.log', '--simple-log', ...(process.env.V ? ['--verbose'] : [])]
+  const FREE_PORT = 3479;
+  const relayServer = (free = false) => {
+    const args = free ? [process.execPath, fileURLToPath(new URL('../relay/turn.mjs', import.meta.url)), '--address', '203.0.113.2', '--port', String(FREE_PORT), '--open'] : process.env.RELAY === 'coturn' ? ['turnserver', '-n', '--no-cli', '--no-tls', '--no-dtls', '--listening-ip=203.0.113.2', '--relay-ip=203.0.113.2', '--lt-cred-mech', `--user=${RELAY.username}:${RELAY.credential}`, '--realm=lab', '--log-file=/tmp/coturn.log', '--simple-log', ...(process.env.V ? ['--verbose'] : [])]
       : [process.execPath, fileURLToPath(new URL('../relay/turn.mjs', import.meta.url)), '--address', '203.0.113.2', '--user', RELAY.username, '--password', RELAY.credential];
     return spawn('ip', ['netns', 'exec', 'net', ...args], { stdio: 'ignore' });
   };
@@ -146,6 +148,7 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
     sh(SETUP); try { if (s.net) sh(s.net); } catch (e) { console.log(`skip ${name}: this machine can't simulate it (${String(e.stderr).trim().split('\n')[0]})`); continue; }
     const servers = ['pa', 'pb'].map(n => spawn('ip', ['netns', 'exec', n, process.execPath, here, 'serve', path.resolve(process.env.DIST || 'dist')], { stdio: 'ignore' }));
     if ((s.relay || s.links) && !s.gone) servers.push(relayServer());
+    if (s.links && !process.env.NONE) servers.push(relayServer(true));
     if (s.v6) servers.push(spawn('ip', ['netns', 'exec', 'net', process.execPath, here, 'stun6', '2001:db8:f1::2'], { stdio: 'ignore' }));
     await sleep(500);
     const browsers = [], profiles = fs.mkdtempSync('/tmp/phones-');
@@ -161,9 +164,10 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
         if (s.grant) { const cdp = await b.target().createCDPSession(); for (const n of ['local-network-access', 'local-network', 'loopback-network']) await cdp.send('Browser.setPermission', { permission: { name: n }, setting: s.grant, origin: `http://localhost:${PORT}` }).catch(() => {}); }
         const p = await b.newPage(); p.log = [];
         if (s.as) await s.as(p);
-        if (s.links) await p.evaluateOnNewDocument(stun => {
-          window.RTCPeerConnection = class extends RTCPeerConnection { constructor(c) { super({ ...c, iceServers: (c?.iceServers ?? []).map(o => ({ ...o, urls: [o.urls].flat().flatMap(u => (/^stun:stun\.l\.google\.com:\d+$/.test(u) ? stun : u)) })) }); } };
-        }, ['stun:203.0.113.2:3478', ...(s.v6 ? ['stun:[2001:db8:f1::2]:3478'] : [])]);
+        if (s.links) await p.evaluateOnNewDocument((stun, free) => {
+          const real = u => (/^stun:stun\.l\.google\.com:\d+$/.test(u) ? stun : /^turns?:turn\.evan-brass\.net\b/.test(u) ? free : u);
+          window.RTCPeerConnection = class extends RTCPeerConnection { constructor(c) { super({ ...c, iceServers: (c?.iceServers ?? []).map(o => ({ ...o, urls: [...new Set([o.urls].flat().flatMap(real))] })) }); } };
+        }, ['stun:203.0.113.2:3478', ...(s.v6 ? ['stun:[2001:db8:f1::2]:3478'] : [])], `turn:203.0.113.2:${FREE_PORT}`);
         if (s.relay?.includes(n)) await p.evaluateOnNewDocument(relay => { localStorage['pair2peer.settings'] ??= JSON.stringify({ relay }); }, RELAY);
         // Fetching something from the Wi-Fi makes Chrome ask, and then Android. They choose Allow.
         if (s.asks) {
@@ -193,7 +197,12 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
         await a.waitForFunction(() => document.querySelector('#send-link').textContent === 'Send a link' && !document.querySelector('#send-link').disabled, { timeout: 20000 });
         const there = await a.evaluate(() => pair2peer.link), ready = Date.now() - t, b = await start('pb', there);
         phones.push(b);
-        await b.waitForFunction(() => pair2peer.phase === 'answered' && !document.querySelector('#send-reply').hidden, { timeout: 20000 });
+        const opened = Date.now();
+        await b.waitForFunction(() => pair2peer.connected || (pair2peer.phase === 'answered' && !document.querySelector('#send-reply').hidden), { timeout: 20000, polling: 50 });
+        if (await b.evaluate(() => pair2peer.connected)) {
+          console.log(`ok   ${name}: the link was ready after ${ready} ms (${there.length} letters), and one was enough: connected ${Date.now() - opened} ms after the app had opened there\n       B: ${await b.evaluate(() => pair2peer.diagnostics().then(d => d.path))}`);
+          continue;
+        }
         await sleep(Number(process.env.LATE) || 5000);
         const back = await b.evaluate(() => pair2peer.link), tab = await a.browser().newPage(), since = Date.now();
         await tab.goto(back);

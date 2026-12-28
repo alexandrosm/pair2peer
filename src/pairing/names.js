@@ -264,11 +264,12 @@ export class Roller {
     this.#config = { bundlePolicy: 'max-compat', ...(certificate && { certificates: [certificate] }) };
   }
 
-  /** Opens `count` sockets under a name that spells a port, then collects more names. Resolves to their connection. */
+  /** Opens `count` sockets under a name that spells a port, then collects more names. Resolves to their connection, if any. */
   async open(count) {
     const set = await this.#roll();
     if (!set) return null;
     await this.#widen(set, count);
+    if (this.#closed) return void set.pc.close();
     this.#set = set;
     for (let i = 0; i < ROLLING; i++) this.#collect().catch(err => { if (!this.#closed) console.warn('Rolling names stopped:', err); });
     return set.pc;
@@ -319,6 +320,8 @@ export class Roller {
       while (!this.#closed && (this.#saying || (!this.#call && this.#kept.size >= KEEP))) await this.#news();
       const name = await this.#roll();
       if (this.#closed) return name?.pc.close();
+      // One for each port is enough. Among 300 there are mostly two that spell the same.
+      if (this.#kept.has(name.port)) { name.pc.close(); continue; }
       this.#kept.set(name.port, name);
       if (this.#call) this.#try(name);
     }

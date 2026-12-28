@@ -5,7 +5,8 @@
 //
 // Everything runs on the device: connections to itself, and checks sent to ports on its own address
 // that nothing listens on. Only a few packets to addresses where nobody is, and the optional hub search, go
-// out to the local network. And if there is a relay in the settings, it is tried.
+// out to the local network. Servers on the internet are asked only if someone has chosen that before: if there is a relay in
+// the settings, or after "They're somewhere else".
 
 import { VERSION, COMMIT } from '../build-info.js';
 import { runSelfTest } from './selftest.js';
@@ -16,7 +17,7 @@ import { counted, roomFor } from '../pairing/room.js';
 import { deriveCreds, bytesToFp, parseSDP } from '../codec/sdp-codec-v3.js';
 import { describeFlags } from '../flags.js';
 import { findHub, searchOrder, LAB_HUB_FINGERPRINT, LAB_HUB_PORT } from '../net/find-hub.js';
-import { hostOf, relayInWords, tryRelay } from '../net/relay.js';
+import { hostOf, lookFromOutside, relayInWords, tryRelay } from '../net/relay.js';
 import { aboutDevice, answers, describeDevice, homeNetworks, near, needsNearbyDevices, sendsVia, tryNetwork } from '../net/trouble.js';
 import { PARTS, partsHere } from '../parts/catalogue.js';
 import { findLight } from '../parts/drivers.js';
@@ -237,22 +238,23 @@ function header(flags, device) {
   ];
 }
 
-const SECTIONS = 9;            // how many checks there are, for the progress bar. One more with a relay
+const SECTIONS = 9;            // how many checks there are, for the progress bar. One more over the internet
 const MEETING = 240;           // connections that two devices need to find each other again
 const SECTION_MS = 45000;
 const ASK_MS = 5000;           // for a question the browser should answer at once
 
 /**
  * `onProgress(text, step, { done, total, until })`: `until` is when this check is given up, in performance.now() time.
- * `missed`: the addresses of a device that we couldn't reach. `relay`: from the settings.
+ * `missed`: the addresses of a device that we couldn't reach. `relay`: the one we use, if any. `outside`: may we ask Google's
+ * server, too?
  */
-export async function runReport({ flags = new Set(), missed = [], relay = null, onProgress = () => {} } = {}) {
+export async function runReport({ flags = new Set(), missed = [], relay = null, outside = false, onProgress = () => {} } = {}) {
   const device = await aboutDevice();
   const lines = header(flags, device);
   const facts = {};
   let failures = 0;
   let current = '';
-  const progress = { done: 0, total: SECTIONS + Number(!!relay), until: 0 };
+  const progress = { done: 0, total: SECTIONS + Number(outside || !!relay), until: 0 };
   const add = (mark, name, detail) => {
     if (mark === 'fail') failures++;
     lines.push(fmt(mark, name, detail));
@@ -365,7 +367,14 @@ export async function runReport({ flags = new Set(), missed = [], relay = null, 
     if (kept !== false && needsNearbyDevices(device)) add('info', 'To allow it', `Settings → Apps → ${device.browser} → Permissions → Nearby devices`);
   });
 
-  if (relay) await section('Relay', async add => {
+  if (outside || relay) await section('Over the internet', async add => {
+    if (outside) {
+      const { v4, v6, moves, sure } = await lookFromOutside(relay), by = [v4 && 'IPv4', v6 && 'IPv6'].filter(Boolean).join(' and ');
+      add(by ? 'ok' : 'no', 'Seen from outside', by ? `by ${by}` : 'no server answers');
+      if (v4 && (moves || sure)) add('info', 'Its router, or the mobile network', !moves ? 'keeps one port for everyone, so others can find it'
+        : `uses another port for every address, so ${v6 ? 'others find it only by IPv6 or through a relay' : 'it takes a relay'}`);
+    }
+    if (!relay) return;
     const result = await tryRelay(relay);
     add(result.ok ? 'ok' : 'no', hostOf(relay), relayInWords(result, relay));
   });

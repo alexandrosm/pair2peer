@@ -7,8 +7,13 @@
 // the raw bytes; base64 would take a third more. The scheme and host are in capitals, which QR
 // codes also store more tightly, and which mean the same thing. Everything after # stays in the
 // browser: it is never sent to the server.
+//
+// Before 4.7 the app can't use a code that names a relay at an IPv6 address. Such a link has an r before the digits, which
+// means nothing to those versions. So a phone that still has one of them leaves the link alone, updates itself within
+// seconds, and then takes it.
 
-import { InvalidCodeError } from './sdp-codec-v3.js';
+import { InvalidCodeError, decode } from './sdp-codec-v3.js';
+import { answersEarly } from '../net/relay.js';
 
 const MAX_BYTES = 300;
 const digitsFor = byteCount => Math.ceil(byteCount * 8 * Math.log10(2));
@@ -30,14 +35,21 @@ export function digitsToBytes(digits) {
   return out;
 }
 
+function takesNew(bytes) {
+  try {
+    const { type, cands } = decode(bytes);
+    return type === 'offer' && answersEarly(cands);
+  } catch { return false; }
+}
+
 export function codeToLink(bytes, base) {
   const { origin, pathname } = new URL(base);
-  return `${origin.toUpperCase()}${pathname}#${bytesToDigits(bytes)}`;
+  return `${origin.toUpperCase()}${pathname}#${takesNew(bytes) ? 'r' : ''}${bytesToDigits(bytes)}`;
 }
 
 /** The code in a link or a location.hash, or null if there is none. */
 export function linkToCode(text) {
-  const m = /^(?:https?:\/\/[^\s#]+)?#(\d+)$/i.exec(String(text).trim());
+  const m = /^(?:https?:\/\/[^\s#]+)?#r?(\d+)$/i.exec(String(text).trim());
   if (!m) return null;
   try { return digitsToBytes(m[1]); } catch { return null; }
 }

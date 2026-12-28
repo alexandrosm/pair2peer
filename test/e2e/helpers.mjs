@@ -41,10 +41,13 @@ export function chromePath() {
   return found;
 }
 
+// Servers out there that the app may ask. No test does: where one needs them, it has its own (withServers in relay.test.mjs).
+const OUT_THERE = ['turn.evan-brass.net', 'stun.l.google.com'];
+
 export async function launchBrowser(extra = []) {
   return puppeteer.launch({
     executablePath: chromePath(),
-    args: ['--headless=new', '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', ...extra],
+    args: ['--headless=new', '--no-sandbox', `--host-resolver-rules=${OUT_THERE.map(host => `MAP ${host} ~NOTFOUND`).join(', ')}`, '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', ...extra],
   });
 }
 
@@ -53,6 +56,9 @@ export async function launchBrowser(extra = []) {
 export async function openApp(browser, url, { context: existing = null, as = null, bothScan = false, viewport = { width: 390, height: 844, deviceScaleFactor: 2 } } = {}) {
   const context = existing ?? await browser.createBrowserContext();
   const page = await context.newPage();
+  // Look every 50 ms, and not when the browser draws: it hardly does that for a page that nobody looks at.
+  const wait = page.waitForFunction.bind(page);
+  page.waitForFunction = (fn, options = {}, ...args) => wait(fn, { polling: 50, ...options }, ...args);
   await page.setViewport(viewport);
   if (as) await as(page);
   // The setting for two scans, unless the page has changed it since.

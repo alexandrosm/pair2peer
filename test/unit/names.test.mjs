@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomInt } from 'node:crypto';
 import { chooseCalls } from '../../src/pairing/calls.js';
 import { deskId, deskOf, splitDoors, theirAnswer, vector } from '../../src/pairing/knock.js';
-import { nameOf, portOf, wordFor, wordOf } from '../../src/pairing/names.js';
+import { Roller, nameOf, portOf, wordFor, wordOf } from '../../src/pairing/names.js';
 import { decode, encodeInfo, offerId, parseSDP } from '../../src/codec/sdp-codec-v3.js';
 
 const host = (port, addr = '192.168.1.20') => ({ kind: 'host', addr, port });
@@ -66,4 +66,37 @@ test('names: each section can expect someone else', () => {
   assert.equal(calling.split(/^m=/m)[2].includes('50000'), true);
   assert.equal(calling.split(/^m=/m)[1].includes('candidate'), false);
   assert.equal(parseSDP(calling).setup ?? 'active', 'active');
+});
+
+test('names: of two that spell the same port only one is kept, and in the end every connection is closed', async () => {
+  const real = [globalThis.RTCPeerConnection, globalThis.RTCRtpReceiver], all = [], sleep = ms => new Promise(r => setTimeout(r, ms));
+  let rolled = 0;
+  globalThis.RTCRtpReceiver = { getCapabilities: () => ({ codecs: [] }) };
+  globalThis.RTCPeerConnection = class extends EventTarget {
+    open = true;
+    constructor() { super(); all.push(this); }
+    getTransceivers() { return []; }
+    addTransceiver() { return {}; }
+    async setRemoteDescription() { /* fine */ }
+    async createAnswer() { await sleep(1); return { type: 'answer', sdp: `a=ice-ufrag:${nameOf(40000 + rolled++ % 5)}\r\n` }; }
+    async createOffer() { return { type: 'offer', sdp: '' }; }
+    async setLocalDescription() { this.dispatchEvent(Object.assign(new Event('icecandidate'), { candidate: { sdpMLineIndex: 0, protocol: 'udp', candidate: 'candidate:1 1 udp 1 192.168.1.20 40000 typ host' } })); }
+    close() { this.open = false; }
+  };
+  const open = () => all.filter(pc => pc.open).length;
+  try {
+    const roller = new Roller();
+    assert.ok(await roller.open(1));
+    while (all.length < 40) await sleep(5);
+    assert.ok(open() <= 1 + 5 + 3, `${open()} are open: the first, one for each port, and three that are being rolled`);
+    roller.close();
+    await sleep(100);
+    assert.equal(open(), 0);
+    // Closed before it was ready.
+    const early = new Roller(), opening = early.open(1);
+    early.close();
+    await opening;
+    await sleep(50);
+    assert.equal(open(), 0);
+  } finally { [globalThis.RTCPeerConnection, globalThis.RTCRtpReceiver] = real; }
 });
