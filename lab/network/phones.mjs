@@ -197,7 +197,12 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
         await a.waitForFunction(() => document.querySelector('#send-link').textContent === 'Send a link' && !document.querySelector('#send-link').disabled, { timeout: 20000 });
         const there = await a.evaluate(() => pair2peer.link), ready = Date.now() - t, b = await start('pb', there);
         phones.push(b);
-        await b.waitForFunction(() => pair2peer.phase === 'answered' && !document.querySelector('#send-reply').hidden, { timeout: 20000 });
+        const opened = Date.now();
+        await b.waitForFunction(() => pair2peer.connected || (pair2peer.phase === 'answered' && !document.querySelector('#send-reply').hidden), { timeout: 20000, polling: 50 });
+        if (await b.evaluate(() => pair2peer.connected)) {
+          console.log(`ok   ${name}: the link was ready after ${ready} ms (${there.length} letters), and one was enough: connected ${Date.now() - opened} ms after the app had opened there\n       B: ${await b.evaluate(() => pair2peer.diagnostics().then(d => d.path))}`);
+          continue;
+        }
         await sleep(Number(process.env.LATE) || 5000);
         const back = await b.evaluate(() => pair2peer.link), tab = await a.browser().newPage(), since = Date.now();
         await tab.goto(back);
