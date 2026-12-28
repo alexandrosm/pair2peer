@@ -110,7 +110,8 @@ credentials as the offer, whose ports are in the code too. A page can see the po
 connectivity checks to a door, through `getStats()`; the address is hidden. So:
 
 1. After scanning, the device writes its reply as a message. *Short*, 22 bytes: SHA-1 of its
-   certificate (20) and a check (2), the start of SHA-256(the rest). *Long*, 43 bytes: the same with
+   certificate (20) and a check (2), the start of SHA-256(the rest), or the same with every bit flipped (see *Who starts the
+   encryption* in 1.5). *Long*, 43 bytes: the same with
    its ICE ufrag (3) and password (18) in front. Short is for browsers that let a page choose its
    ICE credentials: they are then the first 21 bytes of HMAC-SHA-256(`pair2peer reply`), keyed with
    the ICE password from the code, which both sides can work out.
@@ -347,7 +348,7 @@ somewhere else* or *Try over the internet* (since 4.6), see below. All of it is 
 [`src/net/relay.js`](../src/net/relay.js), and [lab/relay](../lab/relay/README.md) has a small server to try it with.
 
 **In the code.** The offer then has two more addresses: where its device is seen from outside (srflx), and where the relay
-takes calls for it (relay). That's 14 bytes. It says nothing about the relay's name or password. The code is first
+takes calls for it (relay). That's 14 bytes, or 26 if the relay has an IPv6 address. It says nothing about the relay's name or password. The code is first
 shown without them, so pairing at home is as quick as ever: one scan, by the same knocks to the same host addresses.
 
 **Being let in.** A relay passes on only what comes from addresses that its user has named (RFC 8656, permissions), and
@@ -378,12 +379,28 @@ internet*. From then on, until the page is closed, connections ask Google's STUN
 has one more address (srflx), and the reply comes back as above. When it arrives, both have called the other one's address, so
 both routers let them in. That fails where a router or a mobile network uses another port for every address it sends to.
 But many of those have IPv6, which knows no such routers. So the code then names a device's IPv6 addresses as well (19 bytes
-each, two at most), and where both have one that is enough. Otherwise it takes a relay.
+each, two at most), and where both have one that is enough. Otherwise it takes a relay, and there is one for that.
 
 Such devices are marked `far` in `members`, so that others in the group are introduced to them the same way.
 
-**A relay for everyone.** Whoever builds the app can put a TURN server in (`RELAY`, see the README). It is used only after one
-of those two taps, too.
+**A relay for everyone.** The app knows a free one that asks for no account, [turn.evan-brass.net](https://turn.evan-brass.net), or
+the one that it was built with (`RELAY`, see the README). It is used only after one of those two taps, too, and by the browser only if
+nothing else works. The free one does two things differently from what is said above:
+
+- It lets in whoever calls, so nobody has to be named.
+- It takes calls at IPv6 addresses only, and passes on to such addresses only. Most devices have none. But two that both use this
+  relay reach each other there all the same. So whoever gets a code that names a relay at an IPv6 address uses this one as
+  well, without having chosen anything. (Whoever made the code has.)
+
+A link waits for the relay's address, though not for longer than 5 seconds. And since calls get in, the first device learns when
+someone opens it: *They've opened your link*.
+
+**Who starts the encryption.** Normally the one who replies. But where the relay lets in whoever calls, the browser that made the code
+answers those calls long before it has the reply. The other one then takes the path for good, starts the handshake, and nobody goes on
+with it. Browsers give up on that after about 160 seconds, for ever, and a link may take longer to come back. So a reply to a code
+that names a relay at an IPv6 address leaves the start to the other side (`a=setup:passive`), which goes ahead once it has the reply.
+It says so without taking more room: in the offer id (2), or in the check when it's knocked (1.3). With that, replies that came
+back after 5, 10 and 19 minutes connected within 0.1 s in Chrome, Firefox and WebKit. Without it, after 5 minutes only Firefox did.
 
 **Finding a direct way.** Two devices that are connected through a relay look for a direct way as well: right away,
 then after 6, 12, 25 and 50 seconds and every two minutes from then on, and whenever someone returns to the app or asks for it.
@@ -437,7 +454,7 @@ of bytes. Every field is a prefix code; nothing is byte-aligned except the end.
 | | `110` + 128 bits | mDNS name `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.local` (the UUID) |
 | | `111` + 128 bits | IPv6 |
 | &nbsp;&nbsp;port | first candidate: 16 bits | later candidates: `1` = same port as the previous one, `0` + 16 bits |
-| offer id | 16 bits, answers only, since 3.5 | first candidate port of the offer being answered, 0 if it had none |
+| offer id | 16 bits, answers only, since 3.5 | first candidate port of the offer being answered, 0 if it had none. With every bit flipped it says `a=setup:passive` instead (since 4.7, see 1.5) |
 | padding | zero bits to the byte boundary | |
 
 ### 2.1 What the encoder sends
@@ -786,12 +803,15 @@ admit members.
   the clear), so a check proves less. DTLS still authenticates both ends.
 - **Proximity.** A QR code can be photographed and shown somewhere else. With default settings the
   copy is only usable from the same network, because pairing is LAN-only. With a relay or public STUN there are ways in
-  from elsewhere, but none that takes a single scan: the device that showed the code has to scan or open the reply, too.
+  from elsewhere, but none that takes a single scan: the device that showed the code has to scan or open the reply, too. That
+  holds for a relay that lets in whoever calls as well: doors are at home, and an offer without them doesn't listen for knocks
+  while it can be reached from outside. (A device that it knows may get in with one, 1.2: that one proves who it is.)
   FIDO's cross-device sign-in adds a Bluetooth proximity check for
   this reason; pair2peer relies on the network boundary and the check code.
 - **Network exposure.** With default settings no ICE servers are configured: the browser contacts
   nothing but the other device. With public STUN enabled, or once someone wants to connect over the internet (1.5), Google's
-  STUN server learns each device's public IP address. With a relay (1.5), whoever runs it learns the addresses of both, when they are connected through it and
+  STUN server learns each device's public IP address, and so does the relay for everyone. Whoever runs a relay (1.5) learns the addresses
+  of both, when they are connected through it and
   how much they send. It can't read or change any of that: DTLS goes from one device to the other. Its name and password stay on
   the device where they were entered, unless someone there offers them to a connected device and someone here accepts.
 - **Not covered yet.** Someone who photographs both screens

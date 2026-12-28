@@ -102,13 +102,19 @@ export async function agreedCreds(secret) {
 export const fits = ({ ufrag, pwd }) => /^[A-Za-z0-9+/]{4}$/.test(ufrag) && /^[A-Za-z0-9+/]{24}$/.test(pwd);
 
 export const withCheck = async body => Uint8Array.of(...body, ...(await sha(body)).slice(0, CHECK));
+// The same message with every bit of the check the other way round, which says: you start the encryption.
+const youStart = message => message.map((x, i) => (i < message.length - CHECK ? x : x ^ 255));
 
-/** Resolves to the message; without credentials if they are the `agreed` ones. Null if it can't be one. */
-export async function encodeKnock({ ufrag, pwd, sha1 }, agreed) {
+/**
+ * Resolves to the message; without credentials if they are the `agreed` ones. Null if it can't be one. `waits`: whoever replies
+ * leaves it to the other side to start the encryption.
+ */
+export async function encodeKnock({ ufrag, pwd, sha1, waits = false }, agreed) {
   if (sha1?.length !== FP) return null;
-  if (ufrag === agreed.ufrag && pwd === agreed.pwd) return withCheck(sha1);
-  if (!fits({ ufrag, pwd })) return null;
-  return withCheck(Uint8Array.of(...fromB64(ufrag), ...fromB64(pwd), ...sha1));
+  const usual = ufrag === agreed.ufrag && pwd === agreed.pwd;
+  if (!usual && !fits({ ufrag, pwd })) return null;
+  const message = await withCheck(usual ? sha1 : Uint8Array.of(...fromB64(ufrag), ...fromB64(pwd), ...sha1));
+  return waits ? youStart(message) : message;
 }
 
 const half = (length, parts) => Math.ceil(length / parts);
@@ -119,10 +125,10 @@ export const inParts = (message, parts) => Array.from({ length: parts }, (_, i) 
 export async function decodeKnock(sums, agreed) {
   for (const length of [SHORT, LONG]) {
     const message = Uint8Array.from(sums.flatMap(sum => [...sum.slice(0, half(length, sums.length))])).slice(0, length);
-    const body = message.slice(0, length - CHECK);
-    if (!sameBytes(await withCheck(body), message)) continue;
+    const body = message.slice(0, length - CHECK), right = await withCheck(body), waits = sameBytes(youStart(right), message);
+    if (!waits && !sameBytes(right, message)) continue;
     const creds = length === SHORT ? agreed : toCreds(body);
-    return { type: 'answer', ufrag: creds.ufrag, pwd: creds.pwd, fpAlg: 'sha-1', fp: body.slice(-FP), cands: [] };
+    return { type: 'answer', ufrag: creds.ufrag, pwd: creds.pwd, fpAlg: 'sha-1', fp: body.slice(-FP), cands: [], ...(waits && { setup: 'passive' }) };
   }
   return null;
 }

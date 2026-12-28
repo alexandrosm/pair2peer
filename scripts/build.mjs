@@ -10,9 +10,12 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { root, esbuildOptions, buildInfo } from './build-config.mjs';
+import { cleanRelay, hostOf, readRelay } from '../src/net/relay.js';
 
 const out = path.resolve(process.env.OUT ?? path.join(root, 'dist'));
 const rel = p => path.relative(out, p).split(path.sep).join('/');
+const relay = process.env.RELAY?.trim();
+if (relay && relay !== 'none' && !cleanRelay(readRelay(relay))) throw new Error('RELAY has to hold the address, the name and the password of a TURN server, or say none');
 
 await fs.rm(out, { recursive: true, force: true });
 
@@ -70,6 +73,6 @@ const info = { ...buildInfo(), build: buildId, files: assets };
 await fs.writeFile(path.join(out, 'version.json'), JSON.stringify(info, null, 2) + '\n');
 
 const size = async f => (await fs.stat(path.join(out, f))).size;
-console.log(`Built pair2peer ${info.version} (${info.commit}) into ${path.relative(process.cwd(), out) || '.'}/, build ${buildId}${process.env.RELAY ? ', with a relay for everyone' : ''}`);
+console.log(`Built pair2peer ${info.version} (${info.commit}) into ${path.relative(process.cwd(), out) || '.'}/, build ${buildId}${relay ? `, with ${relay === 'none' ? 'no relay' : hostOf(readRelay(relay))} for everyone` : ''}`);
 console.log(`  ${js}  ${((await size(js)) / 1024).toFixed(1)} KiB`);
 console.log(`  ${css}  ${((await size(css)) / 1024).toFixed(1)} KiB`);

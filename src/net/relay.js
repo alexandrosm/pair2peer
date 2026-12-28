@@ -1,6 +1,6 @@
 // A relay passes on what two devices send each other when they can't reach each other directly: a TURN server that
-// someone has entered in Settings. Without one, nothing here is used. It sees their addresses and how much they send, but
-// can't read any of it.
+// someone has entered in Settings, or the one for everyone (COMMON_RELAY), which is used only over the internet, once
+// someone has chosen that. It sees their addresses and how much they send, but can't read any of it.
 //
 // Only one of the two needs it. Its code then also says where the relay takes calls for it. A relay lets nobody in whose
 // address it hasn't been told, though, and there are three ways to that:
@@ -10,7 +10,7 @@
 //   Both are behind the same router. Then their address out there is the same, so we name our own (letIn).
 //   Both use the same relay. Then it's the relay's own address, and we name that.
 
-import { candidateLine, ipv6ToBig } from '../codec/sdp-codec-v3.js';
+import { candidateLine, ipv6ToBig, parseSDP } from '../codec/sdp-codec-v3.js';
 import { PUBLIC_STUN } from '../settings.js';
 import { classifyAddress } from './diagnostics.js';
 
@@ -42,25 +42,45 @@ export function cleanRelay(relay) {
   return good ? { urls: [...urls], username, credential } : null;
 }
 
-/** A relay for everyone, if whoever has built this app has put one in. It's used only over the internet, see below. */
-export const COMMON_RELAY = cleanRelay(readRelay(typeof __P2P_RELAY__ === 'string' ? __P2P_RELAY__ : ''));
+/**
+ * Free, for anybody's app, and it takes no account: an experiment by Evan Brass (https://turn.evan-brass.net, whose page says
+ * to enter this). Nobody promises that it stays. Then it's as if there were none, and most homes find each other all the same.
+ *
+ * It does two things differently. It lets in whoever calls. And it has IPv6 addresses only, so nobody can call there who has
+ * no IPv6, except through the same relay. So whoever gets a code with such an address uses this one, too (askWhereWeAre).
+ */
+const FREE_RELAY = { urls: ['turn:turn.evan-brass.net', 'turn:turn.evan-brass.net?transport=tcp', 'turns:turn.evan-brass.net:443?transport=tcp'], username: 'user', credential: 'password' };
+/** What the relay for everyone is if this app was built with `text` as RELAY (README): that one, none, or else the free one. */
+export const commonRelay = text => (text.trim() === 'none' ? null : cleanRelay(readRelay(text)) ?? FREE_RELAY);
+export const COMMON_RELAY = commonRelay(typeof __P2P_RELAY__ === 'string' ? __P2P_RELAY__ : '');
 
 export const serversOf = relay => (relay ? [{ urls: [...relay.urls], username: relay.username, credential: relay.credential }] : []);
+/** Each server once. A browser would ask it as often as it's listed. */
+export const once = servers => [...new Map(servers.map(s => [[s.urls].flat().join(), s])).values()];
 /** The relay to use, or null. `outside`: someone here wants to connect over the internet, for now. */
 export const relayFor = (settings, outside = false) => cleanRelay(settings.relay) ?? (outside ? COMMON_RELAY : null);
 /** What `iceServers` of our connections are, by the settings. */
 export const iceServersFor = (settings, outside = false) => [...serversOf(relayFor(settings, outside)), ...(settings.publicStun || outside ? PUBLIC_STUN.map(s => ({ ...s })) : [])];
 /** Can the one that shows a code with these addresses be reached from outside its own network? */
 export const reachable = cands => cands.some(c => c.kind !== 'host');
+/**
+ * Does the relay in this code let in whoever calls, as the free one does? It's told by its IPv6 address. Then the browser there answers
+ * long before it has the reply, so whoever replies must leave it to the other side to start the encryption: browsers give up on
+ * that for good if nobody goes on with it for 160 seconds, and a link may well take longer to come back.
+ */
+export const answersEarly = cands => cands.some(c => c.kind === 'relay' && c.addr.includes(':'));
 /** Its name, to show to people. */
 export const hostOf = relay => /^turns?:([a-z\d.-]+)/i.exec(relay.urls[0])[1];
 
-/** For someone with the code `info`: servers that tell us the address we call from, if the code can be answered from afar. */
+/**
+ * For someone with the code `info`: servers that tell us the address we call from, if the code can be answered from afar. And
+ * the relay for everyone, if it takes one to call the other device at its relay.
+ */
 export function askWhereWeAre({ cands }) {
   if (!reachable(cands)) return [];
-  // A relay likely answers such questions too, at the usual port.
-  const relays = [...new Set(cands.filter(c => c.kind === 'relay').map(c => c.addr))];
-  return [{ urls: [...relays.map(a => `stun:${a}:3478`), ...PUBLIC_STUN.map(s => s.urls)] }];
+  // A relay likely answers such questions too, at the usual port. (Those with IPv6 are of the kind that doesn't.)
+  const relays = [...new Set(cands.filter(c => c.kind === 'relay' && !c.addr.includes(':')).map(c => c.addr))];
+  return [{ urls: [...relays.map(a => `stun:${a}:3478`), ...PUBLIC_STUN.map(s => s.urls)] }, ...serversOf(answersEarly(cands) ? COMMON_RELAY : null)];
 }
 
 const NOBODY = 65535;            // a port where nobody answers. Only the address counts, and Chrome wants one above 1023
@@ -101,9 +121,38 @@ export function abroad(stats, maybe = false) {
   const ends = endsOf(stats);
   if (!ends) return null;
   const [{ address: ours }, { candidateType, address }] = ends;
+  if (ends.some(end => end.candidateType === 'relay')) return true;
   // With IPv6 the addresses are the same from outside as at home. But those of one home begin alike.
   if ([ours, address].every(a => a?.includes(':')) && sameHomeV6(ours, address)) return false;
-  return ends.some(end => ['srflx', 'relay'].includes(end.candidateType)) || (candidateType === 'prflx' && (address ? classifyAddress(address) === 'public' : maybe));
+  return ends.some(end => end.candidateType === 'srflx') || (candidateType === 'prflx' && (address ? classifyAddress(address) === 'public' : maybe));
+}
+
+/**
+ * How a device with these candidates is seen from outside: by IPv4, by IPv6, and whether that changes with who is looking. Then
+ * its router, or the mobile network, uses another port for every address, and nobody can find it by IPv4.
+ */
+export function fromOutside(cands) {
+  const [v4, v6] = [/^[\d.]+$/, /^[23][0-9a-f]{3}:/i].map(like => cands.filter(c => c.kind !== 'relay' && like.test(c.addr))), seen = v4.filter(c => c.kind === 'srflx');
+  return { v4: seen.length > 0, v6: v6.length > 0, moves: seen.some(c => seen.some(o => o.addr === c.addr && o.port !== c.port)) };
+}
+const LOOK_MS = 6000;
+/** The same for this device: asks Google's server, and `relay` if there is one. `sure`: both have answered, so `moves` says something. */
+export async function lookFromOutside(relay, ms = LOOK_MS) {
+  const [, host, port = 3478] = /^turns?:([^:?]+)(?::(\d+))?/i.exec(relay?.urls[0]) ?? [], failed = new Set();
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: [...PUBLIC_STUN.map(s => s.urls), ...(host ? [`stun:${host}:${port}`] : [])] }] });
+  try {
+    pc.addEventListener('icecandidateerror', e => failed.add(e.url));
+    pc.createDataChannel('x');
+    const all = new Promise(resolve => {
+      pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') resolve(true); });
+      setTimeout(resolve, ms, false);
+    });
+    await pc.setLocalDescription(await pc.createOffer());
+    const complete = await all;
+    return { ...fromOutside(parseSDP(pc.localDescription.sdp).cands), sure: complete && !!host && !failed.size };
+  } finally {
+    pc.close();
+  }
 }
 
 const TRY_MS = 10000;
@@ -150,12 +199,12 @@ export async function tryRelay(relay, ms = TRY_MS) {
   }
 }
 
-/** The outcome in words. */
-export function relayInWords({ ok, ms, reached, code }, relay) {
+/** The outcome in words. `ours`: someone here has entered it, so there may be something wrong with that. */
+export function relayInWords({ ok, ms, reached, code }, relay, ours = true) {
   const host = hostOf(relay);
   if (ok) return `It works: ${host} answers within ${Math.max(1, Math.round(ms))} ms.`;
   if (reached) return `${host} answers, but nothing came back through it. It may still work between two devices.`;
   if (code === 401 || code === 403) return `${host} doesn't accept this name and password.`;
   if (code === 486 || code === 508) return `${host} has no room right now. The allowance for this month may be used up.`;
-  return `${host} doesn't answer. Check the address, and that this device is online.`;
+  return `${host} doesn't answer. ${ours ? 'Check the address, and that this device is online.' : 'Is this device online?'}`;
 }

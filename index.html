@@ -162,6 +162,7 @@
     <details id="relay" class="panel">
       <summary>Relay: <span id="relay-name">none</span></summary>
       <p class="fine">For when two devices can't reach each other, or aren't in the same place. A TURN server then passes on what they send. Whoever runs it sees their addresses and how much they send, but can't read it. The direct way always comes first, and only one of the two needs this.</p>
+      <p id="relay-common" class="fine" hidden></p>
       <form id="relay-form" class="stack">
         <input id="relay-server" aria-label="Server" placeholder="Server, like turn:relay.example.com:3478" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
         <input id="relay-user" aria-label="Name" placeholder="Name" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
