@@ -72,6 +72,9 @@ An offer is shown as a link: the app's address, `#`, and the code's bytes as dec
 - The bytes are read as one big-endian number and padded with zeros to `ceil(8n · log10 2)` digits
   for `n` bytes. Each length belongs to one byte count, so leading zeros survive; a digit count or
   a value that fits no byte count is rejected.
+- An `r` before the digits says that it takes 4.7 or later: the code names a relay at an IPv6 address (1.5), which made earlier
+  versions fail. To them such a link says nothing. So a phone with one of those stored shows its own code, updates itself
+  within seconds, and the new version finds the link still there.
 - The scheme and host are in capitals. QR codes store capitals and digits compactly, so a link
   costs one QR version (four modules a side) more than the bare bytes. Replies are only read by the
   app and stay as bytes.

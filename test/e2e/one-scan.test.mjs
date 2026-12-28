@@ -54,6 +54,9 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
         const hash = await a.page.evaluate(() => new URL(pair2peer.link).hash);
         const b = await open(hash);
         await Promise.all([connected(a, 15000), connected(b, 15000)]);
+        // The link is used up. What follows is a code for the next one, not another reply to the same link.
+        await b.page.waitForFunction(() => ['offering', 'answered'].includes(pair2peer.phase), { timeout: 15000 });
+        assert.equal(await b.page.evaluate(() => pair2peer.phase), 'offering');
         await close(a, b);
       });
 

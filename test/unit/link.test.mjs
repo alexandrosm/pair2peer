@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { QRReader } from '../../src/qr/reader.js';
 import { codeToLink, linkToCode, scanToCode, bytesToDigits, digitsToBytes, lanBase, viaFromScan } from '../../src/codec/link.js';
 import { textToCode, codeToText } from '../../src/codec/text.js';
+import { encodeInfo } from '../../src/codec/sdp-codec-v3.js';
 import { qrPixels, makeQR, qrVersion } from '../../src/qr/render.js';
 import { deviceName, canDerive } from '../../src/pairing/identity.js';
 
@@ -48,6 +49,17 @@ test('raw codes and other QR codes are not mistaken for links', () => {
     assert.equal(scanToCode(bytes), bytes);
   }
   for (const s of ['https://example.com/menu', 'https://example.com/#top', '#', '']) assert.equal(linkToCode(s), null);
+});
+
+test('a link that older versions can\'t use says nothing to them, and they leave it alone', () => {
+  const before47 = text => /^(?:https?:\/\/[^\s#]+)?#(\d+)$/i.test(text);     // what they take for one
+  const code = (type, addr) => encodeInfo({ ufrag: 'abcd', pwd: 'A'.repeat(24), fpAlg: 'sha-256', fp: new Uint8Array(32).fill(5),
+    cands: [{ kind: 'host', addr: '192.168.1.20', port: 50000 }, { kind: 'relay', addr, port: 61000 }] }, type, { includeIPv6: true, ...(type === 'answer' && { replyTo: 1 }) });
+  for (const [type, addr, older] of [['offer', '198.51.100.7', true], ['offer', '2001:db8::7', false], ['answer', '2001:db8::7', true]]) {
+    const bytes = code(type, addr), link = codeToLink(bytes, BASE);
+    assert.equal(before47(link), older, `${type} ${addr}`);
+    assert.deepEqual([linkToCode(link), linkToCode(new URL(link).hash), scanToCode(ascii(link)), textToCode(link)], [bytes, bytes, bytes, bytes]);
+  }
 });
 
 test('?via= is accepted only for home network addresses', () => {

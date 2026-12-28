@@ -741,6 +741,7 @@ function celebrateConnection() {
 function onOpen(s, detail) {
   session = null;
   pairing = false;
+  linkCode = null;               // it has done its work, even if start() isn't back yet. It's not for the next one
   if (!connected()) {
     group = newGroup();
     usedCamera = useCamera;
