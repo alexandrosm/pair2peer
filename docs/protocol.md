@@ -9,12 +9,13 @@ the app sends once connected. The reference implementation is
 ## 1. Pairing flow
 
 One phone shows a code; whoever scans it shows a reply; the first phone gets that over the network
-(1.3), or else scans it. At most two scans, in either order, with no "host" or "guest" button. Phones
-that have met before often need none (1.4).
+(1.3), or by mail if there is no direct way (1.6), or else scans it. So one scan is enough on any network, or a link instead of
+it. It takes a second one only where neither gets through. There is no "host" or "guest" button. Phones that have met before
+often need no scan (1.4).
 
 1. Every unpaired device keeps one **offer** connection open: an `RTCPeerConnection` with no ICE
-   servers (unless the user has entered a relay or enabled public STUN) and a data channel. It waits up to 2.5 s for its
-   own addresses and shows the encoded offer as a QR code. What a server finds out is added to the code when it comes. All
+   servers and a data channel. It waits up to 2.5 s for its own addresses and shows the encoded offer as a QR code. (With the
+   internet switched off in Settings and a relay entered, the relay's address is added when it comes, see 1.5.) All
    of a device's connections use the same ECDSA P-256 certificate, so its DTLS fingerprint is always the same.
 2. A device that scans an offer answers it on a **second** connection and shows the encoded reply.
    Its own offer connection stays open behind it.
@@ -74,7 +75,8 @@ An offer is shown as a link: the app's address, `#`, and the code's bytes as dec
   a value that fits no byte count is rejected.
 - An `r` before the digits says that it takes 4.7 or later: the code names a relay at an IPv6 address (1.5), which made earlier
   versions fail. To them such a link says nothing. So a phone with one of those stored shows its own code, updates itself
-  within seconds, and the new version finds the link still there.
+  within seconds, and the new version finds the link still there. Likewise `#i` and the bytes in base64url, from 4.8 on: that's an
+  invitation (1.6), a link to send to someone rather than to show.
 - The scheme and host are in capitals. QR codes store capitals and digits compactly, so a link
   costs one QR version (four modules a side) more than the bare bytes. Replies are only read by the
   app and stay as bytes.
@@ -345,9 +347,9 @@ and [lab/network](../lab/network/README.md). Not yet measured on phones.
 
 ### 1.5 Through a relay, and over the internet
 
-Since 4.3, for devices that can't reach each other directly, or aren't in the same place. Nothing here happens unless
-someone has entered a TURN server (*Settings → Relay*), and only one of the two needs it; or unless someone taps *They're
-somewhere else* or *Try over the internet* (since 4.6), see below. All of it is in
+Since 4.3, for devices that can't reach each other directly, or aren't in the same place. The relay is a TURN server, the one that
+someone has entered (*Settings → Relay*; only one of the two needs one), or else one for everyone. How two devices agree on such a
+connection is in 1.6. This is about what it takes to connect through a relay or from outside, also with nothing but codes. It's in
 [`src/net/relay.js`](../src/net/relay.js), and [lab/relay](../lab/relay/README.md) has a small server to try it with.
 
 **In the code.** The offer then has two more addresses: where its device is seen from outside (srflx), and where the relay
@@ -366,41 +368,31 @@ the offer's side doesn't know who is going to call. There are three ways to that
 
 The last two also let the relay be on the side that scans.
 
-**Somewhere else.** *Can't scan?* sends the offer as a link, as always, and whoever opens it gets their reply as a link
-to send back. Opened on the first device, it is passed on to the tab with the offer (a `BroadcastChannel`). In between may
-lie many minutes, but browsers give up on a connection after 5 to 15 seconds. So the replying side adds the outside addresses
-to it again every 2 seconds, for up to 20 minutes, each time with another `foundation`: Chrome and Safari take no notice of
-one that they have given up on. That has the browser go on calling, on the same connection with the same credentials, and lets
-it come back from `failed`. It also keeps a way in open in the router there, which otherwise closes after half a minute or
-two. The offering side stays reachable because its browser asks the STUN or TURN server again every 10 seconds. (Tried in
-Chrome 159, Firefox and WebKit. On simulated networks with routers: connected 0.2 s after a reply that took 100 s. Before 4.6,
-Chrome and Safari stopped calling after 15 seconds, so a reply had to come back within a minute or so.)
+**Keeping it up.** It may take a while until the reply gets back, but browsers give up on a connection after 5 to 15 seconds. So
+the replying side adds the outside addresses to it again every 2 seconds, for up to 20 minutes, each time with another
+`foundation`: Chrome and Safari take no notice of one that they have given up on. That has the browser go on calling, on the same
+connection with the same credentials, and lets it come back from `failed`. It also keeps a way in open in the router there, which
+otherwise closes after half a minute or two.
 
-**With nothing set up.** Two people in different homes mostly need no relay, only each other's address as seen from outside. So
-*Can't scan?* has a choice, *They're somewhere else*, and after a failure on different networks there is *Try over the
-internet*. From then on, until the page is closed, connections ask Google's STUN server where they are seen from. The offer then
-has one more address (srflx), and the reply comes back as above. When it arrives, both have called the other one's address, so
-both routers let them in. That fails where a router or a mobile network uses another port for every address it sends to.
-But many of those have IPv6, which knows no such routers. So the code then names a device's IPv6 addresses as well (19 bytes
-each, two at most), and where both have one that is enough. Otherwise it takes a relay, and there is one for that.
+**Which addresses.** Two homes mostly need no relay, only each other's address as seen from outside: both call the other one's, so
+both routers let them in. That fails where a router or a mobile network uses another port for every address it sends to. But many of
+those have IPv6, which knows no such routers. So a code that is to work from outside also names a device's IPv6 addresses (19 bytes
+each, two at most), and where both have one that is enough. Otherwise it takes a relay.
 
-Such devices are marked `far` in `members`, so that others in the group are introduced to them the same way.
+Such codes are what members of a group exchange about someone who isn't on the same network (`far` in `members`). And one is on
+screen if a relay has been entered and the internet is switched off: then the two may meet at a relay in the house.
 
 **A relay for everyone.** The app knows a free one that asks for no account, [turn.evan-brass.net](https://turn.evan-brass.net), or
-the one that it was built with (`RELAY`, see the README). It is used only after one of those two taps, too, and by the browser only if
-nothing else works. The free one does two things differently from what is said above:
+the one that it was built with (`RELAY`, see the README). It is asked only for connections that go over the internet, and used by the
+browser only if nothing else works. The free one does two things differently from what is said above:
 
 - It lets in whoever calls, so nobody has to be named.
 - It takes calls at IPv6 addresses only, and passes on to such addresses only. Most devices have none. But two that both use this
-  relay reach each other there all the same. So whoever gets a code that names a relay at an IPv6 address uses this one as
-  well, without having chosen anything. (Whoever made the code has.)
-
-A link waits for the relay's address, though not for longer than 5 seconds. And since calls get in, the first device learns when
-someone opens it: *They've opened your link*.
+  relay reach each other there all the same. So whoever gets a code that names a relay at an IPv6 address uses this one as well.
 
 **Who starts the encryption.** Normally the one who replies. But where the relay lets in whoever calls, the browser that made the code
 answers those calls long before it has the reply. The other one then takes the path for good, starts the handshake, and nobody goes on
-with it. Browsers give up on that after about 160 seconds, for ever, and a link may take longer to come back. So a reply to a code
+with it. Browsers give up on that after about 160 seconds, for ever, and a reply may take longer to come back. So a reply to a code
 that names a relay at an IPv6 address leaves the start to the other side (`a=setup:passive`), which goes ahead once it has the reply.
 It says so without taking more room: in the offer id (2), or in the check when it's knocked (1.3). With that, replies that came
 back after 5, 10 and 19 minutes connected within 0.1 s in Chrome, Firefox and WebKit. Without it, after 5 minutes only Firefox did.
@@ -437,7 +429,64 @@ ICE servers for it.
 
 Both show the same conclusion, each from its own side, with what to do about it.
 
-### 1.6 Earlier: one scan each
+### 1.6 By mail: one scan or one link, on any network
+
+Since 4.8. A code says where a device is, and that helps only those who can get there. But it also has a secret, the ICE password,
+which both devices know once it has been scanned. So they can write to each other, wherever they are
+([`src/net/mail.js`](../src/net/mail.js), [`src/pairing/afar.js`](../src/pairing/afar.js)). *Settings → Use the internet where it
+helps* switches all of it off.
+
+**Letters** go through public servers that pass on short messages to whoever asks for them: MQTT brokers and Nostr relays. They take
+no account, and none of them has to be trusted:
+
+- The *topic*, where a letter goes, is the first 16 bytes of HMAC-SHA-256(`pair2peer letters: place`), in hex, keyed with the ICE
+  password.
+- A letter is JSON, encrypted with AES-256-GCM under HMAC-SHA-256(`pair2peer letters: key`), keyed likewise: base64 of a random
+  12-byte IV and the rest. `from` in it is a random name for this page, and one with a `to` is for that one only.
+- On MQTT (3.1.1 over WebSocket) that is the payload, sent with QoS 0. On Nostr it's the `content` of an event with the tag
+  `["x", topic]`, of a kind from 20000 to 29999 that follows from the topic: relays pass those on and don't store them for long. The
+  signature that Nostr demands is made with a key that the page has made up. Events are dated 5 minutes ahead, because relays turn
+  away what's older than a minute, but take what's a quarter of an hour early: so a clock may be wrong.
+
+A device uses the first four servers in its list that work, and the first copy of a letter counts. Each server has to give back a
+letter of our own first. One that doesn't within 5.5 seconds, or can't be reached, is replaced by the next in the list.
+([lab/mail](../lab/mail/README.md) has the measurements, and a stand-in for tests.)
+
+**Who writes what.** Whoever shows a code is the *host*, those who have scanned it are *guests*. Letters are `{ type, from, to, … }`:
+
+| | type | |
+|---|---|---|
+| guest | `hi { code }` | I've read your code, and this is my reply to it. Again after 1.5, 3, 6, 12, 25 and then every 50 seconds, until someone answers |
+| host | `ok { now }` | I'm here and have it. `now: true`: that reply is of no use, so go on right away |
+| | `here` | I'm here: whenever a line to a server comes up, or the page comes back to the front. Whoever has been waiting says `hi` again |
+| guest | `sdp { no, sdp }`, `ice { no, ice }` | the offer of a new connection, the `no`th, and addresses that turned up later |
+| host | the same two | the answer, and its addresses |
+| | `wait` | someone else was quicker. It's your turn in a moment, when I'm `here` again |
+| | `gone` | that code isn't good any more |
+
+**After a scan.** The scanner knocks as ever (1.3), and says `hi`, with its reply. If the knocks don't get through, the host uses the
+one that came by mail. That alone makes one scan enough for browsers that can't knock. If there's a direct way, they are connected
+before anything else happens, and no STUN or TURN server hears of it. If there's no sign of one 1.2 s after the knocks went out (none
+was answered), or 4 s after `ok` where some were, the scanner gives up on that connection and sends an offer for a new one, with
+Google's STUN server and the relay (1.5). From there on it's ordinary WebRTC: both browsers know all addresses of both sides and take
+the best way that works, which may still be a direct one. Whoever is connected through a relay goes on looking for a direct way (1.5).
+
+**A link** (*Can't scan? Send a link*) is an *invitation* ([`src/pairing/invitations.js`](../src/pairing/invitations.js)): a code of
+its own, 54 bytes, with a random password, the device's fingerprint and no address. So all of it goes by mail. The device remembers
+the last five for a week, also when the page has been closed, and is the host of each whenever the app is open. Whoever opens one waits
+until it is, for as long as the page there stays open. It lets in one device: the first whose connection opens, and from then on only
+the one with that fingerprint, as often as it comes back.
+
+**Several at once.** All those around a table may scan the same code. The host connects to whoever is first. Those who come within 20
+seconds after that get in as well, one after the other, about 3 seconds each. Where several connections may open at the same time, the
+host has the say: it sends `{"type":"meet"}` on the one it takes (twice, 0.4 s apart), and a guest that has heard from it by mail waits
+for that before it believes to be connected. If two devices have scanned each other, the one with the larger fingerprint is the host.
+
+**What it means for security.** The guest checks that the answer has the fingerprint in the code, so nobody can pass for the host, not
+even someone else who has the code. The host knows only that the guest has read its code, as with knocking. But now that can be done
+from anywhere: see *Proximity* in 6.
+
+### 1.7 Earlier: one scan each
 
 3.4 had a separate mode in which each phone wrote the other's answer from its offer. It took the
 same two scans, and needed its own credentials, DTLS role, timeouts and fallback. The rule above
@@ -813,19 +862,20 @@ admit members.
   and in the lab a peer without the password never even appeared in the other side's stats: only
   someone who saw the code can start a connection to it. With derived credentials (2.2) the password follows from the fingerprint, which isn't secret (DTLS 1.2 sends the certificate in
   the clear), so a check proves less. DTLS still authenticates both ends.
-- **Proximity.** A QR code can be photographed and shown somewhere else. With default settings the
-  copy is only usable from the same network, because pairing is LAN-only. With a relay or public STUN there are ways in
-  from elsewhere, but none that takes a single scan: the device that showed the code has to scan or open the reply, too. That
-  holds for a relay that lets in whoever calls as well: doors are at home, and an offer without them doesn't listen for knocks
-  while it can be reached from outside.
-  FIDO's cross-device sign-in adds a Bluetooth proximity check for
-  this reason; pair2peer relies on the network boundary and the check code.
-- **Network exposure.** With default settings no ICE servers are configured: the browser contacts
-  nothing but the other device. With public STUN enabled, or once someone wants to connect over the internet (1.5), Google's
-  STUN server learns each device's public IP address, and so does the relay for everyone. Whoever runs a relay (1.5) learns the addresses
+- **Proximity.** A QR code can be photographed and shown somewhere else. Since 4.8 the copy is good there, too, for as long as the
+  code is on screen and 20 seconds longer: whoever has it can get in by mail (1.6). A link that was sent is good for a week, for one
+  device. Everyone who gets in shows up in the list of devices, and can do no more than ask. *Both phones must scan* keeps out those
+  who have only seen the screen, and with *Use the internet where it helps* off a copy is only usable from the same network. (A relay
+  in a code, 1.5, lets nobody in with a single scan either: doors are at home, and an offer without them doesn't listen for knocks
+  while it can be reached from outside.) FIDO's cross-device sign-in adds a Bluetooth proximity check for
+  this reason; pair2peer relies on people seeing who has joined, and on the check code.
+- **Network exposure.** While a device shows its code, or waits for someone who got a link, it's connected to four public servers
+  that pass letters on (1.6). They learn its IP address and which other one it writes to, but not what, nor what app this is. Google's
+  STUN server and the relay for everyone are asked only when there's no direct way (1.5). Whoever runs a relay learns the addresses
   of both, when they are connected through it and
   how much they send. It can't read or change any of that: DTLS goes from one device to the other. Its name and password stay on
-  the device where they were entered, unless someone there offers them to a connected device and someone here accepts.
+  the device where they were entered, unless someone there offers them to a connected device and someone here accepts. With *Use the
+  internet where it helps* off the browser contacts nothing but the other device, and a relay if one has been entered.
 - **Not covered yet.** Someone who photographs both screens
   learns fingerprints and ICE credentials, but cannot complete DTLS without the private keys, which
   never leave the browser.
@@ -845,7 +895,7 @@ admit members.
   seen one of its codes, can find out whether it has the app open on the same network, and make it try
   the devices it knows. To get in they would need the private key of one of those. Nobody can send a
   device calling beyond its own network, and it calls only where it has met the other one.
-- **Links.** The code in a link comes after `#`, which browsers don't send to the server, and the
+- **Links.** A link lets in whoever has it, so it's as private as the way it was sent. The code in it comes after `#`, which browsers don't send to the server, and the
   page removes it from the address at once. Whoever controls the page a link opens controls the
   app on that phone: that is GitHub Pages normally, or a computer running `npm run serve`, over
   plain http that others on the network could tamper with. An app only points its codes at such a

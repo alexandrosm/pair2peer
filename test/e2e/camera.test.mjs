@@ -7,8 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import puppeteer from 'puppeteer-core';
-import { startServer, chromePath } from './helpers.mjs';
+import { launchBrowser, startServer } from './helpers.mjs';
 import { qrPixels } from '../../src/qr/render.js';
 import { codeToLink } from '../../src/codec/link.js';
 import { toFrames } from '../../src/qr/frames.js';
@@ -39,10 +38,7 @@ for (const [name, content, lightOnDark] of [['light-on-dark (3.0)', offer, true]
   test(`the camera reads a ${name} code`, async () => {
     const file = path.join(dir, `code-${name.length}.y4m`);
     fs.writeFileSync(file, videoOf(content, { lightOnDark }));
-    const browser = await puppeteer.launch({
-      executablePath: chromePath(),
-      args: ['--headless=new', '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${file}`],
-    });
+    const browser = await launchBrowser([`--use-file-for-fake-video-capture=${file}`]);
     try {
       const page = await browser.newPage();
       await page.goto(server.url);
@@ -67,10 +63,7 @@ test('the camera reads a report off another phone\'s screen, code by code', asyn
   }
   const file = path.join(dir, 'report.y4m');
   fs.writeFileSync(file, Buffer.concat([Buffer.from(`YUV4MPEG2 W${W} H${H} F15:1 Ip A1:1 C420jpeg\n`), ...picture]));
-  const browser = await puppeteer.launch({
-    executablePath: chromePath(),
-    args: ['--headless=new', '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${file}`],
-  });
+  const browser = await launchBrowser([`--use-file-for-fake-video-capture=${file}`]);
   try {
     const page = await browser.newPage(), since = Date.now();
     await page.goto(server.url);

@@ -27,6 +27,6 @@ Asked from a machine of GitHub's in the USA, in December 2026, out of a browser:
 
 The app's list has 13 of them: both kinds in turns, near and far, run by different people. It connects to the first four that work.
 
-**With the app**, from the same place: two phones whose addresses at home lead nowhere were connected 1.8 s after one scan, of which 1.2 s are for
-the direct way to show itself; and 1.0 s after one link was opened, loading the app included. (Both were behind the same address there, so they
-needed no relay in the end.)
+**With the app**, from the same place: two phones that can only meet at the real relay were connected 2.1 s after one scan, of which 1.2 s are
+for the direct way to show itself, and 1.3 s after one link was opened, loading the app included. (`node lab/mail/public.mjs` tries that.)
+The first server passed letters on 0.8 s after the app had started.

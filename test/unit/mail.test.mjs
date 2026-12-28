@@ -110,6 +110,19 @@ test('a phone that was asleep calls again at once, as its lines may be dead', as
   assert.ok(!boxA.got.some(l => l.type === 'lost'));
 });
 
+test('without any server it says so soon, and again when one is back', async () => {
+  const server = await start();
+  server.dead = true;
+  const a = mailOver([server.url('nostr'), server.url('mqtt')]), changes = [];
+  a.addEventListener('change', () => changes.push([a.up, a.gaveUp]));
+  boxIn(a, SECRET, () => ({ type: 'here' }));
+  assert.equal(a.gaveUp, false);
+  await until(() => a.gaveUp, 1000);
+  server.dead = false;
+  await until(() => a.up);                 // tried again by itself
+  assert.deepEqual(changes, [[false, true], [true, false]]);
+});
+
 test('nobody is called before there is something to write, nor when there is no box any more', async () => {
   const server = await start(), a = mailOver([server.url('nostr')]);
   await new Promise(r => setTimeout(r, 100));

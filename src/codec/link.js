@@ -11,6 +11,12 @@
 // Before 4.7 the app can't use a code that names a relay at an IPv6 address. Such a link has an r before the digits, which
 // means nothing to those versions. So a phone that still has one of them leaves the link alone, updates itself within
 // seconds, and then takes it.
+//
+// A link that goes to someone as text (../pairing/invitations.js) needn't fit into a QR code, and should look like any other:
+//
+//   https://alexandrosm.github.io/pair2peer/#i<the bytes in base64url>
+//
+// Versions before 4.8 leave it alone, too.
 
 import { InvalidCodeError, decode } from './sdp-codec-v3.js';
 import { answersEarly } from '../net/relay.js';
@@ -47,11 +53,13 @@ export function codeToLink(bytes, base) {
   return `${origin.toUpperCase()}${pathname}#${takesNew(bytes) ? 'r' : ''}${bytesToDigits(bytes)}`;
 }
 
+/** An invitation as a link. It ends in a letter: some apps take a - or _ there for something that isn't part of it. */
+export const invitationToLink = (bytes, base) => `${new URL(base).href}#i${btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+
 /** The code in a link or a location.hash, or null if there is none. */
 export function linkToCode(text) {
-  const m = /^(?:https?:\/\/[^\s#]+)?#r?(\d+)$/i.exec(String(text).trim());
-  if (!m) return null;
-  try { return digitsToBytes(m[1]); } catch { return null; }
+  const [, digits, letters] = /^(?:https?:\/\/[^\s#]+)?#(?:r?(\d+)|i([\w-]{40,}))$/i.exec(String(text).trim()) ?? [];
+  try { return digits ? digitsToBytes(digits) : letters ? Uint8Array.from(atob(letters.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)) : null; } catch { return null; }
 }
 
 /** What a camera read, as code bytes: a link's code if it is one, otherwise the bytes themselves. */

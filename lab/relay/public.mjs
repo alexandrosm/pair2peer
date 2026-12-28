@@ -8,7 +8,7 @@ import { launchBrowser, startServer } from '../../test/e2e/helpers.mjs';
 import { COMMON_RELAY } from '../../src/net/relay.js';
 
 const SIZE = 1e6, WAIT_MS = 15000;
-const server = await startServer(), browser = await launchBrowser(['--host-resolver-rules=']);     // the tests don't get out there
+const server = await startServer(), browser = await launchBrowser([], { keepIn: false });
 const page = await browser.newPage();
 await page.goto(`${server.url}version.json`);
 let good = 0;

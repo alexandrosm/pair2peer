@@ -31,7 +31,7 @@ test('relay: what comes from elsewhere is checked, and a password never shows', 
   assert.deepEqual(cleanRelay({ ...good, more: 1 }), good);
   for (const bad of [null, {}, { ...good, urls: [] }, { ...good, urls: 'turn:x' }, { ...good, urls: ['https://x'] }, { ...good, urls: ['turn:x y'] }, { ...good, username: '' }, { ...good, credential: 7 }, { ...good, urls: Array(5).fill('turn:x') }]) assert.equal(cleanRelay(bad), null);
   assert.equal(hostOf(good), 'relay.example.com');
-  assert.deepEqual(iceServersFor({ relay: good, publicStun: true }), [good, { urls: 'stun:stun.l.google.com:19302' }]);
+  assert.deepEqual(iceServersFor({ relay: good, internet: true }, true), [good, { urls: 'stun:stun.l.google.com:19302' }]);
   assert.deepEqual(iceServersFor({ relay: { urls: ['x'] } }), []);
   for (const result of [{ ok: true, ms: 34.4 }, { reached: true }, { code: 401 }, { code: 486 }, { code: 701 }, {}]) assert.ok(relayInWords(result, good).includes('relay.example.com') && !relayInWords(result, good).includes('secret'));
 });
@@ -57,7 +57,7 @@ test('relay: one that takes calls at IPv6 addresses only, which most can do only
   assert.deepEqual(read.cands, [host, out, at6]);
   const ask = askWhereWeAre(read);
   assert.deepEqual(ask, [{ urls: ['stun:stun.l.google.com:19302'] }, COMMON_RELAY], 'it is not asked where we are');
-  assert.deepEqual(once([...iceServersFor({ relay: null }, true), ...ask]).filter(s => s.username), [COMMON_RELAY], 'we may be using it already');
+  assert.deepEqual(once([...iceServersFor({ relay: null, internet: true }, true), ...ask]).filter(s => s.username), [COMMON_RELAY], 'we may be using it already');
   assert.deepEqual(askWhereWeAre({ cands: [host, out, at] }).filter(s => s.username), [], 'anybody can call the others');
   assert.deepEqual([[host, out], [host, at], read.cands].map(answersEarly), [false, false, true]);
 });
@@ -106,10 +106,11 @@ test('relay: over the internet, or on a network that both are on', () => {
 
 test('relay: over the internet, for those who have set up nothing', () => {
   const stun = { urls: 'stun:stun.l.google.com:19302' }, own = { urls: ['turn:mine.example.com:3478'], username: 'me', credential: 'pw' };
-  assert.deepEqual(iceServersFor({ relay: null, publicStun: false }), [], 'nobody is asked anything');
-  assert.deepEqual(iceServersFor({ relay: null, publicStun: false }, true), [COMMON_RELAY, stun]);
-  assert.deepEqual(iceServersFor({ relay: own, publicStun: false }, true), [own, stun]);
-  assert.deepEqual([relayFor({ relay: own }), relayFor({ relay: null }), relayFor({ relay: null }, true)], [own, null, COMMON_RELAY]);
+  assert.deepEqual(iceServersFor({ relay: null, internet: true }), [], 'nobody is asked anything');
+  assert.deepEqual(iceServersFor({ relay: null, internet: true }, true), [COMMON_RELAY, stun]);
+  assert.deepEqual(iceServersFor({ relay: own, internet: true }, true), [own, stun]);
+  assert.deepEqual([relayFor({ relay: own }), relayFor({ relay: null, internet: true }), relayFor({ relay: null, internet: true }, true)], [own, null, COMMON_RELAY]);
+  assert.deepEqual([iceServersFor({ relay: null, internet: false }, true), iceServersFor({ relay: own, internet: false }, true)], [[], [own]], 'switched off: only one\'s own');
   assert.deepEqual([reachable([{ kind: 'host' }]), reachable([]), reachable([{ kind: 'host' }, { kind: 'srflx' }])], [false, false, true]);
 });
 
@@ -174,6 +175,10 @@ test('ways: two together know where it fails', () => {
   assert.ok(wayInWords({ kind: 'android', at: 'here' }, saw({ kept: true }), other(), 'moto g84').allow);
   assert.equal(wayInWords({ kind: 'android', at: 'there' }, saw(), other({ kept: true }), 'moto g84').allow, null);
   assert.equal(wayInWords({ kind: 'apart', at: 'between' }, saw(), other(), 'moto g84').allow, null);
+  const both = wayInWords({ kind: 'android', at: 'both' }, saw({ kept: true }), other({ kept: true }), 'moto g84');
+  assert.equal(both.text, 'Android keeps Chrome off the Wi-Fi on both of them.');
+  assert.equal(both.steps.length, 2);
+  assert.ok(both.allow);
 });
 
 test('ways: what the other device says is not taken at its word', () => {

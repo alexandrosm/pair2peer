@@ -1,18 +1,19 @@
 // Every pair of browser engines, both ways round, with one scan. If that isn't enough it counts as a
 // failure, and a second scan follows after 8 seconds, as people do it. And each engine with the hub.
-// Then without a scan: whoever has met the hub, or has met Chrome, only opens the app again. And through a relay, with two
-// scans, when there's no direct way: through one that the first has in its settings, and with nothing set up, over the internet.
+// Then without a scan: whoever has met the hub, or has met Chrome, only opens the app again. And where there's no direct way: with one scan
+// and with one link, over an internet that is only on this computer, and with two scans through a relay that the first has in its settings.
 //
 //   (cd test/browsers && npm install && npm run install-browsers) && (cd lab/super-hub && npm install)
-//   npm run build && npm run test:browsers
+//   npm run build && npm run test:browsers [hub pairs again faces strict relay internet report]
 //
 // WebKit here is Safari's engine on Linux, not Safari: it has no camera, so it hides its addresses
 // behind .local names. HIDDEN=1 leaves them hidden; they only resolve where multicast works.
 
 import { firefox, webkit } from 'playwright-core';
-import { startServer, launchBrowser, openApp, sleep } from '../e2e/helpers.mjs';
+import { cutOff, startServer, launchBrowser, openApp, sleep } from '../e2e/helpers.mjs';
 import { startHub, lanAddress } from '../../lab/super-hub/hub.mjs';
 import { startRelay } from '../../lab/relay/turn.mjs';
+import { startMail } from '../../lab/mail/server.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,21 +29,23 @@ const others = {
 // Chrome as it will be when pages can't change ICE credentials any more.
 const strict = await launchBrowser(['--force-fieldtrials=WebRTC-NoSdpMangleUfrag/Enabled/']);
 const errors = [];
+const parts = process.argv.slice(2), on = part => !parts.length || parts.includes(part);
 // A star means: with the switch on for what gives the strict one and Firefox one scan (src/pairing/names.js). The strict one
 // turns that on by itself.
-// `relay`: it has this one in its settings, and gets nowhere without it until window.walled is false. `free`: where the free
-// relay is that the app uses over the internet, and likewise. `home`: there's no wall.
-const wall = ({ relay, free, home = false }) => {
-  if (relay) localStorage['pair2peer.settings'] ??= JSON.stringify({ relay });
-  window.walled = !home;
-  const real = o => ({ ...o, urls: [...new Set([o.urls].flat().map(u => (/^turns?:turn\.evan-brass\.net\b/.test(u) ? free : /^stun:stun\.l\.google/.test(u) ? free.replace('turn:', 'stun:') : u)))] });
-  window.RTCPeerConnection = class extends RTCPeerConnection { constructor(config) { super({ ...config, ...(free && { iceServers: (config?.iceServers ?? []).map(real) }), ...(window.walled && { iceTransportPolicy: 'relay' }) }); } };
+// `relay`: it has this one in its settings, and gets nowhere without it until window.walled is false. `out`: what stands in for the servers
+// out there, { mail, free }. Without that nobody answers there. `away`: nothing gets through to it directly. `link`: open this.
+const out = { mail: await startMail(), free: await startRelay({ address: lanAddress(), open: true }) };
+const world = ({ relay, mail, free }) => {
+  if (relay) localStorage['pair2peer.settings'] ??= JSON.stringify({ relay, internet: false });
+  window.walled = !!relay;
+  navigator.share = async what => { window.shared = what; };
+  window.WebSocket = class extends WebSocket { constructor(url, ...rest) { super(/^wss:/.test(url) ? mail?.[url.endsWith('/mqtt') ? 'mqtt' : 'nostr'] ?? 'ws://127.0.0.1:3479/' : url, ...rest); } };
+  const real = o => ({ ...o, urls: [...new Set([o.urls].flat().map(u => (!/evan-brass|google/.test(u) ? u : !free ? 'stun:127.0.0.1:3479' : /^turn/.test(u) ? free : free.replace('turn:', 'stun:'))))] });
+  window.RTCPeerConnection = class extends RTCPeerConnection { constructor(config) { super({ ...config, iceServers: (config?.iceServers ?? []).map(real), ...(window.walled && { iceTransportPolicy: 'relay' }) }); } };
 };
-const open = async (starred, { relay = null, free = null, home = false } = {}) => {
-  const [name, star] = starred.split(/(?=\*)/), url = server.url + (star ? '?flags=names' : '');
-  if (name === 'chrome' && (relay || free)) return (await openApp(chrome, url, { as: page => page.evaluateOnNewDocument(wall, { relay, free, home }) })).page;
-  if (name === 'chrome') return (await openApp(chrome, url)).page;
-  if (name === 'strict') return (await openApp(strict, url)).page;
+const open = async (starred, { relay = null, online = false, away = false, link = null } = {}) => {
+  const [name, star] = starred.split(/(?=\*)/), url = link ?? server.url + (star ? '?flags=names' : ''), as = { relay, mail: online && { mqtt: out.mail.url('mqtt'), nostr: out.mail.url('nostr') }, free: online && out.free.url };
+  if (name === 'chrome' || name === 'strict') return (await openApp(name === 'chrome' ? chrome : strict, url, { as: async page => { await page.evaluateOnNewDocument(world, as); if (away) await cutOff()(page); } })).page;
   const page = await (await others[name].newContext()).newPage();
   // With the camera on, Safari shows real addresses. This one has no camera, so put them in.
   if (name === 'webkit' && !process.env.HIDDEN) await page.addInitScript(ip => {
@@ -52,10 +55,11 @@ const open = async (starred, { relay = null, free = null, home = false } = {}) =
       return d && { type: d.type, sdp: d.sdp.replace(/\S+\.local/g, ip) };
     } });
   }, lanAddress());
-  if (relay || free) await page.addInitScript(wall, { relay, free, home });
+  await page.addInitScript(world, as);
+  if (away) await cutOff()({ evaluateOnNewDocument: fn => page.addInitScript(fn) });
   page.on('pageerror', e => errors.push(`${name}: ${e.message}`));
   await page.goto(url);
-  for (let i = 0; i < 100 && !await page.evaluate(() => window.pair2peer?.code?.length > 0); i++) await sleep(100);
+  for (let i = 0; i < 100 && !await page.evaluate(() => window.pair2peer?.code?.length > 0 || window.pair2peer?.connected || ['answered', 'connecting'].includes(window.pair2peer?.phase)); i++) await sleep(100);
   return page;
 };
 const code = p => p.evaluate(() => Array.from(pair2peer.code ?? []));
@@ -71,7 +75,7 @@ const within = async (ms, ...pages) => {
 const names = ['chrome', 'firefox', 'webkit'];
 let failed = 0;
 try {
-  for (const name of names) {
+  if (on('hub')) for (const name of names) {
     const times = [];
     for (let i = 0; i < 5; i++) {
       const p = await open(name);
@@ -91,7 +95,7 @@ try {
     failed += times.length - good.length;
     console.log(`hub    <- ${name.padEnd(8)} ${good.length}/${times.length} with one scan, median ${good[good.length >> 1]} ms`);
   }
-  for (const shows of names) for (const scans of names) {
+  if (on('pairs')) for (const shows of names) for (const scans of names) {
     const [a, b] = [await open(shows), await open(scans)];
     await sleep(1500);
     await accept(b, await code(a));
@@ -106,7 +110,7 @@ try {
     await a.close();
     await b.close();
   }
-  for (const name of names) {
+  if (on('again')) for (const name of names) {
     const [a, b] = [await open('chrome'), await open(name)];
     await sleep(1000);
     await accept(b, await code(a));
@@ -133,7 +137,7 @@ try {
   }
   // Face to face each camera sees the other's screen, whatever is on it. Then no pair may notice.
   const all = ['strict', 'firefox', 'webkit'];
-  for (const [x, y] of [...all.flatMap((x, i) => all.slice(i).map(y => [x, y])), ['strict*', 'firefox*']]) {
+  if (on('faces')) for (const [x, y] of [...all.flatMap((x, i) => all.slice(i).map(y => [x, y])), ['strict*', 'firefox*']]) {
     const [a, b] = [await open(x), await open(y)];
     await sleep(1000);
     let on = true;
@@ -154,7 +158,7 @@ try {
   }
   // Only a Firefox that has never met the strict one needs the second scan, and should say so at once. Otherwise they don't,
   // given a few seconds to aim, and nobody else should notice it.
-  for (const [shows, scans] of [['strict', 'strict'], ['strict', 'firefox'], ['strict', 'webkit'], ['webkit', 'strict'], ['firefox', 'strict'], ['firefox*', 'strict'], ['firefox', 'strict*'],
+  if (on('strict')) for (const [shows, scans] of [['strict', 'strict'], ['strict', 'firefox'], ['strict', 'webkit'], ['webkit', 'strict'], ['firefox', 'strict'], ['firefox*', 'strict'], ['firefox', 'strict*'],
     ['firefox*', 'strict*'], ['strict*', 'firefox*'], ['strict*', 'strict*'], ['webkit*', 'strict*'], ['firefox*', 'chrome'], ['firefox*', 'firefox*'], ['firefox*', 'webkit']]) {
     const [a, b] = [await open(shows), await open(scans)];
     await sleep(shows === 'firefox*' && scans.startsWith('strict') ? 5000 : 1500);
@@ -173,7 +177,7 @@ try {
     await b.close();
   }
   // Firefox meets the strict one for the first time: two scans. From then on it listens for it, and one is enough.
-  {
+  if (on('strict')) {
     const [a, b] = [await open('firefox'), await open('strict')], took = [];
     for (let i = 0; i < 3; i++) {
       await sleep(i ? 5000 : 1500);
@@ -191,7 +195,7 @@ try {
     await b.close();
   }
   // The second scan comes while the reply is still on its way, which here names the desk rather than the offer.
-  {
+  if (on('strict')) {
     const [a, b] = [await open('firefox*'), await open('strict*')];
     await sleep(3000);
     await accept(b, await code(a));
@@ -204,7 +208,7 @@ try {
   }
   // No direct way for the first one, which has a relay. Where they meet, and then on their own once the way is clear.
   const relay = await startRelay({ address: lanAddress() });
-  for (const shows of names) for (const scans of names) {
+  if (on('relay')) for (const shows of names) for (const scans of names) {
     const [a, b] = [await open(shows, { relay: { urls: [relay.url], username: relay.user, credential: relay.password } }), await open(scans)];
     await sleep(1000);
     await accept(b, await code(a));
@@ -222,41 +226,37 @@ try {
     await b.close();
   }
   relay.close();
-  // Nobody lets anybody in, and nobody has set up anything. The first one says that the other is somewhere else.
-  const free = await startRelay({ address: lanAddress(), open: true });
-  for (const shows of names) for (const scans of names) {
-    const [a, b] = [await open(shows, { free: free.url }), await open(scans, { free: free.url })], t = Date.now();
-    await a.evaluate(() => { document.querySelector('#cant-scan').click(); document.querySelector('#elsewhere').click(); });
-    for (let i = 0; i < 100 && await a.evaluate(() => document.querySelector('#send-link').disabled); i++) await sleep(50);
-    const ready = Date.now() - t;
-    await accept(b, await code(a));
-    await sleep(1000);
-    const since = Date.now(), result = await accept(a, await code(b)), ms = await within(8000, a, b);
-    if (ms === null) failed++;
-    console.log(`${shows.padEnd(8)} ~~ ${scans.padEnd(8)} over the internet, through the free relay: the link was ready after ${ready} ms, ${ms === null ? `${result}, NO CONNECTION` : `connected ${Date.now() - since} ms after the reply`}`);
-    await a.close();
-    await b.close();
-  }
-  // And if they are in the same place after all, one scan is enough, as always.
-  for (const shows of names) for (const scans of names) {
-    const [a, b] = [await open(shows, { free: free.url, home: true }), await open(scans, { free: free.url, home: true })];
-    await sleep(1000);
-    await a.evaluate(() => { document.querySelector('#cant-scan').click(); document.querySelector('#elsewhere').click(); });
-    for (let i = 0; i < 100 && await a.evaluate(() => document.querySelector('#send-link').disabled); i++) await sleep(50);
-    await accept(b, await code(a));
-    let ms = await within(8000, a, b), two = null;
-    if (ms === null) {
-      failed++;
-      const result = await accept(a, await code(b));
-      two = `${result}, ${await within(8000, a, b)} ms after the second`;
+  // Nothing gets through directly, and nobody has set up anything: one scan, and one link. And if there is a way after all, they take it.
+  const ready = async (...pages) => { for (const p of pages) for (let i = 0; i < 100 && !await p.evaluate(() => pair2peer.mail.length > 0); i++) await sleep(50); };
+  const way = async p => { for (let i = 0; i < 60; i++) { const is = await p.evaluate(() => pair2peer.members[0]?.relayed); if (is != null) return is ? 'through the relay' : 'directly'; await sleep(50); } return 'NO WAY'; };
+  if (on('internet')) for (const [what, options, wanted] of [['one scan, no direct way', { online: true, away: true }, 'through the relay'], ['one scan, a direct way', { online: true }, 'directly'], ['one link, no direct way', { online: true, away: true }, 'through the relay'], ['one link, a direct way', { online: true }, 'directly']]) {
+    for (const shows of names) for (const scans of names) {
+      const a = await open(shows, options);
+      await ready(a);
+      let b, since;
+      if (/link/.test(what)) {
+        for (let i = 0; i < 100 && await a.evaluate(() => pair2peer.phase) !== 'offering'; i++) await sleep(50);
+        await a.evaluate(() => document.querySelector('#cant-scan').click());
+        for (let i = 0; i < 100 && !await a.evaluate(() => window.shared); i++) await sleep(20);
+        since = Date.now();
+        b = await open(scans, { ...options, link: await a.evaluate(() => shared.url) });
+      } else {
+        b = await open(scans, options);
+        await ready(b);
+        since = Date.now();
+        await accept(b, await code(a));
+      }
+      const ms = await within(15000, a, b) === null ? null : Date.now() - since, path = ms === null ? '' : await way(a);
+      if (ms === null || path !== wanted) failed++;
+      console.log(`${shows.padEnd(8)} ~~ ${scans.padEnd(8)} ${what}: ${ms === null ? `NO CONNECTION (${await b.evaluate(() => document.querySelector('#status').textContent)})` : `${ms} ms, ${path}${path === wanted ? '' : ' (WRONG)'}`}`);
+      await a.close();
+      await b.close();
     }
-    console.log(`${shows.padEnd(8)} <- ${scans.padEnd(8)} at home, with a code for the internet: ${ms === null ? `NOT WITH ONE SCAN (${two})` : `one scan, ${ms} ms`}`);
-    await a.close();
-    await b.close();
   }
-  free.close();
+  out.free.close();
+  await out.mail.close();
   // The browser report's own check, which people run on their phones.
-  for (const name of ['firefox', 'webkit']) {
+  if (on('report')) for (const name of ['firefox', 'webkit']) {
     const p = await open(name);
     await p.goto(server.url + '?test');
     for (let i = 0; i < 600 && !await p.evaluate(() => window.pair2peer?.report?.done); i++) await sleep(100);

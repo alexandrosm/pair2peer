@@ -12,7 +12,6 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import puppeteer from 'puppeteer-core';
 import * as current from 'playwright-core';
 import { startServer, launchBrowser, sleep } from '../e2e/helpers.mjs';
 import { lanAddress } from '../../lab/super-hub/hub.mjs';
@@ -62,7 +61,7 @@ async function launch(name) {
   if (name === 'strict') return launchBrowser(['--force-fieldtrials=WebRTC-NoSdpMangleUfrag/Enabled/']);   // Chrome after its ban on changing credentials
   const [engine, version] = name.split('@');
   if (engine === 'chrome') {
-    return version ? puppeteer.launch({ executablePath: chromePath(version), args: ['--headless=new', '--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] }) : launchBrowser();
+    return launchBrowser([], version ? { executablePath: chromePath(version) } : {});
   }
   if (usualPath === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH; else process.env.PLAYWRIGHT_BROWSERS_PATH = usualPath;
   return (version ? playwright(version) : current)[engine].launch(engine === 'firefox' ? { firefoxUserPrefs } : {});
@@ -72,6 +71,8 @@ async function open(browser, name, url) {
   const context = await (browser.newContext ?? browser.createBrowserContext).call(browser);
   const page = await context.newPage();
   page.on('pageerror', e => console.log(`  ${name}: ${e.message}`));
+  // This is about what two browsers manage on their own.
+  await (page.addInitScript ?? page.evaluateOnNewDocument).call(page, () => { try { localStorage['pair2peer.settings'] ??= '{"internet":false}'; } catch { /* about:blank */ } });
   if (name.startsWith('webkit')) await page.addInitScript(ip => {   // as in browsers.mjs
     // And let the app think its front camera is on. This video never plays.
     navigator.mediaDevices.getUserMedia = async () => new MediaStream();

@@ -11,7 +11,7 @@ let browser;
 before(async () => {
   server = await startServer();
   // phone.test stands for another address on the network: plain http, so no camera and no storage
-  browser = await launchBrowser(['--host-resolver-rules=MAP phone.test 127.0.0.1']);
+  browser = await launchBrowser([], { names: ['MAP phone.test 127.0.0.1'] });
 });
 after(async () => { await browser?.close(); await server?.close(); });
 

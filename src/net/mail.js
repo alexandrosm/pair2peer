@@ -244,7 +244,7 @@ class Box {
   }
 }
 
-/** Fires `change` when `up` does. */
+/** Fires `change` when `up` or `gaveUp` does. */
 export class Mail extends EventTarget {
   #servers; #most; #Socket;
   #lines = new Set();
@@ -252,14 +252,14 @@ export class Mail extends EventTarget {
   #bad = new Map();              // url -> { times, until }
   #sent = new Set();
   #timer = null; #linger = null; #ping = null;
-  #up = false; #downAt = 0;
+  #up = false; #downAt = 0; #gaveUp = false;
 
   constructor({ servers = SERVERS, lines = LINES, Socket = globalThis.WebSocket } = {}) {
     super();
     this.#servers = servers;
     this.#most = lines;
     this.#Socket = Socket;
-    globalThis.addEventListener?.('online', () => { this.#bad.clear(); this.wake(); });
+    globalThis.addEventListener?.('online', () => { this.#bad.clear(); this.#gaveUp = false; this.wake(); });
     globalThis.document?.addEventListener('visibilitychange', () => { if (!document.hidden) this.wake(); });
   }
 
@@ -267,6 +267,8 @@ export class Mail extends EventTarget {
   get up() { return this.#up; }
   /** Is there one that may still turn out to? */
   get trying() { return this.#lines.size > 0; }
+  /** Has none of them answered? We go on trying now and then, but there's little hope. */
+  get gaveUp() { return this.#gaveUp; }
   /** How long we've been trying in vain, in milliseconds. */
   get silentFor() { return this.#up || !this.#boxes.size ? 0 : performance.now() - this.#downAt; }
   /** Those that do. */
@@ -343,6 +345,10 @@ export class Mail extends EventTarget {
         } }));
       } catch (err) { this.#mark(url); console.warn('No line to', url, err?.message); }
     }
+    if (!this.#lines.size && !this.#gaveUp) {
+      this.#gaveUp = true;
+      this.dispatchEvent(new Event('change'));
+    }
     const next = Math.min(...[...this.#bad.values()].map(b => b.until).filter(at => at > now));
     if (this.#lines.size < this.#most && next < Infinity) this.#timer = setTimeout(() => this.#tend(), next - now + 50);
   }
@@ -376,6 +382,7 @@ export class Mail extends EventTarget {
     const up = [...this.#lines].some(l => l.good);
     if (up === this.#up) return;
     this.#up = up;
+    if (up) this.#gaveUp = false;
     this.#downAt = performance.now();
     this.dispatchEvent(new Event('change'));
   }

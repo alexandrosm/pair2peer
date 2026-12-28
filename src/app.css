@@ -114,6 +114,14 @@ h3 { font-size: 1rem; margin: 10px 0 0; }
 .cant-scan { background: var(--ink); color: #f2f5ff; border-radius: 0; font-weight: 400; min-height: 48px; padding: 10px 16px max(10px, env(safe-area-inset-bottom)); text-decoration: underline; text-underline-offset: 3px; }
 .cant-scan:focus-visible { outline-offset: -4px; outline-color: #fff; }
 
+/* A link has brought us here, so there is nothing to scan on either side: this phone, and the other one that isn't there yet. */
+.pair[data-visit] :is(.their-half, #cant-scan), .pair:not([data-visit]) #stop-waiting { display: none; }
+.pair[data-visit] .todo { flex: 1; display: grid; align-content: center; }
+.pair[data-visit] .qr-card { position: relative; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 60' fill='none' stroke='%232456e6' stroke-width='2.4'%3E%3Crect x='14' y='8' width='25' height='44' rx='4.5' fill='%232456e6'/%3E%3Crect x='81' y='8' width='25' height='44' rx='4.5' stroke-dasharray='4.2 4'/%3E%3C/svg%3E") center / 74% no-repeat; }
+.pair[data-visit] .qr-card::after { content: ""; position: absolute; inset: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 60' fill='%232456e6'%3E%3Ccircle cx='50' cy='30' r='2.4'/%3E%3Ccircle cx='60' cy='30' r='2.4'/%3E%3Ccircle cx='70' cy='30' r='2.4'/%3E%3C/svg%3E") center / 74% no-repeat; animation: dots 1.6s ease-in-out infinite alternate; }
+@keyframes dots { from { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .pair[data-visit] .qr-card::after { animation: none; } }
+
 /* Short screens, such as small phones with the browser's bars: keep both halves in view. */
 @media (orientation: portrait) and (max-height: 760px) {
   .qr-card { width: 43dvh; }
@@ -461,8 +469,6 @@ body:has(.screen.their-phone:not([hidden])) { background: var(--their-phone); }
   .call-stage[data-count="7"] { --across: 4; }
   .call-stage:not([data-count="0"]) > .mine { width: 20%; max-width: 13rem; aspect-ratio: 4 / 3; }
 }
-#send-link-part > .toggle { margin-top: 14px; }
-#send-link { margin-top: 12px; }
 #trouble > .wide { margin-top: 10px; }
 #trouble-outside-text { margin: 6px 0 4px; }
 .ringing > h2 { margin: 24px 0 18px; text-align: center; text-wrap: balance; }

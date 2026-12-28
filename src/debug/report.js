@@ -5,8 +5,7 @@
 //
 // Everything runs on the device: connections to itself, and checks sent to ports on its own address
 // that nothing listens on. Only a few packets to addresses where nobody is, and the optional hub search, go
-// out to the local network. Servers on the internet are asked only if someone has chosen that before: if there is a relay in
-// the settings, or after "They're somewhere else".
+// out to the local network. And it asks the servers on the internet that pairing may take, unless that is switched off.
 
 import { VERSION, COMMIT } from '../build-info.js';
 import { runSelfTest } from './selftest.js';
@@ -17,6 +16,7 @@ import { counted, roomFor } from '../pairing/room.js';
 import { deriveCreds, bytesToFp, parseSDP } from '../codec/sdp-codec-v3.js';
 import { describeFlags } from '../flags.js';
 import { findHub, searchOrder, LAB_HUB_FINGERPRINT, LAB_HUB_PORT } from '../net/find-hub.js';
+import { askAll, canMail } from '../net/mail.js';
 import { hostOf, lookFromOutside, relayInWords, tryRelay } from '../net/relay.js';
 import { aboutDevice, answers, describeDevice, homeNetworks, near, needsNearbyDevices, sendsVia, tryNetwork } from '../net/trouble.js';
 import { PARTS, partsHere } from '../parts/catalogue.js';
@@ -238,15 +238,15 @@ function header(flags, device) {
   ];
 }
 
-const SECTIONS = 9;            // how many checks there are, for the progress bar. One more over the internet
+const SECTIONS = 9;            // how many checks there are, for the progress bar. One more if we may use the internet
 const MEETING = 240;           // connections that two devices need to find each other again
 const SECTION_MS = 45000;
 const ASK_MS = 5000;           // for a question the browser should answer at once
 
 /**
  * `onProgress(text, step, { done, total, until })`: `until` is when this check is given up, in performance.now() time.
- * `missed`: the addresses of a device that we couldn't reach. `relay`: the one we use, if any. `outside`: may we ask Google's
- * server, too?
+ * `missed`: the addresses of a device that we couldn't reach. `relay`: the one we use, if any. `outside`: may we ask servers on the
+ * internet, too?
  */
 export async function runReport({ flags = new Set(), missed = [], relay = null, outside = false, onProgress = () => {} } = {}) {
   const device = await aboutDevice();
@@ -368,6 +368,11 @@ export async function runReport({ flags = new Set(), missed = [], relay = null, 
   });
 
   if (outside || relay) await section('Over the internet', async add => {
+    if (outside && canMail()) {
+      const all = await askAll(), there = all.filter(s => s.ms !== null), gone = all.filter(s => s.ms === null).map(s => s.host);
+      add(there.length ? 'ok' : 'no', 'Letters to other devices', there.length ? `${there.length} of ${all.length} servers pass them on, the quickest within ${there[0].ms} ms (${there[0].host})` : `none of ${all.length} servers passes them on`);
+      if (there.length && gone.length) add('info', 'No answer from', gone.join(', '));
+    }
     if (outside) {
       const { v4, v6, moves, sure } = await lookFromOutside(relay), by = [v4 && 'IPv4', v6 && 'IPv6'].filter(Boolean).join(' and ');
       add(by ? 'ok' : 'no', 'Seen from outside', by ? `by ${by}` : 'no server answers');

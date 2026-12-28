@@ -4,12 +4,15 @@
 //   npm run build && node lab/network/phones.mjs [scenario…]      SWAP=6000 between scans, SCANS=6, V=1 for logs
 //
 // In the scenarios with a relay there is a router with internet behind it, and out there a TURN server
-// (lab/relay/turn.mjs, or RELAY=coturn for that one, if it's installed).
+// (lab/relay/turn.mjs, or RELAY=coturn for that one, if it's installed). The phones have the internet switched off in their settings,
+// but for that relay.
+//
+// Those called "online" have what the app uses out there as well: a server that passes letters on (lab/mail/server.mjs), one that does as
+// Google's STUN server, and one that does as the free relay. NONE=1: as if that relay were gone.
 //
 // CAMERA=1: once connected, each watches the other one's camera (src/parts/).
-// In those with a link the two are in different places, and only a link goes there and one comes back. LATE=60000: so much
-// later. What Google's STUN server does, the one out there does. And another one does as the free relay that the app uses.
-// NONE=1: as if that one were gone.
+// In those with a link the two are in different places, and only a link goes there. LATE=60000: the app is closed when they open it, and opened
+// again so much later.
 //
 // AGAIN=10: once connected, one of them closes the app and opens it again, ten times. Then they should
 // find each other without a scan (src/pairing/meet.js). KILL=5: the same, but its browser is killed
@@ -24,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { enter, hears } from '../../test/e2e/helpers.mjs';
 import { build, parse } from '../relay/turn.mjs';
+import { startMail } from '../mail/server.mjs';
 
 const here = fileURLToPath(import.meta.url);
 const PORT = 8123;
@@ -44,6 +48,8 @@ if (process.argv[2] === 'serve') {   // inside a phone: the app on its own local
     main.send(build(0x101, m.id, [[0x0020, said]]), port, address);
   });
   main.bind(3478, process.argv[3]);
+} else if (process.argv[2] === 'mail') {    // out there: passes letters on
+  await startMail({ address: process.argv[3], port: Number(process.argv[4]) });
 } else {
   const sh = c => execSync(c, { stdio: ['ignore', 'pipe', 'pipe'], shell: '/bin/bash' }).toString();
   const chrome = process.env.CHROME_PATH || '/usr/bin/google-chrome';
@@ -120,6 +126,15 @@ for n in ap cell; do for chain in INPUT FORWARD; do ip netns exec $n ip6tables -
     'relay, Android keeps Chrome off the network, on the phone that scans': { relay: ['pa'], net: offline('pb'), heal: online('pb') },
     'relay, the other one on mobile data': { relay: ['pa'], net: away('pb') },
     'relay, both have it, the other one on mobile data': { relay: ['pa', 'pb'], net: away('pb') },
+    'online, plain Wi-Fi': { online: true, net: internet },
+    'online, Wi-Fi that loses 20%': { online: true, net: `${internet}; ${lossy(0.2)}` },
+    'online, Wi-Fi keeps phones apart': { online: true, net: `${internet}; ${apart}`, heal: together },
+    'online, neither phone accepts unexpected calls': { online: true, net: `${internet}; ${['pa', 'pb'].map(n => `ip netns exec ${n} iptables -A INPUT -i wlan0 -p udp -m conntrack --ctstate NEW -j DROP`).join('; ')}` },
+    'online, Android 17 keeps Chrome off the network, on both phones': { online: true, as: android(17), net: `${internet}; ${offline('pa')}; ${offline('pb')}`, heal: `${online('pa')}; ${online('pb')}` },
+    'online, Android 17 keeps Chrome off the network, on the phone that shows': { online: true, as: android(17), net: `${internet}; ${offline('pa')}`, heal: online('pa') },
+    'online, Android 17 keeps Chrome off the network, on the phone that scans': { online: true, as: android(17), net: `${internet}; ${offline('pb')}`, heal: online('pb') },
+    'online, the other one on mobile data': { online: true, net: `${away('pb')}; ${internet}` },
+    'online, the other one on mobile data, both with IPv6': { online: true, v6: true, net: `${away('pb')}; ${internet}; ${all6}` },
     'link to someone in another home': { links: true, net: `${atHome('pb')}; ${internet}` },
     'link to someone on mobile data': { links: true, net: `${away('pb')}; ${internet}` },
     'link to someone in another home, whose router picks ports at random': { links: true, net: `${atHome('pb').replace('-j MASQUERADE', '-j MASQUERADE --random')}; ${internet}` },
@@ -134,7 +149,7 @@ ip netns add net; ip -n net link set lo up; ip -n ap link add wan0 type veth pee
 ip -n net link add nowhere type veth peer name nobody; ip -n net link set nowhere arp off up; ip -n net link set nobody up; ip -n net route add default dev nowhere    # as on the internet, what is for a private address gets lost
 ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t nat -A POSTROUTING -o wan0 -j MASQUERADE`;
   const RELAY = { urls: ['turn:203.0.113.2:3478'], username: 'pair', credential: 'let-me-through' };
-  const FREE_PORT = 3479;
+  const FREE_PORT = 3479, MAIL_PORT = 4848;
   const relayServer = (free = false) => {
     const args = free ? [process.execPath, fileURLToPath(new URL('../relay/turn.mjs', import.meta.url)), '--address', '203.0.113.2', '--port', String(FREE_PORT), '--open'] : process.env.RELAY === 'coturn' ? ['turnserver', '-n', '--no-cli', '--no-tls', '--no-dtls', '--listening-ip=203.0.113.2', '--relay-ip=203.0.113.2', '--lt-cred-mech', `--user=${RELAY.username}:${RELAY.credential}`, '--realm=lab', '--log-file=/tmp/coturn.log', '--simple-log', ...(process.env.V ? ['--verbose'] : [])]
       : [process.execPath, fileURLToPath(new URL('../relay/turn.mjs', import.meta.url)), '--address', '203.0.113.2', '--user', RELAY.username, '--password', RELAY.credential];
@@ -147,8 +162,10 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
     if (wanted.length && !wanted.some(w => name.includes(w))) continue;
     sh(SETUP); try { if (s.net) sh(s.net); } catch (e) { console.log(`skip ${name}: this machine can't simulate it (${String(e.stderr).trim().split('\n')[0]})`); continue; }
     const servers = ['pa', 'pb'].map(n => spawn('ip', ['netns', 'exec', n, process.execPath, here, 'serve', path.resolve(process.env.DIST || 'dist')], { stdio: 'ignore' }));
-    if ((s.relay || s.links) && !s.gone) servers.push(relayServer());
-    if (s.links && !process.env.NONE) servers.push(relayServer(true));
+    const out = s.online || s.links;
+    if ((s.relay || out) && !s.gone) servers.push(relayServer());
+    if (out) servers.push(spawn('ip', ['netns', 'exec', 'net', process.execPath, here, 'mail', '203.0.113.2', String(MAIL_PORT)], { stdio: 'ignore' }));
+    if (out && !process.env.NONE) servers.push(relayServer(true));
     if (s.v6) servers.push(spawn('ip', ['netns', 'exec', 'net', process.execPath, here, 'stun6', '2001:db8:f1::2'], { stdio: 'ignore' }));
     await sleep(500);
     const browsers = [], profiles = fs.mkdtempSync('/tmp/phones-');
@@ -157,18 +174,20 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
       const start = async (n, address = `http://localhost:${PORT}/pair2peer/`) => {
         const run = `/tmp/chrome-${n}.sh`;
         fs.writeFileSync(run, `#!/bin/sh\nexec ip netns exec ${n} ${chrome} "$@"\n`, { mode: 0o755 });
-        const b = await puppeteer.launch({ executablePath: run, pipe: true, userDataDir: `${profiles}/${n}`, args: ['--headless=new', '--no-sandbox', '--use-fake-device-for-media-stream',
+        const b = await puppeteer.launch({ executablePath: run, pipe: true, userDataDir: `${profiles}/${n}`, args: ['--headless=new', '--no-sandbox', '--no-proxy-server', '--use-fake-device-for-media-stream',
           ...(s.link && n === 'pb' && !s.camera ? [] : ['--use-fake-ui-for-media-stream']),   // nobody has allowed the camera there, so its addresses are hidden
           ...(s.args ?? []), ...(s.public ? [`--ip-address-space-overrides=127.0.0.1:${PORT}=public`] : [])] });
         browsers.push(b);
         if (s.grant) { const cdp = await b.target().createCDPSession(); for (const n of ['local-network-access', 'local-network', 'loopback-network']) await cdp.send('Browser.setPermission', { permission: { name: n }, setting: s.grant, origin: `http://localhost:${PORT}` }).catch(() => {}); }
         const p = await b.newPage(); p.log = [];
         if (s.as) await s.as(p);
-        if (s.links) await p.evaluateOnNewDocument((stun, free) => {
+        if (out) await p.evaluateOnNewDocument((stun, free, mail) => {
+          navigator.share = async what => { window.shared = what; };
+          window.WebSocket = class extends WebSocket { constructor(url, ...rest) { super(/^wss:/.test(url) ? `${mail}${url.endsWith('/mqtt') ? 'mqtt' : ''}` : url, ...rest); } };
           const real = u => (/^stun:stun\.l\.google\.com:\d+$/.test(u) ? stun : /^turns?:turn\.evan-brass\.net\b/.test(u) ? free : u);
           window.RTCPeerConnection = class extends RTCPeerConnection { constructor(c) { super({ ...c, iceServers: (c?.iceServers ?? []).map(o => ({ ...o, urls: [...new Set([o.urls].flat().flatMap(real))] })) }); } };
-        }, ['stun:203.0.113.2:3478', ...(s.v6 ? ['stun:[2001:db8:f1::2]:3478'] : [])], `turn:203.0.113.2:${FREE_PORT}`);
-        if (s.relay?.includes(n)) await p.evaluateOnNewDocument(relay => { localStorage['pair2peer.settings'] ??= JSON.stringify({ relay }); }, RELAY);
+        }, ['stun:203.0.113.2:3478', ...(s.v6 ? ['stun:[2001:db8:f1::2]:3478'] : [])], `turn:203.0.113.2:${FREE_PORT}`, `ws://203.0.113.2:${MAIL_PORT}/`);
+        if (s.relay) await p.evaluateOnNewDocument((relay, internet) => { localStorage['pair2peer.settings'] ??= JSON.stringify({ relay, internet }); }, s.relay.includes(n) ? RELAY : null, !!out);
         // Fetching something from the Wi-Fi makes Chrome ask, and then Android. They choose Allow.
         if (s.asks) {
           await p.exposeFunction('allow', async () => { await sleep(1500); sh(online(n)); });
@@ -180,7 +199,7 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
           const words = await Promise.all(m.args().map(a => a.jsonValue().then(v => (typeof v === 'string' ? v : JSON.stringify(v)), () => '?')));
           p.log.push(`${at} ${n} ${words.join(' ').slice(0, 400)}`);
         });
-        await p.goto(address); await p.waitForFunction(() => window.pair2peer?.code?.length > 0, { timeout: 15000 });
+        await p.goto(address); await p.waitForFunction(() => window.pair2peer?.code?.length > 0 || ['answered', 'connecting'].includes(window.pair2peer?.phase) || window.pair2peer?.connected, { timeout: 15000, polling: 20 });
         return p;
       };
       const allowed = async p => {   // someone taps Continue, and what follows
@@ -190,29 +209,22 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
       };
       for (const n of s.link || s.links ? ['pa'] : ['pa', 'pb']) phones.push(await start(n));
       if (s.links) {
-        const [a] = phones;
+        const [a] = phones, home = a.url();
+        await a.waitForFunction(() => pair2peer.phase === 'offering', { timeout: 15000 });
         await a.click('#cant-scan');
-        if (!s.relay) await a.click('#elsewhere');
-        const t = Date.now();
-        await a.waitForFunction(() => document.querySelector('#send-link').textContent === 'Send a link' && !document.querySelector('#send-link').disabled, { timeout: 20000 });
-        const there = await a.evaluate(() => pair2peer.link), ready = Date.now() - t, b = await start('pb', there);
+        const link = await (await a.waitForFunction(() => window.shared?.url)).jsonValue(), late = Number(process.env.LATE) || 0;
+        if (late) await a.goto('about:blank');
+        let since = Date.now();
+        const b = await start('pb', link);
         phones.push(b);
-        const opened = Date.now();
-        await b.waitForFunction(() => pair2peer.connected || (pair2peer.phase === 'answered' && !document.querySelector('#send-reply').hidden), { timeout: 20000, polling: 50 });
-        if (await b.evaluate(() => pair2peer.connected)) {
-          console.log(`ok   ${name}: the link was ready after ${ready} ms (${there.length} letters), and one was enough: connected ${Date.now() - opened} ms after the app had opened there\n       B: ${await b.evaluate(() => pair2peer.diagnostics().then(d => d.path))}`);
-          continue;
-        }
-        await sleep(Number(process.env.LATE) || 5000);
-        const back = await b.evaluate(() => pair2peer.link), tab = await a.browser().newPage(), since = Date.now();
-        await tab.goto(back);
-        const up = await Promise.all(phones.map(p => p.waitForFunction(() => pair2peer.connected, { timeout: 20000, polling: 50 }).then(() => Date.now() - since, () => null)));
+        if (late) { await sleep(late); console.log(`       B says “${await b.evaluate(() => document.querySelector('#status').textContent)}”`); since = Date.now(); await a.goto(home); }
+        const up = await Promise.all(phones.map(p => p.waitForFunction(() => window.pair2peer?.connected, { timeout: 45000, polling: 20 }).then(() => Date.now() - since, () => null)));
         const say = p => p.evaluate(async () => {
           const pc = (await pair2peer.diagnostics())?.path, open = document.querySelector('#trouble').open;
-          return [pc, open && document.querySelector('#trouble-title').textContent, pair2peer.connected && JSON.stringify(pair2peer.members.map(m => m.relayed)), pair2peer.rooms[0]?.said.filter(t => /by themselves/.test(t)).join()].filter(Boolean).join('. ');
+          return [pc, open && document.querySelector('#trouble-title').textContent, pair2peer.rooms[0]?.said.filter(t => /by themselves/.test(t)).join()].filter(Boolean).join('. ') || document.querySelector('#status').textContent;
         });
         await sleep(up.includes(null) ? 0 : 2500);
-        console.log(`${up.includes(null) ? 'NO  ' : 'ok  '} ${name}: the link was ready after ${ready} ms (${there.length} letters, ${back.length} back); ${up.includes(null) ? 'no connection' : `connected ${Math.max(...up)} ms after the one that came back`}\n       A: ${await say(a)}\n       B: ${await say(b)}`);
+        console.log(`${up.includes(null) ? 'NO  ' : 'ok  '} ${name}: ${up.includes(null) ? 'no connection' : `connected ${Math.max(...up)} ms after ${late ? 'the app was opened again' : 'the link was opened, loading the app included'}`}\n       A: ${await say(a)}\n       B: ${await say(b)}`);
         if (process.env.V) console.log(phones.flatMap(p => p.log).filter(l => !/version|Service/.test(l)).sort((x, y) => parseFloat(x) - parseFloat(y)).join('\n'));
         continue;
       }
@@ -232,7 +244,7 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
       }
       const why = (await Promise.all(phones.map(p => p.evaluate(() => (document.querySelector('#trouble')?.open ? document.querySelector('#trouble-title').textContent : ''))))).filter(Boolean).join(', ');
       const size = await a.evaluate(() => document.querySelector('#code-info').textContent).catch(() => '');
-      const way = done && s.relay ? `, ${await a.evaluate(() => pair2peer.diagnostics().then(d => d.path))}` : '';
+      const way = done && (s.relay || out) ? `, ${await a.evaluate(() => pair2peer.diagnostics().then(d => d.path))}` : '';
       console.log(`${done ? 'ok  ' : 'LOOP'} ${name}: ${done ? `connected ${((Date.now() - T0) / 1000).toFixed(1)} s after the first scan, ${story.length} scan${story.length > 1 ? 's' : ''}${way}` : `${story.length} scans and no connection`}${why ? `. The app says: ${why}` : ''}\n       ${story.join(' | ')}\n       A says “${await a.evaluate(() => document.querySelector('#status').textContent)}”, B says “${await b.evaluate(() => document.querySelector('#status').textContent)}” ${size}`);
       // They introduce themselves first. Where packets get lost that takes a moment.
       const known = done && await Promise.all(phones.map(p => p.waitForFunction(() => pair2peer.peers.length > 0, { timeout: 15000 }))).then(() => true, () => console.log('       they did not get to know each other'));
@@ -291,7 +303,7 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
         console.log(`       killed and started again: connected after ${took.join(', ')} ms without a scan`);
       }
       // Through a relay: what do they make of it? And if the obstacle goes away, do they notice?
-      if (known && s.relay && await a.waitForFunction(() => pair2peer.members[0]?.relayed != null).then(() => a.evaluate(() => pair2peer.members[0].relayed))) {
+      if (known && (s.relay || out) && await a.waitForFunction(() => pair2peer.members[0]?.relayed != null).then(() => a.evaluate(() => pair2peer.members[0].relayed))) {
         const said = await Promise.all(phones.map(p => p.waitForFunction(() => / No direct way: (.*)/.exec(pair2peer.ways)?.[1], { timeout: 40000 }).then(h => h.jsonValue(), () => 'they can\'t tell')));
         console.log(`       A says: ${said[0]}. B says: ${said[1]}`);
         for (const p of phones) { await enter({ page: p }, null); console.log(`       “${await p.$eval('#room-way small', el => el.textContent).catch(() => '')}”`); }
