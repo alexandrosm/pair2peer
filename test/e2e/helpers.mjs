@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
+import { SERVERS } from '../../src/net/mail.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const DIST = path.join(ROOT, 'dist');
@@ -41,14 +42,34 @@ export function chromePath() {
   return found;
 }
 
-// Servers out there that the app may ask. No test does: where one needs them, it has its own (withServers in relay.test.mjs).
-const OUT_THERE = ['turn.evan-brass.net', 'stun.l.google.com'];
+// Servers out there that the app may ask. No test does: where one needs them, it has its own (outThere). (Through a proxy it would get
+// to them all the same, so there's none.)
+const OUT_THERE = ['turn.evan-brass.net', 'stun.l.google.com', ...SERVERS.map(url => new URL(url).hostname)];
+// Chrome doesn't go by these rules when it looks for a STUN or TURN server. So the page gets none of them.
+const noCalls = hosts => {
+  const Real = window.RTCPeerConnection, set = Real.prototype.setConfiguration;
+  const stay = config => config && { ...config, iceServers: (config.iceServers ?? []).map(s => ({ ...s, urls: [s.urls].flat().filter(url => !hosts.some(h => url.includes(h))) })).filter(s => s.urls.length) };
+  Real.prototype.setConfiguration = function (config) { return set.call(this, stay(config)); };
+  window.RTCPeerConnection = new Proxy(Real, { construct: (it, [config, ...rest], as) => Reflect.construct(it, [stay(config), ...rest], as) });
+};
 
-export async function launchBrowser(extra = []) {
-  return puppeteer.launch({
-    executablePath: chromePath(),
-    args: ['--headless=new', '--no-sandbox', `--host-resolver-rules=${OUT_THERE.map(host => `MAP ${host} ~NOTFOUND`).join(', ')}`, '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', ...extra],
+/** `keepIn: false`: it may ask the real servers out there. `names`: more rules on where to find whom. `executablePath`: which Chrome. */
+export async function launchBrowser(extra = [], { keepIn = true, names = [], executablePath = chromePath() } = {}) {
+  const rules = [...names, ...(keepIn ? OUT_THERE.map(host => `MAP ${host} ~NOTFOUND`) : [])];
+  const browser = await puppeteer.launch({
+    executablePath,
+    args: ['--headless=new', '--no-sandbox', ...(keepIn ? ['--no-proxy-server'] : []), ...(rules.length ? [`--host-resolver-rules=${rules.join(', ')}`] : []),
+      '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', ...extra],
   });
+  if (!keepIn) return browser;
+  const guard = where => {
+    const open = where.newPage.bind(where);
+    where.newPage = async () => { const page = await open(); await page.evaluateOnNewDocument(noCalls, OUT_THERE); return page; };
+    return where;
+  };
+  const create = browser.createBrowserContext.bind(browser);
+  browser.createBrowserContext = async options => guard(await create(options));
+  return guard(browser);
 }
 
 // Opens the app in a fresh browser context (separate storage, like a second device). Records
@@ -66,13 +87,49 @@ export async function openApp(browser, url, { context: existing = null, as = nul
   const requests = [];
   const errors = [];
   page.on('request', r => requests.push(r.url()));
-  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  // (That nobody answers out there is no fault.)
+  page.on('console', m => { if (m.type() === 'error' && !/^WebSocket connection to 'wss?:/.test(m.text())) errors.push(m.text()); });
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto(url, { waitUntil: 'load' });
-  // (Whoever opens a link may be connected by now, and then there is no code any more.)
-  await page.waitForFunction(() => window.pair2peer?.code?.length > 0 || window.pair2peer?.connected, { timeout: 15000 });
+  // (Whoever opens a link may be connected by now, and then there is no code any more. Or be waiting for whoever sent it.)
+  await page.waitForFunction(() => window.pair2peer?.code?.length > 0 || window.pair2peer?.connected || ['answered', 'connecting'].includes(window.pair2peer?.phase), { timeout: 15000 });
   return { page, context, requests, errors };
 }
+
+/**
+ * Stand-ins for the servers out there: `mail` for all those that pass letters on (lab/mail/server.mjs), `relay` for the free one and `google` for the one that
+ * says where a device is seen from (both lab/relay/turn.mjs). `also`: what else to open the page as.
+ */
+export const outThere = ({ mail = null, relay = null, google = null }, also = null) => async page => {
+  await also?.(page);
+  await page.evaluateOnNewDocument(({ mail, relay, google }) => {
+    if (mail) {
+      const Real = window.WebSocket;
+      window.WebSocket = class extends Real { constructor(url, ...rest) { super(/^wss:/.test(url) ? (url.endsWith('/mqtt') ? mail.mqtt : mail.nostr) : url, ...rest); } };
+    }
+    const Real = window.RTCPeerConnection, stand = url => (/^turns?:turn\.evan-brass\.net/.test(url) ? relay && /net$/.test(url) ? relay : null : /google/.test(url) ? google : url);
+    const servers = list => (list ?? []).map(s => ({ ...s, urls: [s.urls].flat().map(stand).filter(Boolean) })).filter(s => s.urls.length);
+    window.RTCPeerConnection = class extends Real {
+      constructor(config) { super({ ...config, iceServers: servers(config?.iceServers) }); }
+    };
+  }, { mail: mail && { nostr: mail.url('nostr'), mqtt: mail.url('mqtt') }, relay: relay?.url ?? null, google: google && `stun:127.0.0.1:${google.port}` });
+};
+
+/** Somewhere that nobody gets to: what its browser says about where it is leads nowhere. So nothing gets through to it directly. */
+export const cutOff = (also = null) => async page => {
+  await also?.(page);
+  await page.evaluateOnNewDocument(() => {
+    const nth = 1 + Math.floor(Math.random() * 250), wrong = text => text.replace(/( udp \d+ )(?:\d+(?:\.\d+){3}|[\w-]+\.local)( \d+ typ (?:host|srflx))/gi, `$110.99.99.${nth}$2`);
+    let from = RTCPeerConnection.prototype;
+    while (!Object.hasOwn(from, 'localDescription')) from = Object.getPrototypeOf(from);
+    const { get } = Object.getOwnPropertyDescriptor(from, 'localDescription'), found = Object.getOwnPropertyDescriptor(RTCPeerConnectionIceEvent.prototype, 'candidate');
+    Object.defineProperty(from, 'localDescription', { get() { const d = get.call(this); return d && new RTCSessionDescription({ type: d.type, sdp: window.cutOff === false ? d.sdp : wrong(d.sdp) }); } });
+    Object.defineProperty(RTCPeerConnectionIceEvent.prototype, 'candidate', { get() {
+      const c = found.get.call(this);
+      return c?.candidate && window.cutOff !== false ? new RTCIceCandidate({ candidate: wrong(c.candidate), sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex }) : c;
+    } });
+  });
+};
 
 // Other browsers, as far as pairing can tell. An iPhone keeps the credentials its browser made;
 // strict can't put a provisional reply on a connection, so a stale one can't be replaced.

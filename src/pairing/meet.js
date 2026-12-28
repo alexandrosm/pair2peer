@@ -107,8 +107,8 @@ export const placeFrom = (places, ours) => places?.find(p => ours.includes(p.fro
 /** The ports it has open, whatever their addresses. */
 export const portsOf = pc => parseSDP(pc.localDescription.sdp).cands.filter(c => c.kind === 'host').map(c => c.port);
 
-// A connection-to-be: { pc, channel, early, listen }, early being what arrives before anyone listens.
-function newSocket(config) {
+/** A connection-to-be: { pc, channel, early, listen }, early being what arrives before anyone listens. */
+export function newSocket(config) {
   const pc = counted(new RTCPeerConnection(config));
   const channel = pc.createDataChannel('pair2peer', { negotiated: true, id: 0 });   // both ends know of it
   const early = [];
@@ -142,6 +142,31 @@ const connects = (pc, ms) => new Promise(resolve => {
   const timer = setTimeout(() => done(false), ms);
   pc.addEventListener('iceconnectionstatechange', look);
 });
+
+// Where several connections may form at the same time, one of the two has the say which one it is, and gives its word on that one.
+const MEET = '{"type":"meet"}';
+const isMeet = message => message === MEET;
+export function giveWord(channel) {
+  const tell = () => { if (channel.readyState === 'open') channel.send(MEET); };
+  tell();
+  setTimeout(tell, AGAIN_MS);
+}
+/** Resolves to whether the other one gives its word on this one. */
+export function getWord({ channel, early }) {
+  return new Promise(resolve => {
+    const done = yes => {
+      clearTimeout(timer);
+      for (const [type, fn] of [['message', look], ['close', close]]) channel.removeEventListener(type, fn);
+      resolve(yes);
+    };
+    const look = () => { if (early.some(isMeet)) done(true); };
+    const close = () => done(false);
+    const timer = setTimeout(close, WORD_MS);
+    channel.addEventListener('message', look);
+    channel.addEventListener('close', close);
+    look();
+  });
+}
 
 /**
  * Someone called `socket`, a waiting connection of ours. Which of `friends` ({ fp }) is it? The browser
@@ -318,37 +343,13 @@ export class Meeting {
   async #agree(socket, friend, role) {
     const { channel } = socket;
     const ours = compareBytes(this.#fp, friend.fp) > 0;
-    const go = (ours || await this.#told(socket)) && !this.#closed && channel.readyState === 'open';
+    const go = (ours || await getWord(socket)) && !this.#closed && channel.readyState === 'open';
     if (go) this.#sockets.delete(socket);   // or closing the rest closes this one too
     if (!go || !this.#take(socket, friend.fp, role)) {
       this.#drop(socket);
       return false;
     }
-    const tell = () => { if (channel.readyState === 'open') channel.send(MEET); };
-    if (ours) {
-      tell();
-      setTimeout(tell, AGAIN_MS);
-    }
+    if (ours) giveWord(channel);
     return true;
   }
-
-  // Did the other one take this connection?
-  #told({ channel, early }) {
-    return new Promise(resolve => {
-      const done = yes => {
-        clearTimeout(timer);
-        for (const [type, fn] of [['message', look], ['close', close]]) channel.removeEventListener(type, fn);
-        resolve(yes);
-      };
-      const look = () => { if (early.some(isMeet)) done(true); };
-      const close = () => done(false);
-      const timer = setTimeout(close, WORD_MS);
-      channel.addEventListener('message', look);
-      channel.addEventListener('close', close);
-      look();
-    });
-  }
 }
-
-const MEET = '{"type":"meet"}';
-const isMeet = message => message === MEET;

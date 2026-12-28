@@ -4,13 +4,11 @@ Where pair2peer is, and the order of the next steps. The why is in [design.md](d
 
 ## Now: a solid pairing app for up to eight devices
 
-- One scan pairs two browsers on the same network (a second one is the backup),
-  with no servers involved
-  (servers on the internet only once someone has chosen that, or set one up).
-- With a relay, devices also pair where they can't reach each other, or from afar with a link there and one back. Then they
-  find out together what's in the way, and change to a direct connection once there is one
-  ([protocol 1.5](protocol.md#15-through-a-relay-and-over-the-internet)). Two homes mostly need no relay for that, and for the rest there's a
-  free one.
+- One scan pairs two browsers, on the same network with no servers involved.
+- Where they can't reach each other, and with a link to someone somewhere else, one is enough, too, and nobody has to choose
+  anything: they write to each other through public servers and connect over the internet
+  ([protocol 1.6](protocol.md#16-by-mail-one-scan-or-one-link-on-any-network)). Two homes mostly need no relay for that, and for the rest there's a
+  free one. Then they find out together what's in the way, and change to a direct connection once there is one.
 - The codec is specified, validated, and byte-compatible with 3.0; codes from future formats are
   recognised (see [protocol](protocol.md)).
 - Role conflicts can't happen; failed half-finished attempts recover by themselves.
@@ -107,8 +105,7 @@ router's internet connection unplugged.
   what each rung would need, and the app decides.
 - The parts of unattended devices (old phones as cameras and sensors): permission that lasts, and store-and-forward
   through the hub.
-- `reach`: IPv6 pinholes, UPnP/NAT-PMP/PCP mappings, a relay that comes with the hub, signed address records
-  (public Nostr relays or trackers can hold them, as Trystero shows).
+- `reach`: IPv6 pinholes, UPnP/NAT-PMP/PCP mappings, a relay that comes with the hub, and a hub that answers letters.
 - Long-lived unattended peers that dial out to the hub and survive restarts.
 - Camera-less pairing with the hub: a PAKE over a short typed code, inside the data channel; a
   printed short code also needs an attempt limit, since it doesn't change.

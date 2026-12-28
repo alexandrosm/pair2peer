@@ -249,10 +249,15 @@ test('the second scan can come much later', async () => {
   await b.context.close();
 });
 
-test('pairing by copy and paste, without cameras', async () => {
-  const a = await openApp(browser, server.url, { bothScan: true });
-  const b = await openApp(browser, server.url, { bothScan: true });
-  for (const dev of [a, b]) await dev.page.click('#cant-scan');
+test('pairing by copy and paste, without cameras and without internet', async () => {
+  // (With puppeteer's own way to be offline, nothing gets to the other phone either.)
+  const as = page => page.evaluateOnNewDocument(() => Object.defineProperty(Navigator.prototype, 'onLine', { get: () => false }));
+  const a = await openApp(browser, server.url, { bothScan: true, as });
+  const b = await openApp(browser, server.url, { bothScan: true, as });
+  for (const dev of [a, b]) {
+    await dev.page.click('#cant-scan');
+    assert.match(await dev.page.$eval('#no-link-text', el => el.textContent), /isn't online/);
+  }
   const paste = async (from, to) => {
     if ((await state(to)).connected) return;
     const text = await from.page.$eval('#my-code-text', el => el.value);

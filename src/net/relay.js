@@ -1,6 +1,7 @@
 // A relay passes on what two devices send each other when they can't reach each other directly: a TURN server that
-// someone has entered in Settings, or the one for everyone (COMMON_RELAY), which is used only over the internet, once
-// someone has chosen that. It sees their addresses and how much they send, but can't read any of it.
+// someone has entered in Settings, or the one for everyone (COMMON_RELAY), which is used only over the internet, for
+// connections that are set up by mail (../pairing/afar.js) and for those that follow from them. It sees their addresses and how much
+// they send, but can't read any of it.
 //
 // Only one of the two needs it. Its code then also says where the relay takes calls for it. A relay lets nobody in whose
 // address it hasn't been told, though, and there are three ways to that:
@@ -57,10 +58,10 @@ export const COMMON_RELAY = commonRelay(typeof __P2P_RELAY__ === 'string' ? __P2
 export const serversOf = relay => (relay ? [{ urls: [...relay.urls], username: relay.username, credential: relay.credential }] : []);
 /** Each server once. A browser would ask it as often as it's listed. */
 export const once = servers => [...new Map(servers.map(s => [[s.urls].flat().join(), s])).values()];
-/** The relay to use, or null. `outside`: someone here wants to connect over the internet, for now. */
-export const relayFor = (settings, outside = false) => cleanRelay(settings.relay) ?? (outside ? COMMON_RELAY : null);
+/** The relay to use, or null. `outside`: for a connection over the internet, if the settings allow one. */
+export const relayFor = (settings, outside = false) => cleanRelay(settings.relay) ?? (outside && settings.internet ? COMMON_RELAY : null);
 /** What `iceServers` of our connections are, by the settings. */
-export const iceServersFor = (settings, outside = false) => [...serversOf(relayFor(settings, outside)), ...(settings.publicStun || outside ? PUBLIC_STUN.map(s => ({ ...s })) : [])];
+export const iceServersFor = (settings, outside = false) => [...serversOf(relayFor(settings, outside)), ...(outside && settings.internet ? PUBLIC_STUN.map(s => ({ ...s })) : [])];
 /** Can the one that shows a code with these addresses be reached from outside its own network? */
 export const reachable = cands => cands.some(c => c.kind !== 'host');
 /**

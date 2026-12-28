@@ -74,7 +74,7 @@ export function mountRelay({ root, common = null, get, set, others, give }) {
     give(to);
     say(`Asked on ${listed(to.map(l => `the ${l.name}`))}.`);
   });
-  if (common) $('common').textContent = `Without one of your own, ${common} helps out, but only over the internet: after a tap on “They're somewhere else” or “Try over the internet”.`;
+  if (common) $('common').textContent = `Without one of your own, ${common} helps out, which is free. One of your own may be quicker.`;
   draw();
   return { draw };
 }

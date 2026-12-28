@@ -50,9 +50,10 @@ test('path descriptions', () => {
   assert.match(formatEndpoint({ address: '', port: 9, candidateType: 'prflx', protocol: 'udp' }), /address hidden/);
 });
 
-test('no ICE servers unless public STUN is switched on', () => {
-  assert.deepEqual(iceServersFor({ publicStun: false }), []);
-  assert.deepEqual(iceServersFor({ publicStun: true }), PUBLIC_STUN);
+test('no ICE servers but for connections over the internet, and none at all if that is switched off', () => {
+  assert.deepEqual(iceServersFor({ internet: true }), []);
+  assert.deepEqual(iceServersFor({ internet: true }, true).slice(-1), PUBLIC_STUN);
+  assert.deepEqual(iceServersFor({ internet: false }, true), []);
 });
 
 test('versions: which of two phones is behind', () => {

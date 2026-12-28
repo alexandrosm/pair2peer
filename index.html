@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>pair2peer</title>
-  <meta name="description" content="Pair two devices on the same network by scanning each other's QR codes. No servers, no accounts.">
+  <meta name="description" content="Connect two devices by scanning a code, or with a link. They talk to each other directly, and nobody needs an account.">
   <meta name="theme-color" content="#ffffff">
   <meta name="color-scheme" content="light dark">
   <link rel="manifest" href="manifest.json">
@@ -51,7 +51,6 @@
         <p id="status" class="status" role="status" aria-live="polite" data-tone="info">Starting…</p>
         <p id="hint" class="hint" hidden></p>
         <button id="again" type="button" class="secondary" hidden></button>
-        <button id="send-reply" type="button" hidden>Send it back as a link</button>
       </div>
 
       <div class="their-half">
@@ -74,7 +73,8 @@
         </div>
       </div>
 
-      <button id="cant-scan" class="cant-scan" type="button">Can't scan?</button>
+      <button id="cant-scan" class="cant-scan" type="button">Can't scan? Send a link</button>
+      <button id="stop-waiting" class="cant-scan" type="button">Stop waiting</button>
     </section>
 
     <section id="view-report" class="view" hidden aria-label="Browser report">
@@ -103,7 +103,7 @@
       <pre id="report-text" class="report mono"></pre>
     </section>
 
-    <!-- Another tab has what a link brought: a reply to its code, or a code that it has answered. -->
+    <!-- Another tab has answered the link that opened this one. -->
     <section id="view-done" class="view" hidden aria-label="Done">
       <h2 id="done-title"></h2>
       <p id="done-text"></p>
@@ -122,15 +122,9 @@
   </main>
 
   <dialog id="no-camera" class="sheet" aria-labelledby="no-camera-title">
-    <form method="dialog" class="sheet-head"><h2 id="no-camera-title">Pair without scanning</h2><button class="secondary">Close</button></form>
-    <div id="send-link-part">
-      <p id="send-link-text"></p>
-      <label id="elsewhere-part" class="toggle"><input type="checkbox" id="elsewhere"><span>They're somewhere else, not on this Wi-Fi</span></label>
-      <p id="elsewhere-text" class="fine" hidden></p>
-      <button id="send-link" type="button" class="wide">Send a link</button>
-    </div>
-    <h3>Or swap codes as text</h3>
-    <p class="fine">Send your code to the other device, then paste theirs here.</p>
+    <form method="dialog" class="sheet-head"><h2 id="no-camera-title">Swap codes as text</h2><button class="secondary">Close</button></form>
+    <p id="no-link-text"></p>
+    <p>Get your code to the other device, then paste theirs here. Both have to be on the same Wi-Fi.</p>
     <div class="row">
       <input id="my-code-text" readonly aria-label="Your code as text" spellcheck="false">
       <button id="copy-code" type="button" class="secondary">Copy</button>
@@ -153,15 +147,15 @@
       <input type="checkbox" id="both-scan">
       <span>Both phones must scan</span>
     </label>
-    <p class="fine">Normally one scan connects two phones on the same Wi-Fi. With this on, whoever scans your code gets in only after you scan theirs too. Useful where strangers share the Wi-Fi and might see your screen.</p>
+    <p class="fine">Normally one scan connects two phones. With this on, whoever scans your code gets in only after you scan theirs too. Useful where strangers might see your screen. A link that you send still works by itself.</p>
     <label class="toggle">
-      <input type="checkbox" id="public-stun">
-      <span>Allow pairing across networks</span>
+      <input type="checkbox" id="internet">
+      <span>Use the internet where it helps</span>
     </label>
-    <p class="fine">Asks Google's public STUN server for each device's public address, which sometimes lets devices on different networks connect. The server sees the devices' IP addresses, nothing else. Off by default: then nothing but the two devices takes part.</p>
+    <p class="fine">On the same Wi-Fi, devices connect directly. Where that doesn't work, or with a link to someone somewhere else, a few public servers pass on where each device is, and if there's no direct way at all, a relay passes on what they send. All of it is encrypted, so they can't read it. Off: nothing but the two devices takes part, and they have to be on the same Wi-Fi.</p>
     <details id="relay" class="panel">
       <summary>Relay: <span id="relay-name">none</span></summary>
-      <p class="fine">For when two devices can't reach each other, or aren't in the same place. A TURN server then passes on what they send. Whoever runs it sees their addresses and how much they send, but can't read it. The direct way always comes first, and only one of the two needs this.</p>
+      <p class="fine">For when two devices can't reach each other directly. A TURN server then passes on what they send. Whoever runs it sees their addresses and how much they send, but can't read it. The direct way always comes first, and only one of the two needs this.</p>
       <p id="relay-common" class="fine" hidden></p>
       <form id="relay-form" class="stack">
         <input id="relay-server" aria-label="Server" placeholder="Server, like turn:relay.example.com:3478" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
@@ -225,8 +219,6 @@
     <ul id="trouble-steps" class="steps"></ul>
     <button id="trouble-allow" type="button" class="wide" hidden>Allow the local network</button>
     <button id="trouble-again" type="button" class="wide">Try again</button>
-    <button id="trouble-outside" type="button" class="secondary wide" hidden>Try over the internet</button>
-    <p id="trouble-outside-text" class="fine" hidden></p>
     <button id="trouble-test" type="button" class="secondary wide">Test this phone</button>
   </dialog>
 

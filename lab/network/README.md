@@ -79,27 +79,34 @@ one from [lab/relay](../relay/README.md), or coturn with `RELAY=coturn`. In each
 After the second scan it takes them 0.1 to 0.5 s to connect. When the obstacle goes away, they find the direct way by
 themselves: at the next try, after 6 seconds at first and less and less often.
 
-In the scenarios called "link to someone" the other one is somewhere else, behind a router of its own, on a network that looks
-the same from inside. One link goes there and one comes back, `LATE=100000` so many milliseconds later. Without a relay they
-only have a STUN server. The routers forget a way in after 30 to 120 seconds without traffic, as Linux does. December 2026:
+In the scenarios called "online" and "link to" there is also what the app uses out there: a server that passes letters on
+([lab/mail](../mail/README.md)), one that does as Google's STUN server, and one that does as the free relay. Nobody sets up or chooses
+anything, and one scan or one link is all there is
+([protocol 1.6](../../docs/protocol.md#16-by-mail-one-scan-or-one-link-on-any-network)). December 2026:
 
-| | the link comes back after 5 s | after 100 s | 4.5.1, after 100 s |
-|---|---|---|---|
-| in another home | connected within 0.2 s | 0.2 s | never |
-| on mobile data, where the router uses a random port for every address | never, and says so | never | never |
-| the same, both with IPv6 (on a machine of GitHub's) | 0.3 s | | |
-| the same, with a relay | 0.4 s | 0.2 s | never |
-| on the same Wi-Fi after all | 0.1 s | | |
-
-Since 4.7 the app has a free relay for that, which is imitated here ([lab/relay](../relay/README.md), `--open`), and nobody
-sets up anything. `NONE=1` is as if it were gone, which gives the table above.
-
-| | the link comes back after 5 s | later |
+| | connected after one scan | |
 |---|---|---|
-| in another home | connected within 0.4 s, directly | 0.4 s after 10 minutes |
-| in another home, where the router uses a random port for every address | 0.2 to 0.5 s, through the relay | 0.3 to 0.5 s after 10 minutes |
-| on mobile data | 0.2 to 0.5 s, through the relay | 0.3 s after 2.5 minutes |
-| on the same Wi-Fi after all | one link is enough | |
+| plain Wi-Fi, or one where neither phone accepts unexpected calls | 0.3 s, directly | |
+| Wi-Fi that loses 20% | 0.4 to 2.4 s, directly | |
+| the Wi-Fi keeps them apart | 1.8 s, through the relay | directly 2.3 s after it stops doing that |
+| Android keeps Chrome off the network, on either of them or on both | 1.7 to 1.8 s, through the relay | directly 3 to 5 s after someone has allowed it |
+| one of them is on mobile data only | 1.8 s, through the relay | |
+
+Of the time that it takes through the relay, 1.2 s are for the direct way to show itself. Both say what's in the way, as above.
+
+With a link the other one is somewhere else, behind a router of its own, on a network that looks the same from inside. Loading the app is
+included. `LATE=60000`: the one that sent it has closed the app before they open it, and opens it again so many milliseconds later.
+
+| | connected after they open the link | when the app was closed, after it's opened again |
+|---|---|---|
+| in another home | 1.2 s, directly | 0.9 s |
+| in another home, where the router uses a random port for every address | 1.2 s, through the relay | 0.9 s |
+| on mobile data | 1.2 s, through the relay | 1.0 s |
+| on the same Wi-Fi after all | 1.3 s, directly | |
+
+`NONE=1` is as if there were no free relay. Then those that need it say that they can't reach each other. (Up to 4.7 one link had to go
+there and one had to come back, and the routers forgot the way in meanwhile, after 30 to 120 seconds without traffic. So the app kept it
+open, for as long as its page was.)
 
 Chrome's local network rule is in Chrome 159 and 162 but off (December 2026). When it blocks a connection, the
 connection doesn't fail: it sends nothing and stays as it is.

@@ -36,8 +36,10 @@ comes next.
 - **Usable by a novice.** A must-have, not a nice-to-have. Several stronger designs (custom
   certificate authorities, browser flags, native helper apps) are possible only if this is dropped,
   so they appear below as fallbacks rather than defaults.
-- **No outside services by default.** Not for connections (no STUN or TURN before the user chooses it),
-  not for hosting at runtime, not for identity.
+- **Outside services may help, but nothing may need them.** Two devices on the same network connect directly, with no internet, and no
+  service vouches for who is who or hosts anything at runtime. Where that fails, or someone is somewhere else, the app uses public
+  servers by itself (letters, STUN, a relay), because asking people about networks is no help to them. These see addresses,
+  never what is said, any of them can be replaced, and one switch turns them all off. (Until 4.7 the user had to choose each of them first.)
 - **Internet at bootstrap time only.** Loading the app once is acceptable; needing the internet
   again later is a major limitation.
 - **Standard browsers first.** Native code goes on the hub side, where it is installed once by the
@@ -372,8 +374,8 @@ Reaching the hub from outside, in order of preference:
 4. **R4, a commercial overlay** network, as a last resort.
 
 The hub publishes its current addresses as signed records on any dumb storage; phones verify them
-with the hub's key, so the storage needs no trust. Public Nostr relays or BitTorrent trackers would
-do, the way Trystero uses them for WebRTC rendezvous.
+with the hub's key, so the storage needs no trust. Or it answers letters, as two phones do
+([protocol 1.6](protocol.md#16-by-mail-one-scan-or-one-link-on-any-network)).
 
 ### Old phones as smart-home devices
 

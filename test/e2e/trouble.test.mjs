@@ -119,10 +119,10 @@ test('the report can be copied while a check hangs, and no check hangs for ever;
   // The bar stands at the check that hangs, and says when the test moves on.
   await a.page.waitForFunction(() => /moves on by itself within \d+ s/.test(document.querySelector('#report-wait').textContent), { timeout: 10000 });
   const bar = () => a.page.$eval('#report-progress', el => [el.value, el.max]);
-  assert.deepEqual(await bar(), [4, 9]);
-  assert.match(await a.page.$eval('#report-status', el => el.textContent), /^Step 5 of 9/);
+  assert.deepEqual(await bar(), [4, 10]);
+  assert.match(await a.page.$eval('#report-status', el => el.textContent), /^Step 5 of 10/);
   await a.page.waitForFunction(() => pair2peer.report.done, { timeout: 40000 });
-  assert.deepEqual(await bar(), [9, 9]);
+  assert.deepEqual(await bar(), [10, 10]);
   assert.equal(await a.page.$eval('#report-wait', el => el.hidden), true);
   assert.match(await a.page.evaluate(() => pair2peer.report.text), /Rear camera can be chosen: no answer within 10 s[\s\S]*Summary[\s\S]*a clue from before/);
   await context.close();

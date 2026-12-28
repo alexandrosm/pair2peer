@@ -1,10 +1,10 @@
 # pair2peer
 
-Pair two devices in person by letting each one's camera see the other's screen. They end up with a
-direct, encrypted WebRTC connection: no servers, no accounts, no certificate authorities, and no
+Connect two devices by letting one's camera see the other's screen, or with a link. They end up with a
+direct, encrypted WebRTC connection: no accounts, no certificate authorities, and on the same Wi-Fi no servers and no
 internet beyond loading the app once.
 
-**Try it:** open <https://alexandrosm.github.io/pair2peer/> on one phone, with another on the same Wi-Fi.
+**Try it:** open <https://alexandrosm.github.io/pair2peer/> on a phone, with another one at hand or far away.
 
 1. Point the second phone's normal camera at the code and open the link. With the app open on both,
    point either one at the other's code.
@@ -17,16 +17,15 @@ internet beyond loading the app once.
 4. More devices? The code for the next one is below the list. Whoever scans it is linked to everyone. Open one device,
    everyone, or just some of them: each of these has a chat and a drawing of its own.
 
-If nothing happens within a few seconds after scanning just one, let the first phone scan the second one's screen too.
+One scan is enough on any network. If there's no direct way between the two, they connect over the internet by themselves.
 
-Android 17 and later keep Chrome off your Wi-Fi until you allow it. The app notices and has them ask: tap
-*Allow* twice, once on each phone.
+Someone isn't there, or has no camera? *Can't scan? Send a link*. They open it, wherever they are, and that's all.
 
-From then on, opening the app on both where they met is enough: they connect by themselves (one of them
+Next time, opening the app on both where they met is enough: they connect by themselves (one of them
 needs Chrome, or another browser built on it; not yet with Safari up to 26).
 
-No camera on one side? **Can't scan?** sends a link to open there, or lets you copy your code and paste theirs. After the first
-visit the app works with no internet at all.
+After the first visit the app works with no internet at all, for devices on the same Wi-Fi. If nothing happens then within a few
+seconds after scanning just one, let the first phone scan the second one's screen too.
 
 ## Why
 
@@ -42,8 +41,19 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 
 ## What works today
 
-- Two browsers on the same network pair with one scan, or two where one isn't enough, and talk over a WebRTC data channel.
-  By default no ICE servers are configured, so the browsers contact nothing but each other.
+- Two browsers connect with one scan, and talk over a WebRTC data channel. On the same network they connect directly, and no internet
+  is needed.
+- Where there's no direct way, because one of them is on mobile data, say, or on a Wi-Fi that keeps its guests apart, or because Android
+  hasn't been told to let Chrome onto the Wi-Fi, one scan is enough all the same. The two then write to each other through public
+  servers that pass on short messages, encrypted, and connect over the internet: directly, as two homes mostly can, or else
+  through a free relay ([protocol 1.6](docs/protocol.md#16-by-mail-one-scan-or-one-link-on-any-network)). If it goes through the relay they
+  find out together what's in the way, say so, and change to a direct connection as soon as there is one.
+- One link does the same for someone somewhere else. It stays good for a week, also when the app has been closed meanwhile, and lets in
+  one device.
+- All around a table can scan the same code at once.
+- To be quick, the app has a line to four of those servers as long as a code is on the screen. They learn the device's IP address and
+  who it writes to, but never what. *Settings → Use the internet where it helps* switches all of that off. Then nothing but the two
+  devices takes part.
 - A code is also a link: the second phone needs no app open and no camera permission.
 - *Settings → Both phones must scan* keeps out anyone who merely saw your code.
 - Up to eight devices. One scan links a newcomer to everyone, any of them can add the next, and it goes on when the first
@@ -62,13 +72,8 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 - Devices that have paired connect again without a scan, about a second after the app is open on both.
 - Ready for a change that Chrome plans: pages will no longer choose their connection's name and password. One scan goes on
   working, and to Firefox it takes [another way](lab/names/README.md) that turns itself on when it's needed.
-- Someone somewhere else can be reached with nothing set up: *Can't scan? → They're somewhere else* makes a link that works
-  from there, and they send one back. Google's STUN server tells each device its own address, and two homes then mostly
-  connect directly. Where that fails, as on many mobile networks, a free relay passes everything on, unread
+- *Settings → Relay* takes a relay of your own (a TURN server), and only one of the two needs it
   ([protocol 1.5](docs/protocol.md#15-through-a-relay-and-over-the-internet)).
-- The same goes for two devices on a Wi-Fi that keeps them apart: after a failure the app offers *Try over the internet*. Once they
-  are connected through the relay they find out together what's in the way, say so, and change to a direct connection as soon as
-  there is one. *Settings → Relay* takes a relay of your own (a TURN server), and only one of the two needs it.
 - With no internet at all, a computer can hand the app to phones: `npm run serve`.
 - The connection is encrypted with DTLS, keyed to the fingerprints exchanged in the codes. Both
   screens show a check code derived from those fingerprints.
@@ -80,10 +85,12 @@ Limits, for now:
 - **The same network, or the internet.** Guest Wi-Fi and other networks with client isolation keep devices apart, and many
   mobile networks let nobody in, so there it takes a relay. The free one that the app uses is one developer's experiment, in the
   west of the USA: it may be slow, or gone one day. *Settings → Relay* takes the address, name and password of any other TURN
-  server, such as your own coturn or one from a provider. *Allow pairing across networks* asks Google's public STUN server
-  every time, which sometimes connects devices on different networks (it learns their public IP addresses).
+  server, such as your own coturn or one from a provider. The servers that pass on the letters are run by volunteers and companies, for
+  everybody. The app knows 13 and needs one.
+- **Whoever has your code gets in**, once, and that can now be from anywhere, as long as it's on your screen. They show up in the list of
+  devices, and can do no more than ask. *Both phones must scan* keeps out those who have only seen it.
 - **Android 17 and later.** Chrome may only reach other devices once *Nearby devices* is allowed, for Chrome as
-  a whole. The app has Chrome and Android ask for it, which hasn't been verified on a phone yet; it's also
+  a whole. Until then connections go over the internet, and the app says so and has Chrome and Android ask. It's also
   under Settings → Apps → Chrome → Permissions.
 - **Browsers.** Automated tests run in Chrome, and pairing is also tested in Firefox and WebKit,
   Safari's engine (`npm run test:browsers`), also in older versions (`npm run test:versions`), and so are the apps that
@@ -99,8 +106,8 @@ Limits, for now:
 ## How it works
 
 Each device shows an offer of 40 to 60 bytes, as a link in a QR code. Whoever scans it
-shows a reply and also sends it over the network, hidden in the ports it connects from. If that
-doesn't get through, the first device scans it. Then WebRTC connects. It works in either order, and if
+shows a reply and also sends it over the network, hidden in the ports it connects from, and by mail, through servers that pass on
+encrypted letters. If neither gets through, the first device scans it. Then WebRTC connects. It works in either order, and if
 both scan at once they agree on one of the two connections. The format is specified in [docs/protocol.md](docs/protocol.md), with sizes, validation
 rules and its history (72 → 58 bytes in the latest revision).
 
@@ -110,7 +117,7 @@ src/
   codec/               QR payload format v3, text form for copy/paste
   pairing/             the code-and-reply session, meeting again, remembered devices, check code
   qr/                  QR rendering (lean-qr) and camera scanning (ZXing-C++, as WebAssembly)
-  net/                 data channel messages, the relay, finding out why a connection fails and what to say about it
+  net/                 data channel messages, letters, the relay, finding out why a connection fails and what to say about it
   parts/               lending a phone's camera and the like: what there is, asking, sound and picture
   apps/                the screens: devices, what to do with them, and the apps (index.js lists them)
   rooms/               whom an app is open with: one device, some or everyone
@@ -131,6 +138,7 @@ lab/super-hub/         a hub on a computer, joined with a permanent code
 lab/knock/             replying through the ports of connectivity checks
 lab/network/           two phones on simulated networks: guest Wi-Fi, mobile data, Android's permission, a relay
 lab/relay/             a small TURN server, for tests and to try the relay at home
+lab/mail/              a stand-in for the servers that pass letters on, and a look at the real ones
 lab/rediscovery/       finding the hub again after DHCP moves it: stand-in hub, search, phone page
 docs/                  protocol, design, roadmap, prior art
 ```
@@ -173,9 +181,9 @@ screen, and pair2peer's camera on the other phone reads it. Flags live in [`src/
 
 **A relay for everyone.** A TURN server passes on all the traffic of those who use it, so hardly anybody offers one for free
 without an account. In December 2026 only one that says so did answer: [turn.evan-brass.net](https://turn.evan-brass.net), an
-experiment by Evan Brass that anyone's app may use. This one does, but only once someone has chosen the internet, and only for
+experiment by Evan Brass that anyone's app may use. This one does, but only for connections over the internet, and only for
 what doesn't get through directly. Nobody promises that it stays. `node lab/relay/public.mjs` tells whether it's there,
-and without it all else works as before.
+and without it all else works as before. Likewise `node lab/mail/public.mjs` for the servers that pass on letters.
 
 To put another one into your copy of the app, set `RELAY` when you build it to what your provider shows (address, name and
 password, in any form), or to `none`. On GitHub add it under *Settings → Secrets and variables → Actions → Variables*. Its password
@@ -202,4 +210,5 @@ runs a stand-in hub for phone tests (see [its README](lab/rediscovery/README.md)
 - [Codec lab](lab/v3-codec/README.md): measurements and browser-behaviour experiments
 - [Super-hub lab](lab/super-hub/README.md): a computer as a member that is always there
 - [Knock lab](lab/knock/README.md): replying without a second scan
+- [Mail lab](lab/mail/README.md): the public servers that pass letters on, and how quickly two devices find each other through them
 - [Rediscovery lab](lab/rediscovery/README.md): how fast a phone finds the hub after its address changes
