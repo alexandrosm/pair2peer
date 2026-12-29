@@ -327,9 +327,10 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
         }
       }
       if (process.env.V) console.log(phones.flatMap(p => p.log).filter(l => !/version|Service/.test(l)).sort((x, y) => parseFloat(x) - parseFloat(y)).join('\n'));
-    } catch (e) { console.log('FAIL', name, e.message.slice(0, 200)); }
-    for (const b of browsers) await Promise.race([b.close().catch(() => {}), sleep(3000)]);
-    for (const p of servers) p.kill();
+    } catch (e) { console.log('FAIL', name, e.message.slice(0, 200)); } finally {       // also after a link, which is done earlier
+      for (const b of browsers) await Promise.race([b.close().catch(() => {}), sleep(3000)]);
+      for (const p of servers) p.kill();
+    }
     fs.rmSync(profiles, { recursive: true, force: true });
   }
   sh('for n in pa pb ap net cell; do ip netns del $n 2>/dev/null; done; true');
