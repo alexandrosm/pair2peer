@@ -31,6 +31,19 @@ export function tidyUp() {
   try { return new ArrayBuffer(BIG).byteLength > 0; } catch { return true; /* then wait and see */ }
 }
 
+/**
+ * A new connection, counted. There may be none left, since those of this page from before it was loaded again count as well, and nobody has
+ * counted them. Then it says so, and there will be some in a moment.
+ */
+export function newConnection(config) {
+  try {
+    return counted(new RTCPeerConnection(config));
+  } catch (err) {
+    tidyUp();
+    throw err;
+  }
+}
+
 /** Resolves to whether there's room for `count` more, after making some if need be. */
 export async function roomFor(count, most = MOST) {
   if (remaining + count <= most || !isChrome()) return true;

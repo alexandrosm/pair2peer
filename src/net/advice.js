@@ -58,37 +58,51 @@ export const TROUBLE = {
 const here = name => (name ? `the ${name}` : 'this device');
 const on = name => (name ? `On the ${name}, open` : 'Open');
 const upper = text => text[0].toUpperCase() + text.slice(1);
+// If the other one shows the same screen as this one (`guided`), there's a button for it.
+const there = (name, guided, label, otherwise) => (name && guided ? `On the ${name}, tap “${label}” in pair2peer.` : otherwise);
+const ALLOW = 'Allow', CAMERA = 'Turn on the camera';
+const APP_SETTINGS = name => [`Is ${here(name)} an Android phone? ${on(name)} ${NEARBY()}`, `Is it an iPhone, with another browser than Safari? ${on(name)} Settings → Privacy & Security → Local Network, and switch that browser on.`];
 const WAYS = {
-  android: ({ device: { browser, android }, permission, name }) => (android
-    ? { text: `Android keeps ${browser} off the Wi-Fi on ${here(name)}.`, steps: [`${on(name)} ${NEARBY(browser)}`], allow: !name && HOW_TO_ALLOW({ browser }, permission) }
+  android: ({ device: { browser, android }, permission, name, guided }) => (android
+    ? { text: `Android keeps ${browser} off the Wi-Fi on ${here(name)}.`, steps: [there(name, guided, ALLOW, `${on(name)} ${NEARBY(browser)}`)], allow: !name && { label: ALLOW, expect: HOW_TO_ALLOW({ browser }, permission), what: 'network' } }
     : { text: `Something on ${here(name)} keeps ${browser} off the Wi-Fi: a firewall, or a VPN.`, steps: [`Let ${browser} reach your local network there.`] }),
-  blocked: ({ name, device: { browser }, permission }) => ({ text: `${upper(here(name))} doesn't let this page reach the Wi-Fi.`, allow: !name && permission === 'prompt' && `${browser} asks next. Choose Allow.`,
-    steps: [`${name ? `On the ${name}, tap` : 'Tap'} the icon to the left of the web address, then Permissions, and allow “Local network”.`] }),
+  blocked: ({ name, device: { browser }, permission, guided }) => ({ text: `${upper(here(name))} doesn't let this page reach the Wi-Fi.`, allow: !name && permission === 'prompt' && { label: ALLOW, expect: `${browser} asks next. Choose Allow.`, what: 'network' },
+    steps: [there(name, guided && permission === 'prompt', ALLOW, `${name ? `On the ${name}, tap` : 'Tap'} the icon to the left of the web address, then Permissions, and allow “Local network”.`)] }),
   mobile: ({ name }) => ({ text: `${upper(here(name))} sends everything over mobile data, although it's on the Wi-Fi. That happens when the Wi-Fi has no internet.`,
     steps: [`Turn off mobile data on ${here(name)}. If Android asks whether to stay on a Wi-Fi without internet, say yes.`] }),
   mute: ({ name, other }) => ({ text: `Nothing that ${here(name)} sends gets to ${here(other)}, though it's fine the other way round.`,
-    steps: [`Is ${here(name)} an Android phone? ${on(name)} ${NEARBY()}`, `Is it an iPhone, with another browser than Safari? ${on(name)} Settings → Privacy & Security → Local Network, and switch that browser on.`, `Otherwise turn off any VPN or firewall on ${here(name)}.`] }),
+    steps: [...APP_SETTINGS(name), `Otherwise turn off any VPN or firewall on ${here(name)}.`] }),
   deaf: ({ name, other }) => ({ text: `The Wi-Fi is fine, because ${here(name)} itself answers ${here(other)}. But nothing gets through to its browser.`,
-    steps: [`Is ${here(name)} an Android phone? ${on(name)} ${NEARBY()}`, `Is it an iPhone, with another browser than Safari? ${on(name)} Settings → Privacy & Security → Local Network, and switch that browser on.`, `Otherwise turn off any VPN, firewall or ad blocker on ${here(name)}.`] }),
-  hidden: ({ name }) => ({ text: `The browser on ${here(name)} hides where it is on the Wi-Fi until this page may use the camera.`, steps: [`On ${here(name)}, go back to the first screen and tap “Turn on the camera”.`] }),
+    steps: [...APP_SETTINGS(name), `Otherwise turn off any VPN, firewall or ad blocker on ${here(name)}.`] }),
+  hidden: ({ name, guided }) => ({ text: `The browser on ${here(name)} hides where it is on the Wi-Fi until this page may use the camera.`,
+    steps: [there(name, guided, CAMERA, `On ${here(name)}, go back to the first screen and tap “${CAMERA}”.`)], allow: !name && { label: CAMERA, expect: 'Allow it when the browser asks. The picture goes nowhere.', what: 'camera' } }),
 };
+const ELSEWHERE = 'Not in the same place? Many networks let nobody in from outside. Then there\'s no direct way.';
+const OWN_WIFI = 'No Wi-Fi around? Turn on one phone\'s hotspot and join it with the other.';
 const BETWEEN = {
-  networks: ({ ours, theirs, name }) => {
-    const [here, there] = [ours, theirs].map(netOf), told = here && there && here !== there;
-    return { text: `They aren't on the same network${told ? `: this device is on ${here}, the ${name} on ${there}` : ''}. If they aren't in the same place, that's as it should be.`,
-      steps: ['Otherwise connect both to the same Wi-Fi.', NO_VPN] };
+  networks: ({ ours, theirs, via, name }) => {
+    const [a, b] = [ours, theirs].map(netOf), told = a && b && a !== b, [we, they] = via.map(v => v === 'cellular');
+    if (we && they) return { text: 'Both are on mobile data, not on the same network.', steps: ['Connect both to the same Wi-Fi.', OWN_WIFI, ELSEWHERE] };
+    if (we || they) {
+      const [one, other] = we ? [null, name] : [name, null];
+      return { text: `${upper(here(one))} is on mobile data, not on the same network as ${here(other)}.`, steps: [`Connect ${here(one)} to the Wi-Fi that ${here(other)} is on.`, ELSEWHERE] };
+    }
+    return { text: `They aren't on the same network${told ? `: this device is on ${a}, the ${name} on ${b}` : ''}.`, steps: ['Connect both to the same Wi-Fi.', NO_VPN, ELSEWHERE] };
   },
   apart: ({ ours, theirs }) => ({ text: 'Both are on the same Wi-Fi, but it keeps them apart: neither hears anything from the other.', steps: [SAME_WIFI, WIFI_ONLY({ ours, theirs }), HOTSPOT] }),
   unknown: () => ({ text: 'Something gets through both ways, but not enough for a connection.', steps: [NO_VPN, 'Move closer to the Wi-Fi router.'] }),
 };
 
 /**
- * Why there is no direct way to the device called `name`, going by compare() in trouble.js and what each of them saw.
- * Returns { text, steps, allow }; `allow`: this device can ask for what's missing, and what to expect then.
+ * Why there is no direct way to the device called `name`, going by compare() in trouble.js and what each of them saw. `guided`: that one
+ * says the same on its screen, with buttons for what it can do about it.
+ * Returns { text, steps, allow }; `allow`: something that this device can ask for, as { label, expect, what }: what to call it, what
+ * happens then, and whether it's about the 'network' or the 'camera'. If the other one has to do something as well, `steps` has it.
  */
-export function wayInWords({ kind, at }, here, there, name) {
-  if (at === 'between') return { allow: null, ...BETWEEN[kind]({ ours: here.ours, theirs: there.ours, name }) };
-  const [one, other] = [here, there].map(({ device }) => device), same = kind === 'android' && at === 'both' && one.android && other.android && one.browser === other.browser;
-  const parts = [...(at !== 'there' ? [WAYS[kind]({ ...here, name: null, other: name })] : []), ...(at !== 'here' ? [WAYS[kind]({ ...there, name, other: null })] : [])];
-  return { text: same ? `Android keeps ${one.browser} off the Wi-Fi on both of them.` : parts.map(p => p.text).join(' '), steps: parts.flatMap(p => p.steps), allow: parts.map(p => p.allow).find(Boolean) ?? null };
+export function wayInWords({ kind, at }, ours, theirs, name, guided = false) {
+  if (at === 'between') return { allow: null, ...BETWEEN[kind]({ ours: ours.ours, theirs: theirs.ours, via: [ours.via, theirs.via], name }) };
+  const [one, other] = [ours, theirs].map(({ device }) => device), same = kind === 'android' && at === 'both' && one.android && other.android && one.browser === other.browser;
+  const mine = at !== 'there' && WAYS[kind]({ ...ours, name: null, other: name }), its = at !== 'here' && WAYS[kind]({ ...theirs, name, other: null, guided });
+  const parts = [mine, its].filter(Boolean), allow = (mine && mine.allow) || null;
+  return { text: same ? `Android keeps ${one.browser} off the Wi-Fi on both of them.` : parts.map(p => p.text).join(' '), steps: [...(mine && !allow ? mine.steps : []), ...(its ? its.steps : [])], allow };
 }

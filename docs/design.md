@@ -40,6 +40,9 @@ comes next.
   service vouches for who is who or hosts anything at runtime. Where that fails, or someone is somewhere else, the app uses public
   servers by itself (letters, STUN, a relay), because asking people about networks is no help to them. These see addresses,
   never what is said, any of them can be replaced, and one switch turns them all off. (Until 4.7 the user had to choose each of them first.)
+- **Nothing in between.** What two devices do together goes directly from one to the other. A relay is a tool for troubleshooting: it lets
+  two that can't reach each other find out why. It carries more than that only if someone on both wants it to, and then nobody can overlook it: there's a red
+  margin around everything. (In 4.8 the app used it like any other connection, with a line of small print.)
 - **Internet at bootstrap time only.** Loading the app once is acceptable; needing the internet
   again later is a major limitation.
 - **Standard browsers first.** Native code goes on the hub side, where it is installed once by the
@@ -370,7 +373,7 @@ Reaching the hub from outside, in order of preference:
 1. **R1, IPv6 direct**, through a pinhole in the router's firewall.
 2. **R2, IPv4 port mapping** with UPnP, NAT-PMP or PCP.
 3. **R3, a relay you own** (or a friend's, or a free one): a small TURN or relay box. Phones can use one already, any TURN server
-   ([protocol 1.5](protocol.md#15-through-a-relay-and-over-the-internet)).
+   ([protocol 1.5](protocol.md#15-through-a-relay-and-over-the-internet)), but only once someone on both sides has agreed to that.
 4. **R4, a commercial overlay** network, as a last resort.
 
 The hub publishes its current addresses as signed records on any dumb storage; phones verify them

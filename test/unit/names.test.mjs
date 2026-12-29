@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes, randomInt } from './numbers.mjs';
 import { chooseCalls } from '../../src/pairing/calls.js';
 import { deskId, deskOf, splitDoors, theirAnswer, vector } from '../../src/pairing/knock.js';
 import { Roller, nameOf, portOf, wordFor, wordOf } from '../../src/pairing/names.js';

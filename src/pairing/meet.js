@@ -17,7 +17,7 @@
 
 import { parseSDP, toSDP, withIceCreds } from '../codec/sdp-codec-v3.js';
 import { compareBytes } from './bytes.js';
-import { counted, roomFor } from './room.js';
+import { newConnection, roomFor } from './room.js';
 
 /** Every socket that may have to knock goes by this name, because Firefox hears no others (knock.js). */
 export const SOCKET_UFRAG = 'knck';
@@ -109,7 +109,7 @@ export const portsOf = pc => parseSDP(pc.localDescription.sdp).cands.filter(c =>
 
 /** A connection-to-be: { pc, channel, early, listen }, early being what arrives before anyone listens. */
 export function newSocket(config) {
-  const pc = counted(new RTCPeerConnection(config));
+  const pc = newConnection(config);
   const channel = pc.createDataChannel('pair2peer', { negotiated: true, id: 0 });   // both ends know of it
   const early = [];
   const keep = e => early.push(e.data);

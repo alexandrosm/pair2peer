@@ -118,7 +118,7 @@ function missed(room) {
  * index.html. `busy()`: is this no time for questions? `visit(room)`: go to the call there. `freeCamera()`: stop whatever
  * else uses it, since many phones run only one at a time.
  */
-export function mountCalls({ bar, sheet, busy, visit, freeCamera }) {
+export function mountCalls({ bar, sheet, busy, visit, freeCamera, onChange = () => {} }) {
   const $ = name => sheet.querySelector(`#ringing-${name}`);
   const text = el('span'), line = el('p', {}, icon('call', 20), text);
   let stop = null;
@@ -133,6 +133,7 @@ export function mountCalls({ bar, sheet, busy, visit, freeCamera }) {
       bar.hidden = !call?.active || shown === room;
       if (!bar.hidden) text.textContent = call.members.size ? `In a call with ${listed([...call.members.keys()].map(id => `the ${room.nameOf(id)}`))}` : 'Nobody else is in the call yet';
       if (stop && !calling.has(stop.room)) this.quiet();
+      onChange();
     },
     /** Somebody calls. Ask, and make some noise. Returns whether there was room for the question. */
     ring(room, link) {
@@ -154,6 +155,7 @@ export function mountCalls({ bar, sheet, busy, visit, freeCamera }) {
       stop = { room, end() { ended = true; bell?.(); clearInterval(again); clearTimeout(over); if (touched) navigator.vibrate?.(0); } };
       for (const b of [yes, other]) b.disabled = true;
       setTimeout(() => { for (const b of [yes, other]) b.disabled = false; }, TOO_SOON_MS);
+      $('exposed').hidden = !room.links.some(l => l.way?.relayed);
       const answer = video => { freeCamera(); join(room, video); visit(room); };
       yes.onclick = () => answer(video);
       other.onclick = () => answer(!video);

@@ -29,6 +29,7 @@ const NO_ANSWER_MS = 4000;       // when to send our description again, and afte
 const TRY_MS = 20000;            // how long a try may take
 const TRIES = 2;                 // until we say that it doesn't work
 const MOST = 3;                  // guests to connect to at the same time: only one of them can stay
+const NO_ROOM_MS = 1000;         // when to try again if the browser has no connection left for it (room.js)
 
 const TURNED_AWAY = 'they took someone else';
 
@@ -123,6 +124,10 @@ class Try {
   }
 }
 
+const tryIt = options => {
+  try { return new Try(options); } catch (err) { console.warn('No connection yet:', err.message); return null; }
+};
+
 /** Waits for guests. */
 export class Host {
   #box; #config; #admits; #on;
@@ -164,7 +169,7 @@ export class Host {
     known?.close();
     this.#tries.delete(from);
     if (this.#tries.size >= MOST) return;
-    const attempt = new Try({
+    const attempt = tryIt({
       no: letter.no, config: this.#config(), say: l => this.#box.send({ ...l, to: from }),
       onOpen: socket => {
         this.#tries.delete(from);
@@ -173,6 +178,7 @@ export class Host {
       },
       onOver: why => { if (this.#tries.get(from) === attempt) this.#tries.delete(from); this.#on.over(why); },
     });
+    if (!attempt) return;                    // they say it again if nothing comes
     this.#tries.set(from, attempt);
     this.#on.trying();
     attempt.take(letter);
@@ -227,7 +233,7 @@ export class Guest {
     this.#going = true;
     if (this.#closed || !this.#host || this.#try) return;
     const host = this.#host;
-    const attempt = this.#try = new Try({
+    const attempt = this.#try = tryIt({
       no: ++this.#no, config: this.#config(), say: l => this.#box.send({ ...l, to: host }),
       trusts: ({ fpAlg, fp }) => fpAlg === 'sha-256' && sameBytes(fp, this.#fp), waits: true,
       onOpen: socket => { this.#try = null; this.#on.open(socket); },
@@ -244,7 +250,8 @@ export class Guest {
         else this.#on.lost(why);
       },
     });
-    attempt.call().catch(err => attempt.close(err.message));
+    if (attempt) attempt.call().catch(err => attempt.close(err.message));
+    else this.#again = setTimeout(() => this.go(), NO_ROOM_MS);
   }
 
   #read({ type, from, ...letter }) {

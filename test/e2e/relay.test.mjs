@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { startRelay } from '../../lab/relay/turn.mjs';
 import { encodeInfo } from '../../src/codec/sdp-codec-v3.js';
 import { startMail } from '../../lab/mail/server.mjs';
-import { cutOff, enter, hears, leaveRoom, openApp, outThere, phone, sleep, startServer, launchBrowser } from './helpers.mjs';
+import { cutOff, enter, hears, launchBrowser, leaveRoom, openApp, outThere, phone, sleep, startServer, useAnyway } from './helpers.mjs';
 
 // `free`: one that lets in whoever calls, like the free one that the app uses.
 let server, browser, relay, free;
@@ -47,7 +47,8 @@ test('no direct way: they connect through the relay that one of them has, say wh
   await sleep(500);
   assert.equal(await accept(a, await reply(b)), 'connecting');
   for (const d of [a, b]) await relayed(d, true);
-  assert.match(await text(a, '#devices small'), /through the relay/);
+  await useAnyway(a, b);
+  assert.match(await text(a, '#devices small'), /not private, through a relay/);
   for (const [i, d] of [a, b].entries()) { await d.page.evaluate(i => pair2peer.send(`hello from ${i}`), i); }
   await hears(b, 'hello from 0');
   await hears(a, 'hello from 1');
@@ -56,21 +57,20 @@ test('no direct way: they connect through the relay that one of them has, say wh
   await leaveRoom(a);
   await enter(a);
   for (const d of [a, b]) await until(d, () => / No direct way: /.test(pair2peer.ways), null, 40000);
-  assert.match(await text(a, '#room-way'), /^Connected through the relay/);
-  await a.page.click('#room-way button');
-  await until(a, () => String(pair2peer.screens) === 'room,way');
-  assert.ok((await text(a, '.way-text')).length > 30);
-  await a.page.click('.way details summary');
-  assert.match(await text(a, '.way .facts'), /This one.*Android 16.*moto g84 5G.*Android 16/s);
+  await a.page.click('#exposed-fix');
+  await until(a, () => String(pair2peer.screens) === 'room,gate');
+  assert.ok((await text(a, '#gate-cause')).length > 30);
+  await a.page.click('.gate details summary');
+  assert.match(await text(a, '.gate .facts'), /This one.*Android 16.*moto g84 5G.*Android 16/s);
 
-  // The wall comes down, and someone asks for it, on the one that doesn't look for it by itself. Meanwhile they go on talking.
+  // The wall comes down, and someone is back from the settings, on either of them. Meanwhile they go on talking.
   await a.page.evaluate(() => { window.walled = false; });
-  await until(a, () => [...document.querySelectorAll('.way button')].some(b => b.textContent === 'Look again' && !b.disabled), null, 20000);
-  await press(a, 'Look again');
+  for (const d of [a, b]) await d.page.evaluate(() => dispatchEvent(new Event('focus')));
   const talk = b.page.evaluate(async () => { for (let i = 0; i < 60; i++) { pair2peer.send(`n${i}`); await new Promise(r => setTimeout(r, 50)); } });
   for (const d of [a, b]) await relayed(d, false);
   await talk;
-  assert.equal(await text(a, '.way-text'), 'The moto g84 5G is connected directly now.');
+  await until(a, () => String(pair2peer.screens) === 'room');       // that's settled
+  assert.equal(await a.page.evaluate(() => document.body.hasAttribute('data-exposed')), false);
   await until(a, () => pair2peer.rooms[0].said.includes('n59'));
   const said = await a.page.evaluate(() => pair2peer.rooms[0].said.filter(t => /^n\d+$/.test(t)));
   assert.deepEqual(said, Array.from({ length: 60 }, (_, i) => `n${i}`), 'each of them once, and in order');
@@ -90,7 +90,7 @@ test('with a relay a direct way still takes one scan, and nothing goes through i
   for (const d of [a, b]) await relayed(d, false);
   assert.equal(await a.page.evaluate(() => pair2peer.ways), 'Connected devices\n  moto g84 5G: directly');
   await enter(a);
-  assert.equal(await a.page.$eval('#room-way', el => el.hidden), true);
+  assert.equal(await a.page.evaluate(() => document.body.hasAttribute('data-exposed')), false);
   await Promise.all([a, b].map(d => d.context.close()));
 });
 
@@ -103,6 +103,7 @@ test('a large file goes on without a gap when the connection moves from the rela
   await accept(a, await reply(b));
   for (const d of [a, b]) await relayed(d, true);
   await until(b, () => / No direct way: /.test(pair2peer.ways), null, 40000);
+  await useAnyway(a, b);
   for (const d of [a, b]) await enter(d, 'files');
   assert.match(await b.page.$$eval('.files > .hint:not([hidden])', all => all.map(p => p.textContent).join()), /connected through a relay/);
   const hash = await b.page.evaluate(async () => {
@@ -145,6 +146,7 @@ test('a call goes through the relay, and then directly without a gap', async () 
   await accept(a, await reply(b));
   for (const d of [a, b]) await relayed(d, true);
   await until(b, () => / No direct way: /.test(pair2peer.ways), null, 40000);
+  await useAnyway(a, b);
   await enter(a, 'call');
   await press(a, 'Video call');
   await b.page.waitForSelector('#ringing[open] #ringing-yes:not([disabled])');

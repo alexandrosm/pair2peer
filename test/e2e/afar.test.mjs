@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import { startMail } from '../../lab/mail/server.mjs';
 import { startRelay } from '../../lab/relay/turn.mjs';
-import { cutOff, disconnect, enter, hears, launchBrowser, openApp, outThere, phone, sleep, startServer } from './helpers.mjs';
+import { cutOff, disconnect, enter, hears, launchBrowser, openApp, outThere, phone, sleep, startServer, useAnyway } from './helpers.mjs';
 
 let server, browser, mail, relay, google;
 const seen = ({ port }) => ({ address: '203.0.113.7', port });
@@ -58,6 +58,7 @@ test('no direct way: one scan is enough all the same, and nobody is asked anythi
   await together(a, b);
   assert.deepEqual(await dialogs, [false, false]);
   for (const d of [a, b]) await relayed(d, true);
+  await useAnyway(a, b);         // the app itself wants to know whether that's fine (private.test.mjs)
   await a.page.evaluate(() => pair2peer.send('over the internet'));
   await hears(b, 'over the internet');
   await b.page.evaluate(() => pair2peer.send('and back'));
@@ -119,6 +120,7 @@ test('one tap makes a link, and one link is enough, wherever they are', async ()
   await together(a, b);
   for (const d of [a, b]) await relayed(d, true);
   assert.equal(await b.page.evaluate(() => location.hash), '');
+  await useAnyway(a, b);
   await b.page.evaluate(() => pair2peer.send('one link'));
   await hears(a, 'one link');
   // Whoever is there gets the next code, for others.
@@ -291,9 +293,10 @@ test('on Android 17 nobody has to allow anything first: they connect, and then s
   await accept(b, await code(a));
   await together(a, b);
   for (const d of [a, b]) await relayed(d, true);
-  await until(a, () => / No direct way: /.test(pair2peer.ways), null, 40000);
-  await enter(a);
-  assert.match(await a.page.$eval('#room-way', el => el.textContent), /^Connected through the relay.*Android/s);
+  for (const d of [a, b]) {
+    await until(d, () => document.querySelector('#gate-cause').textContent === 'Android keeps Chrome off the Wi-Fi on both of them.', null, 8000);
+    assert.deepEqual(await d.page.evaluate(() => [document.querySelector('#gate-allow').textContent, document.querySelector('#gate-steps').textContent]), ['Allow', 'On the Pixel 9, tap “Allow” in pair2peer.']);
+  }
   await close(a, b);
 });
 

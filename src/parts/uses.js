@@ -103,6 +103,11 @@ export class Uses extends EventTarget {
     return use;
   }
 
+  /** Is this message about a report? That may go over a connection that is good for nothing else (../group/gate.js). */
+  isReport(link, { type, id, part }) {
+    return type === 'use' ? part === 'report' : /^use-/.test(type) && this.#all.get(`${link.id} ${id}`)?.part === 'report';
+  }
+
   /** A message from `link`. Returns whether it was one of ours. */
   receive(link, msg) {
     if (!/^use(-(ok|no|do|data|file|media|end))?$/.test(msg.type)) return false;

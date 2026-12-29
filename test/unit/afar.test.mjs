@@ -35,7 +35,7 @@ function office() {
 const pcs = new Map();
 class Peer extends EventTarget {
   iceConnectionState = 'new'; connectionState = 'new'; signalingState = 'stable'; localDescription = null; remoteDescription = null; added = [];
-  constructor(config) { super(); this.who = config.certificates[0]; this.no = pcs.size; pcs.set(this.no, this); }
+  constructor(config) { super(); if (Peer.full > 0) { Peer.full--; throw new Error('Cannot create so many PeerConnections'); } this.who = config.certificates[0]; this.no = pcs.size; pcs.set(this.no, this); }
   createDataChannel() { this.channel = Object.assign(new EventTarget(), { readyState: 'connecting', send: data => { const { channel } = this.other; setTimeout(() => channel.dispatchEvent(Object.assign(new Event('message'), { data }))); } }); return this.channel; }
   #describe() { return `v=0\r\na=ice-ufrag:abcd\r\na=ice-pwd:${SECRET}\r\na=fingerprint:sha-256 ${bytesToFp(this.who)}\r\na=x-no:${this.no}\r\na=candidate:1 1 udp 1 192.168.1.2 5000 typ host\r\na=candidate:2 1 tcp 1 192.168.1.2 9 typ host tcptype active\r\n`; }
   async createOffer() { return { type: 'offer', sdp: this.#describe() }; }
@@ -131,6 +131,20 @@ test('several guests: the host takes one, the others wait until it\'s their turn
   for (const g of guests) g.close();
 });
 
+test('the browser may have no connection left for a moment, on either side: then they go on a little later', async () => {
+  for (const side of ['guest', 'host']) {
+    const mail = office(), host = hostOf(mail), guest = guestOf(mail);
+    guest.hail();
+    await until(() => guest.seen.heard.length);
+    if (side === 'guest') Peer.full = 1;
+    guest.go();
+    if (side === 'host') Peer.full = 1;              // the guest has its own by now
+    await until(() => guest.seen.open.length && host.seen.open.length, 6000);
+    assert.deepEqual([Peer.full, guest.seen.lost, host.seen.over], [0, [], []], side);
+    host.close(); guest.close();
+  }
+});
+
 test('addresses that turn up later follow, together, and also if they get there before the description', async () => {
   Peer.blocked = true;
   const mail = office(), host = hostOf(mail), guest = guestOf(mail), first = pcs.size;
@@ -182,6 +196,23 @@ test('invitations: good for one device, for a week, and after the app has been c
   later.clear();
   assert.deepEqual(new Invitations(kept).list, []);
   assert.deepEqual(new Invitations({ getItem: () => 'nonsense' }).list, []);
+});
+
+test('a device that may lose us gets a code to come back with: for this one only, the same every time, as long as this page is there', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1e12 });
+  const kept = store(), tab = store(), invitations = new Invitations(kept, tab), code = invitations.expect(fp(2), fp(1)), { pwd: secret, fp: whose } = decode(code);
+  assert.deepEqual([isInvitation(decode(code)), whose, invitations.admits(secret, fp(2)), invitations.admits(secret, fp(3))], [true, fp(1), true, false]);
+  assert.deepEqual([kept.all, Object.keys(tab.all)], [{}, ['pair2peer.expected']], 'not in other tabs');
+  t.mock.timers.tick(3 * 3600 * 1000);
+  // The page is loaded again, and they are connected again. Whoever hasn't heard of that yet has the code from before.
+  const later = new Invitations(kept, tab), third = decode(later.expect(fp(3), fp(1))).pwd;
+  assert.equal(decode(later.expect(fp(2), fp(1))).pwd, secret);
+  assert.deepEqual([later.list.length, later.admits(third, fp(3)), later.admits(third, fp(2)), later.admits(secret, fp(2))], [2, true, false, true]);
+  later.unexpect(fp(2));
+  assert.deepEqual([later.admits(secret, fp(2)), later.admits(third, fp(3)), new Invitations(kept, tab).list.length], [false, true, 1]);
+  assert.notEqual(decode(later.expect(fp(2), fp(1))).pwd, secret);
+  t.mock.timers.tick(25 * 3600 * 1000);
+  assert.deepEqual(later.list, []);
 });
 
 test('a code that was on screen lets in others for a moment longer, and nobody keeps it', t => {

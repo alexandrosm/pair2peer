@@ -1,13 +1,8 @@
-// The relay on screen: where to enter one (Settings), and for a device that is connected through it, why there's no
-// direct way and what to do about that. What it does is in ../net/relay.js and ../group/ways.js.
+// The relay in Settings: where to enter one of your own, and to pass it on to another device. What it does is in
+// ../net/relay.js, and what a device looks like that is connected through one, in gate.js.
 
-import { wayInWords } from '../net/advice.js';
 import { cleanRelay, hostOf, readRelay, relayInWords, tryRelay } from '../net/relay.js';
-import { askForLocalNetwork, describeDevice } from '../net/trouble.js';
-import { whyNot } from '../group/ways.js';
 import { listed } from '../rooms/rooms.js';
-import { button, el } from './dom.js';
-import { row } from './rows.js';
 
 // ---------- settings ----------
 
@@ -92,67 +87,4 @@ export function askForRelay({ sheet, link, relay }) {
     sheet.onclose = () => resolve(wanted);
     sheet.showModal();
   });
-}
-
-// ---------- a device that's connected through it ----------
-
-/** What to say about its connection next to its name, if there is something to say. */
-export const wayOf = link => (link.way?.relayed ? 'through the relay' : link.way?.outside ? 'over the internet' : '');
-
-const why = link => { const found = whyNot(link.way); return found && wayInWords(found, link.way.ours, link.way.theirs, link.name); };
-
-/** For the top of its room: a row that opens the rest, or nothing. */
-export const wayRow = (link, onclick) => (link.way?.relayed
-  ? [row({ image: 'relay', name: 'Connected through the relay', about: why(link)?.text ?? 'Looking for a direct way…', 'data-key': 'way', 'data-tone': 'warn', onclick })] : []);
-
-function saw(name, { ours, outside = [], seen, permission, kept, device, via }) {
-  const words = [
-    describeDevice(device), ours.length ? ours.join(', ') : 'hides its address', outside.length && `${outside.join(', ')} from outside`, via && `sends over ${via === 'wifi' ? 'Wi-Fi' : via}`,
-    seen ? `called ${seen.sent} times, ${seen.answered} answered. Heard ${seen.heard}` : 'nothing to call', permission && `local network ${permission === 'prompt' ? 'not asked for yet' : permission}`,
-    kept === true ? 'the system blocks the browser' : kept === false && 'the system lets it through',
-  ];
-  return [el('dt', { textContent: name }), el('dd', { textContent: words.filter(Boolean).join(' · ') })];
-}
-
-/** The screen about it. */
-export function openWay({ link, screens, ways }) {
-  const text = el('p', { className: 'way-text' }), steps = el('ul', { className: 'steps' }), expect = el('p', { className: 'hint' });
-  const allow = button('Continue', async () => {
-    allow.disabled = true;
-    await askForLocalNetwork(link.way.ours.ours, link.way.ours.theirs ?? []);
-    allow.disabled = false;
-    ways.now(link);
-  }, { className: 'wide' });
-  const again = button('Look again', () => ways.now(link), { className: 'wide secondary' });
-  const facts = el('dl', { className: 'facts' }), details = el('details', { className: 'panel' }, el('summary', { textContent: 'What each of them saw' }), facts);
-  const about = el('p', { className: 'fine', textContent: 'The relay passes everything on. That works, but it takes longer and needs the internet. As soon as there is a direct way, they change to it by themselves.' });
-  const node = el('div', { className: 'way' }, text, expect, allow, steps, again, about, details);
-
-  function draw() {
-    const { way } = link, reason = way?.relayed ? why(link) : null, { ours, theirs } = way ?? {};
-    text.textContent = !way?.relayed ? `The ${link.name} is connected directly now.` : reason?.text ?? 'Looking for a direct way…';
-    text.dataset.tone = way?.relayed ? 'warn' : 'ok';
-    expect.textContent = reason?.allow || '';
-    expect.hidden = allow.hidden = !reason?.allow;
-    steps.replaceChildren(...(reason?.allow ? [] : reason?.steps ?? []).map(textContent => el('li', { textContent })));
-    again.hidden = about.hidden = !way?.relayed;
-    again.disabled = !!way?.looking;
-    again.textContent = way?.looking ? 'Looking for a direct way…' : 'Look again';
-    details.hidden = !ours && !theirs;
-    facts.replaceChildren(...(ours ? saw('This one', ours) : []), ...(theirs ? saw(link.name, theirs) : []));
-  }
-  ways.addEventListener('change', draw);
-  screens.open({ name: 'way', title: 'Direct connection', node, onClose() { ways.removeEventListener('change', draw); } });
-  draw();
-}
-
-/** For a report: how each of these is connected, and what is known about why not directly. */
-export function waysInWords(links) {
-  const lines = links.flatMap(link => {
-    const { way } = link;
-    if (!way) return [];
-    const reason = whyNot(way), seen = (name, x) => (x ? [`    ${name}: ${JSON.stringify(x)}`] : []);
-    return [`  ${link.name}: ${way.relayed ? 'through the relay' : way.outside ? 'directly, over the internet' : way.relayed === false ? 'directly' : 'not known yet'}${reason ? `. No direct way: ${reason.kind}, ${reason.at}` : ''}`, ...seen('here', way.ours), ...seen('there', way.theirs)];
-  });
-  return lines.length ? `\n\nConnected devices\n${lines.join('\n')}` : '';
 }

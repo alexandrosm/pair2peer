@@ -17,7 +17,8 @@ internet beyond loading the app once.
 4. More devices? The code for the next one is below the list. Whoever scans it is linked to everyone. Open one device,
    everyone, or just some of them: each of these has a chat and a drawing of its own.
 
-One scan is enough on any network. If there's no direct way between the two, they connect over the internet by themselves.
+One scan is enough on any network. If the two can't reach each other over the Wi-Fi, they connect over the internet, directly from one to the
+other. And if there's no direct way at all, the app says what's in the way and what to do about it, and opens by itself once that's done.
 
 Someone isn't there, or has no camera? *Can't scan? Send a link*. They open it, wherever they are, and that's all.
 
@@ -45,9 +46,13 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
   is needed.
 - Where there's no direct way, because one of them is on mobile data, say, or on a Wi-Fi that keeps its guests apart, or because Android
   hasn't been told to let Chrome onto the Wi-Fi, one scan is enough all the same. The two then write to each other through public
-  servers that pass on short messages, encrypted, and connect over the internet: directly, as two homes mostly can, or else
-  through a free relay ([protocol 1.6](docs/protocol.md#16-by-mail-one-scan-or-one-link-on-any-network)). If it goes through the relay they
-  find out together what's in the way, say so, and change to a direct connection as soon as there is one.
+  servers that pass on short messages, encrypted, and connect over the internet, directly if there's any way to do that
+  ([protocol 1.6](docs/protocol.md#16-by-mail-one-scan-or-one-link-on-any-network)).
+- What you do together takes a direct connection. If there is none, the two meet at a free relay, but only to find out together what's in the
+  way ([protocol 1.5](docs/protocol.md#15-through-a-relay-and-over-the-internet)). Both say what it is, mostly within a few seconds, and what to
+  do about it on which of the two. Once that's done the app opens by itself, also if one of them had to change to another Wi-Fi.
+- Can't wait for that? *Use non-private connection*, tapped on both, sends everything through the relay all the same. Then it all has a red
+  margin, and a bar at the top that says why, until there's a direct way.
 - One link does the same for someone somewhere else. It stays good for a week, also when the app has been closed meanwhile, and lets in
   one device.
 - All around a table can scan the same code at once.
@@ -72,8 +77,8 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 - Devices that have paired connect again without a scan, about a second after the app is open on both.
 - Ready for a change that Chrome plans: pages will no longer choose their connection's name and password. One scan goes on
   working, and to Firefox it takes [another way](lab/names/README.md) that turns itself on when it's needed.
-- *Settings → Relay* takes a relay of your own (a TURN server), and only one of the two needs it
-  ([protocol 1.5](docs/protocol.md#15-through-a-relay-and-over-the-internet)).
+- *Settings → Relay* takes a relay of your own (a TURN server), and only one of the two needs it. It's good for the same things as the free
+  one, and not private either.
 - With no internet at all, a computer can hand the app to phones: `npm run serve`.
 - The connection is encrypted with DTLS, keyed to the fingerprints exchanged in the codes. Both
   screens show a check code derived from those fingerprints.
@@ -83,14 +88,14 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 Limits, for now:
 
 - **The same network, or the internet.** Guest Wi-Fi and other networks with client isolation keep devices apart, and many
-  mobile networks let nobody in, so there it takes a relay. The free one that the app uses is one developer's experiment, in the
-  west of the USA: it may be slow, or gone one day. *Settings → Relay* takes the address, name and password of any other TURN
+  mobile networks let nobody in. Two devices with nothing better can only use a relay. The free one that the app knows is one developer's
+  experiment, in the west of the USA: it may be slow, or gone one day. *Settings → Relay* takes the address, name and password of any other TURN
   server, such as your own coturn or one from a provider. The servers that pass on the letters are run by volunteers and companies, for
   everybody. The app knows 13 and needs one.
 - **Whoever has your code gets in**, once, and that can now be from anywhere, as long as it's on your screen. They show up in the list of
   devices, and can do no more than ask. *Both phones must scan* keeps out those who have only seen it.
 - **Android 17 and later.** Chrome may only reach other devices once *Nearby devices* is allowed, for Chrome as
-  a whole. Until then connections go over the internet, and the app says so and has Chrome and Android ask. It's also
+  a whole. Until then the app says so on both phones, and has Chrome and Android ask. It's also
   under Settings → Apps → Chrome → Permissions.
 - **Browsers.** Automated tests run in Chrome, and pairing is also tested in Firefox and WebKit,
   Safari's engine (`npm run test:browsers`), also in older versions (`npm run test:versions`), and so are the apps that
