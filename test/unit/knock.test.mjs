@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes, randomInt } from './numbers.mjs';
 import { chooseCalls } from '../../src/pairing/calls.js';
 import { addressToward, encodeKnock, decodeKnock, agreedCreds, vector, Knocker, KnockReader, portToward, goesQuiet, inParts, knockTargets, needsDoor, opensLate, proof, proves, splitDoors, SHORT, LONG } from '../../src/pairing/knock.js';
 
@@ -108,7 +108,7 @@ test('with mobile data on, every socket may call twice, but only one of the call
     const mobile = Array.from({ length: wifi.length }, () => randomInt(1024, 32768));
     mobile[0] = wifi[3];   // ports are given out for each network by itself
     const reader = new KnockReader(secret);
-    const all = [...callers(wifi, 1853824767), ...callers(mobile, 1853758975)].sort(() => Math.random() - 0.5);
+    const all = [...callers(wifi, 1853824767), ...callers(mobile, 1853758975)].sort(() => randomInt(0, 2) - 0.5);
     assert.equal(await reader.hear([all.slice(0, 50)]), null);
     assert.deepEqual((await reader.hear([all])).fp, r.sha1);
   }
