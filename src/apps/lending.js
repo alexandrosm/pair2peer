@@ -31,6 +31,7 @@ export function mountLending({ bar, sheet, here }) {
         $('lend-icon').replaceChildren(icon(part, 32));
         $('lend-title').textContent = `Let the ${link.name} ${PARTS[part].get ? 'have' : 'use'} ${thing(part)}?`;
         $('lend-means').textContent = mine(PARTS[part].means);
+        $('lend-exposed').hidden = !link.way?.relayed;
         all.checked = false;
         all.onchange = () => { $('lend-all-means').hidden = !all.checked; };
         all.onchange();

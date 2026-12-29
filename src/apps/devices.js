@@ -4,13 +4,16 @@
 import { listed } from '../rooms/rooms.js';
 import { wordFor } from '../parts/catalogue.js';
 import { button, el } from './dom.js';
-import { wayOf } from './relay.js';
+import { gateOf, wayOf } from './gate.js';
 import { fill, row } from './rows.js';
 
 const looks = link => (link.hub ? 'hub' : wordFor(link.name));
 
-/** `list`: the element for it. `rooms`: see ../rooms/rooms.js. `open(room)`: someone wants that one. */
-export function mountDevices({ list, rooms, open }) {
+/**
+ * `list`: the element for it. `rooms`: see ../rooms/rooms.js. `open(room)`: someone wants that one. `shut()`: devices that can't be used yet,
+ * for want of a private connection (gate.js), and `look(link)`: someone wants to know why.
+ */
+export function mountDevices({ list, rooms, open, shut = () => [], look = () => {} }) {
   let picking = null;            // ids of the devices picked so far, while someone does
 
   // Like a list of conversations: what's new is what it says.
@@ -20,6 +23,8 @@ export function mountDevices({ list, rooms, open }) {
     const [link] = room.links;
     return row({ ...props, image: looks(link), about: link.session?.phase === 'interrupted' ? 'Reconnecting…' : room.latest || [link.check, wayOf(link), link.hub ? 'hub, always reachable' : link.via && `added by ${link.via.name}`].filter(Boolean).join(' · ') });
   };
+
+  const closed = link => row({ name: link.name, image: looks(link), about: gateOf(link), 'data-key': link.id, 'data-kind': 'shut', 'data-tone': 'warn', onclick: () => look(link) });
 
   const choice = ({ links: [link] }) => {
     const picked = picking.has(link.id);
@@ -37,11 +42,11 @@ export function mountDevices({ list, rooms, open }) {
   }
 
   function draw() {
-    const all = rooms.list, singles = all.filter(r => r.kind === 'one'), links = singles.map(r => r.links[0]);
+    const all = rooms.list, singles = all.filter(r => r.kind === 'one'), links = singles.map(r => r.links[0]), others = shut();
     if (links.length < 3) picking = null;
     for (const id of picking ?? []) if (!links.some(l => l.id === id)) picking.delete(id);
-    list.hidden = !links.length;
-    if (!picking) return fill(list, [...all.map(line), ...(links.length < 3 ? [] : [button('Pick some to open together', () => { picking = new Set(); draw(); }, { id: 'pick', className: 'secondary', 'data-key': 'pick' })])]);
+    list.hidden = !links.length && !others.length;
+    if (!picking) return fill(list, [...all.map(line), ...others.map(closed), ...(links.length < 3 ? [] : [button('Pick some to open together', () => { picking = new Set(); draw(); }, { id: 'pick', className: 'secondary', 'data-key': 'pick' })])]);
     const chosen = links.filter(l => picking.has(l.id));
     fill(list, [...singles.map(choice), el('div', { className: 'row' },
       button(chosen.length > 1 ? `Open ${listed(chosen.map(l => l.name))}` : 'Pick two or more', openPicked, { id: 'open-picked', disabled: chosen.length < 2, 'data-key': 'open' }),

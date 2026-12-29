@@ -57,7 +57,7 @@ const open = async (starred, { relay = null, online = false, away = false, link 
   }, lanAddress());
   await page.addInitScript(world, as);
   if (away) await cutOff()({ evaluateOnNewDocument: fn => page.addInitScript(fn) });
-  page.on('pageerror', e => errors.push(`${name}: ${e.message}`));
+  page.on('pageerror', e => errors.push(`${name}: ${e.stack || e.message}`));
   await page.goto(url);
   for (let i = 0; i < 100 && !await page.evaluate(() => window.pair2peer?.code?.length > 0 || window.pair2peer?.connected || ['answered', 'connecting'].includes(window.pair2peer?.phase)); i++) await sleep(100);
   return page;
@@ -206,7 +206,9 @@ try {
     await a.close();
     await b.close();
   }
-  // No direct way for the first one, which has a relay. Where they meet, and then on their own once the way is clear.
+  // No direct way for the first one, which has a relay. There they meet, the app stays closed until someone on both wants to use that, and it's
+  // private once the way is clear.
+  const open2 = (...pages) => Promise.all(pages.map(p => p.evaluate(() => [pair2peer.members[0]?.open ?? null, document.body.hasAttribute('data-exposed')].join())));
   const relay = await startRelay({ address: lanAddress() });
   if (on('relay')) for (const shows of names) for (const scans of names) {
     const [a, b] = [await open(shows, { relay: { urls: [relay.url], username: relay.user, credential: relay.password } }), await open(scans)];
@@ -214,14 +216,28 @@ try {
     await accept(b, await code(a));
     await sleep(1000);
     const t = Date.now(), result = await accept(a, await code(b)), ms = await within(8000, a, b);
-    let direct = null;
+    let direct = null, gate = [], cause = null;
     if (ms !== null) {
       while (Date.now() - t < 12000 && !await a.evaluate(() => pair2peer.members[0]?.relayed)) await sleep(50);
+      const since = Date.now(), told = p => p.evaluate(() => { const el = document.querySelector('#gate-cause'); return !!el && !el.hidden; });
+      while (Date.now() - since < 15000 && cause === null) { if ((await Promise.all([a, b].map(told))).every(Boolean)) cause = Date.now() - since; else await sleep(50); }
+      gate.push(await open2(a, b));
+      for (const p of [a, b]) {
+        for (let i = 0; i < 60 && await p.evaluate(() => document.querySelector('#use-anyway')?.disabled !== false); i++) await sleep(50);
+        await p.evaluate(() => document.querySelector('#use-anyway').click());
+      }
+      await sleep(700);
+      gate.push(await open2(a, b));
+      await b.evaluate(() => pair2peer.send('through the relay'));
+      await sleep(500);
+      gate.push(await a.evaluate(() => pair2peer.rooms[0]?.said.includes('through the relay')));
       await a.evaluate(() => { window.walled = false; });
       for (const since = Date.now(); Date.now() - since < 60000 && direct === null; await sleep(100)) if ((await Promise.all([a, b].map(p => p.evaluate(() => pair2peer.members[0]?.relayed)))).every(r => r === false)) direct = Date.now() - since;
     }
-    if (ms === null || direct === null) failed++;
-    console.log(`${shows.padEnd(8)} ~~ ${scans.padEnd(8)} through a relay: ${ms === null ? `${result}, NO CONNECTION` : `${ms} ms after the second scan`}${ms === null ? '' : `, ${direct === null ? 'NEVER DIRECT' : `direct ${(direct / 1000).toFixed(1)} s after there's a way`}`}`);
+    if (direct !== null) { await sleep(300); gate.push(await open2(a, b)); }
+    const right = JSON.stringify(gate) === JSON.stringify([['false,false', 'false,false'], ['true,true', 'true,true'], true, ['true,false', 'true,false']]);
+    if (ms === null || direct === null || !right) failed++;
+    console.log(`${shows.padEnd(8)} ~~ ${scans.padEnd(8)} through a relay: ${ms === null ? `${result}, NO CONNECTION` : `${ms} ms after the second scan`}${ms === null ? '' : `, ${cause === null ? 'NOBODY KNOWS WHY' : `why after ${(cause / 1000).toFixed(1)} s`}, ${right ? 'closed until both agree' : `WRONG ${JSON.stringify(gate)}`}, ${direct === null ? 'NEVER DIRECT' : `direct ${(direct / 1000).toFixed(1)} s after there's a way`}`}`);
     await a.close();
     await b.close();
   }
@@ -247,8 +263,10 @@ try {
         await accept(b, await code(a));
       }
       const ms = await within(15000, a, b) === null ? null : Date.now() - since, path = ms === null ? '' : await way(a);
-      if (ms === null || path !== wanted) failed++;
-      console.log(`${shows.padEnd(8)} ~~ ${scans.padEnd(8)} ${what}: ${ms === null ? `NO CONNECTION (${await b.evaluate(() => document.querySelector('#status').textContent)})` : `${ms} ms, ${path}${path === wanted ? '' : ' (WRONG)'}`}`);
+      await sleep(200);
+      const gate = ms === null ? '' : String(await open2(a, b)), right = gate === (wanted === 'directly' ? 'true,false,true,false' : 'false,false,false,false');
+      if (ms === null || path !== wanted || !right) failed++;
+      console.log(`${shows.padEnd(8)} ~~ ${scans.padEnd(8)} ${what}: ${ms === null ? `NO CONNECTION (${await b.evaluate(() => document.querySelector('#status').textContent)})` : `${ms} ms, ${path}${path === wanted ? '' : ' (WRONG)'}, ${right ? wanted === 'directly' ? 'open' : 'closed' : `WRONG: ${gate}`}`}`);
       await a.close();
       await b.close();
     }

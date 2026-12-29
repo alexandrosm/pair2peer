@@ -23,7 +23,8 @@
 // bye { closing, only }: goodbye, on purpose or only because the page is closing; to you only, or to everyone
 //
 // Events: join { link }, leave { link, reason, bye }, state { link }, message { link, msg }, moved { link },
-// missed { link, session, reason }: there was no direct way. Look at `session` right then, before it's closed
+// looking { link, session }: we're looking for a direct way,
+// missed { link, session, reason }: there was none. Look at `session` right then, before it's closed
 
 import { decode } from '../codec/sdp-codec-v3.js';
 import { codeToText, textToCode } from '../codec/text.js';
@@ -31,7 +32,8 @@ import { decodeMessage, encodeMessage } from '../net/protocol.js';
 
 export const MAX_MEMBERS = 8;      // everyone links to everyone, so links grow with the square
 const CALL_MS = 12000;             // how long an introduction may take
-const DIRECT_MS = 8000;            // and how long to look for a direct way
+const DIRECT_MS = 5000;            // and how long to look for a direct way
+const PATIENT_MS = 8000;           // the same for a slow device. Not at first, since somebody wants to know why there's none
 const MOVING_MS = 3000;            // when to stop waiting for what may still come the old way
 const MOVED_MS = 2000;             // how long our own last words may take
 const RETRY_MS = 1500;             // doubled every time
@@ -121,11 +123,14 @@ export class Group extends EventTarget {
     return link;
   }
 
-  /** Look for a connection to `link` that needs no relay. It ends in 'moved' or 'missed'. */
-  async goDirect(link) {
+  /**
+   * Look for a connection to `link` that needs no relay, instead of a try that's going on. It ends in 'moved' or 'missed'.
+   * `patient`: take a little longer over it.
+   */
+  async goDirect(link, { patient = false } = {}) {
     const { id } = link;
-    if (this.#closed || !this.#connect || this.#links.get(id) !== link || this.#calls.has(id)) return;
-    const call = this.#expect(id, link, { direct: true, ms: DIRECT_MS });
+    if (this.#closed || !this.#connect || this.#links.get(id) !== link || (this.#calls.has(id) && !this.#calls.get(id).direct)) return;
+    const call = this.#expect(id, link, { direct: true, ms: patient ? PATIENT_MS : DIRECT_MS });
     call.nonce = Math.random().toString(36).slice(2);
     await call.session.start();
     if (this.#calls.get(id) === call) this.send({ type: 'signal', to: id, from: this.id, id: call.nonce, direct: true, code: codeToText(call.session.code) }, [link]);
@@ -295,6 +300,7 @@ export class Group extends EventTarget {
       if (!direct) this.#later();
     };
     this.#calls.set(id, call);
+    if (direct) this.#emit('looking', { link: this.#links.get(id), session });
     session.addEventListener('retry', e => call.failed(e.detail.reason));
     session.addEventListener('open', e => {
       if (this.#calls.get(id) !== call || toHex(session.peerFingerprint) !== id) return session.close();

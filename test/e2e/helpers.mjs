@@ -2,6 +2,7 @@
 // path GitHub Pages uses) and a headless Chrome with a fake camera.
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
@@ -115,11 +116,19 @@ export const outThere = ({ mail = null, relay = null, google = null }, also = nu
   }, { mail: mail && { nostr: mail.url('nostr'), mqtt: mail.url('mqtt') }, relay: relay?.url ?? null, google: google && `stun:127.0.0.1:${google.port}` });
 };
 
-/** Somewhere that nobody gets to: what its browser says about where it is leads nowhere. So nothing gets through to it directly. */
-export const cutOff = (also = null) => async page => {
+/**
+ * Somewhere that nobody gets to: what its browser says about where it is leads nowhere. So nothing gets through to it directly. It's as if the
+ * Wi-Fi kept them apart: both are on it, and behind the same router. `blind`: neither does it get to anybody, even if they aren't cut off.
+ */
+export const cutOff = (also = null, { blind = false } = {}) => async page => {
   await also?.(page);
-  await page.evaluateOnNewDocument(() => {
-    const nth = 1 + Math.floor(Math.random() * 250), wrong = text => text.replace(/( udp \d+ )(?:\d+(?:\.\d+){3}|[\w-]+\.local)( \d+ typ (?:host|srflx))/gi, `$110.99.99.${nth}$2`);
+  const net = Object.values(os.networkInterfaces()).flat().find(i => i.family === 'IPv4' && !i.internal)?.address.replace(/\.\d+$/, '') ?? '127.0.0';
+  await page.evaluateOnNewDocument((blind, net) => {
+    // Whoever it looks for on its network: nobody has that address, and it takes a while to notice.
+    const there = config => config && { ...config, iceServers: (config.iceServers ?? []).map(s => ({ ...s, urls: [s.urls].flat().map(url => url.replace(/\b10\.99\.99\.(\d+)/, `${net}.$1`)) })) };
+    window.RTCPeerConnection = new Proxy(window.RTCPeerConnection, { construct: (it, [config, ...rest], as) => Reflect.construct(it, [there(config), ...rest], as) });
+    const nth = 1 + Math.floor(Math.random() * 250);
+    const wrong = text => text.replace(/( udp \d+ )(?:\d+(?:\.\d+){3}|[\w-]+\.local)( \d+ typ (host|srflx))/gi, (_, before, after, kind) => `${before}${/host/i.test(kind) ? `10.99.99.${nth}` : '203.0.113.99'}${after}`);
     let from = RTCPeerConnection.prototype;
     while (!Object.hasOwn(from, 'localDescription')) from = Object.getPrototypeOf(from);
     const { get } = Object.getOwnPropertyDescriptor(from, 'localDescription'), found = Object.getOwnPropertyDescriptor(RTCPeerConnectionIceEvent.prototype, 'candidate');
@@ -128,8 +137,21 @@ export const cutOff = (also = null) => async page => {
       const c = found.get.call(this);
       return c?.candidate && window.cutOff !== false ? new RTCIceCandidate({ candidate: wrong(c.candidate), sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex }) : c;
     } });
-  });
+    if (!blind) return;
+    const { setRemoteDescription, addIceCandidate } = from;
+    from.setRemoteDescription = function (d) { return setRemoteDescription.call(this, d?.sdp && window.cutOff !== false ? { type: d.type, sdp: wrong(d.sdp) } : d); };
+    from.addIceCandidate = function (c) { return addIceCandidate.call(this, c?.candidate && window.cutOff !== false ? { ...(c.toJSON?.() ?? c), candidate: wrong(c.candidate) } : c); };
+  }, blind, net);
 };
+
+/** On each of these, someone wants to use the connection although it isn't private. Resolves once the app does. */
+export async function useAnyway(...devs) {
+  for (const { page } of devs) {
+    await page.waitForFunction(() => { const use = document.querySelector('#use-anyway'); return use && !use.disabled && use.checkVisibility(); }, { timeout: 20000, polling: 50 });
+    await page.click('#use-anyway');
+  }
+  await Promise.all(devs.map(({ page }) => page.waitForFunction(() => pair2peer.members.some(m => m.relayed && m.open), { timeout: 15000 })));
+}
 
 // Other browsers, as far as pairing can tell. An iPhone keeps the credentials its browser made;
 // strict can't put a provisional reply on a connection, so a stale one can't be replaced.

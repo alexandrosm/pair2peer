@@ -14,6 +14,7 @@ import { placeOf } from './pairing/meet.js';
 import { roomToPair, tidyUp } from './pairing/room.js';
 import { Identity, deviceName, nameOfModel, canDerive } from './pairing/identity.js';
 import { Group, MAX_MEMBERS, cleanName, codeOf, toHex } from './group/group.js';
+import { Gate } from './group/gate.js';
 import { Ways } from './group/ways.js';
 import { EVERYONE, believe } from './group/capabilities.js';
 import { checkCode } from './pairing/check-code.js';
@@ -29,7 +30,7 @@ import { MAX_MESSAGE_BYTES, encodeMessage, utf8ByteLength } from './net/protocol
 import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
 import { RELAY, TROUBLE } from './net/advice.js';
 import { Mail, canMail } from './net/mail.js';
-import { COMMON_RELAY, abroad, cleanRelay, hostOf, iceServersFor, letIn, once, reachable, relayFor, relayInWords, tryRelay } from './net/relay.js';
+import { COMMON_RELAY, abroad, cleanRelay, hostOf, iceServersFor, letIn, once, reachable, relayFor, relayInWords, tryRelay, withoutRelay } from './net/relay.js';
 import { aboutDevice, askForLocalNetwork, describeDevice, keptOff, localNetworkPermission, needsNearbyDevices } from './net/trouble.js';
 import { APPS, cleanApps } from './apps/index.js';
 import { inCall, mountCalls } from './apps/call.js';
@@ -38,7 +39,8 @@ import { mountDevices } from './apps/devices.js';
 import { mountLending } from './apps/lending.js';
 import { askForReports, reportOf } from './apps/reports.js';
 import { mountNotices } from './apps/notices.js';
-import { askForRelay, mountRelay, waysInWords } from './apps/relay.js';
+import { gateView, mountExposed, waysInWords } from './apps/gate.js';
+import { askForRelay, mountRelay } from './apps/relay.js';
 import { openRoom } from './apps/room-view.js';
 import { mountScreens } from './apps/screens.js';
 import { Rooms, listed } from './rooms/rooms.js';
@@ -63,8 +65,11 @@ let pairing = false;     // there is a code on screen, or will be in a moment
 let session = null;      // its pairing; once it connects it belongs to the group
 let scanner = null;
 let group = null;        // our links to other devices (group/group.js); often just one
-let ways = null;         // and whether they are direct (group/ways.js)
+let ways = null;         // whether they are direct (group/ways.js)
+let gate = null;         // and so whether the app may use them (group/gate.js)
 const connected = () => !!group?.size;
+const openLinks = () => gate?.open ?? [];
+const asIs = new Set();  // ids of the devices that someone here wants to use through a relay
 let ourName = deviceName();   // what others call this device
 // Letters to and from those who can't reach us, or whom we can't reach (net/mail.js). Nobody out there hears of us if that's off.
 const letters = canMail() ? new Mail() : null;
@@ -316,7 +321,7 @@ async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
 
   if (useCamera && !screens.depth) await startCamera();
   known = await identity;
-  invitations ??= new Invitations(known.kept ? localStorage : null);
+  invitations ??= new Invitations(known.kept ? localStorage : null, known.kept ? sessionStorage : null);
   if (connected() && !offer) await new Promise(r => setTimeout(r, SETTLE_MS));
   rolls = !needsDoor() && await canChoose().then(can => !can, () => false);
   await roomToPair();
@@ -326,7 +331,7 @@ async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
   // While others are connected, or have just gone, those we know may call at any time.
   const s = session = newSession({ knownPeers: () => known.peers.map(p => p.fp), friends, knock: !settings.bothScan, scanning: useCamera || connected() || !!screens.depth, faceToFace, names: rolls || settings.meetsRolls || flags.has('names'),
     mail: mail(), afar: () => iceServersFor(settings, true), invitations, more: () => !!known.certificate && (group?.size ?? 0) < MAX_MEMBERS - 2, ...(mail() && !settings.bothScan && { iceServers: [] }) });     // by mail the code needs no address from outside
-  s.onScreen = !screens.depth;
+  s.onScreen = !screens.depth && !first;
   answerDoor();   // this one does, so nobody else has to
   s.addEventListener('code', e => {
     if (s !== session) return;
@@ -453,6 +458,95 @@ function callHub() {
   s.start(hub.code).catch(err => console.warn('The hub could not be called:', err));
 }
 
+// ---------- back after changing to another network ----------
+
+// Two that are connected only through a relay may be told to change to another Wi-Fi, and that ends the connection. So one of them gets
+// a code for that, like the one in a link (pairing/invitations.js), and with it they find each other again. It goes on trying for minutes, and
+// if its page is loaded again meanwhile, that one goes on.
+const BACK_KEY = 'pair2peer.back';       // sessionStorage: for this tab
+const BACK_MS = 10 * 60 * 1000, LOST_MS = 1500, BACK_AGAIN_MS = 5000;
+let returning = null;    // { id, session, timer } while we're on our way back to someone
+// (It takes a moment to find out whether there's a relay in between, and we may lose them before that.)
+const canReturn = link => link.way?.relayed !== false && !!mail() && !!(link.back || link.arranged);
+
+/** Where to go if we lose `link` from now on, or null. */
+function keepBack(link) {
+  try {
+    if (link) sessionStorage.setItem(BACK_KEY, JSON.stringify({ id: link.id, name: link.name, back: codeToText(link.back), until: Date.now() + BACK_MS }));
+    else sessionStorage.removeItem(BACK_KEY);
+  } catch { /* not available */ }
+}
+/** The same, as long as it's worth trying: { id, name, back, until } or null. */
+function savedBack() {
+  try {
+    const { id, name, back, until } = JSON.parse(sessionStorage.getItem(BACK_KEY));
+    return until > Date.now() ? { id, name: cleanName(name), back: textToCode(back), until } : null;
+  } catch {
+    return null;
+  }
+}
+/** This page is going away, or somewhere where it may be thrown away: the minutes begin now. */
+function keepBackOpen() {
+  const link = group?.links.find(l => l.back && canReturn(l));
+  if (link) keepBack(link);
+}
+/** We were on our way back to someone, or connected to them, when something else came first. */
+function goBack() {
+  const to = savedBack();
+  if (to && !present(to.id)) comeBack(to, to.until);
+}
+
+function arrangeReturn(link) {
+  if (link.arranged || !link.asks || !mail() || !invitations || group.id < link.id) return;    // (Before 4.9 it wouldn't know what that is.)
+  link.arranged = true;
+  const code = invitations.expect(link.fp, known.fp);
+  session?.invite(decode(code).pwd);
+  send({ type: 'way', back: codeToText(code) }, [link]);
+}
+function onWayBack(link, text) {
+  try {
+    const code = textToCode(text), info = decode(code);
+    if (!isInvitation(info) || toHex(info.fp) !== link.id) return;
+    link.back = code;
+    if (canReturn(link)) keepBack(link);
+  } catch { /* it isn't one */ }
+}
+/** There's a direct way now. From here on they know each other. */
+function endReturn(link) {
+  if (link.arranged) invitations?.unexpect(link.fp);
+  if (savedBack()?.id === link.id) keepBack(null);
+  Object.assign(link, { arranged: false, back: null });
+}
+
+function stopReturning(close = true) {
+  if (!returning) return;
+  clearTimeout(returning.timer);
+  if (close) returning.session.close();
+  returning = null;
+}
+function comeBack({ id, name, back }, until = Date.now() + BACK_MS) {
+  if (!back || !mail() || testing || returning?.id === id || Date.now() > until) return;
+  stopReturning();
+  console.log(`On our way back to ${name}`);
+  const s = newSession({ knock: false, scanning: false, mail: mail(), afar: () => iceServersFor(settings, true) });
+  const mine = fn => e => { if (returning?.session === s) fn(e); };
+  returning = { id, session: s, timer: setTimeout(stopReturning, until - Date.now()) };
+  s.addEventListener('open', mine(e => {
+    stopReturning(false);
+    if (connected()) return void group.addSession(s, e.detail);
+    session?.close();
+    onOpen(s, e.detail);
+  }));
+  s.addEventListener('gone', mine(() => { stopReturning(); keepBack(null); }));
+  s.addEventListener('trouble', mine(() => { stopReturning(); setTimeout(() => { if (!present(id)) comeBack({ id, name, back }, until); }, BACK_AGAIN_MS); }));
+  s.start(back).catch(err => console.warn('No way back:', err));
+}
+// It may be a moment's silence only.
+function onInterrupted(link) {
+  if (!link.back || !canReturn(link) || !interrupted(link)) return void (returning?.id === link.id && !interrupted(link) && stopReturning());
+  setTimeout(() => { if (group?.links.includes(link) && interrupted(link)) comeBack(link); }, LOST_MS);
+}
+
 // Without a code there's still someone to wait for, if their link is interrupted.
 let doorbell = null;
 function answerDoor() {
@@ -484,10 +578,11 @@ const newSession = options => new PairingSession({
 });
 
 function showView() {
-  const behind = !testing && screens.depth > 0;
+  const other = !testing && screens.depth > 0, pair = !testing && !other;
   $('view-report').hidden = !testing;
-  $('view-screen').hidden = !behind;
-  $('view-pair').hidden = testing || behind;
+  $('view-screen').hidden = !other;
+  $('view-gate').hidden = !pair || !first;
+  $('view-pair').hidden = !pair || !!first;
   $('view-pair').toggleAttribute('data-connected', connected());
   $('view-pair').toggleAttribute('data-no-code', !pairing);
   $('details').hidden = !connected();
@@ -662,12 +757,15 @@ async function waitUntilAllowed({ ours, theirs }) {
     if (!document.hidden && $('trouble').open && await keptOff(ours, theirs) === false && $('trouble').open) $('trouble').close();
   }
 }
-window.addEventListener('focus', () => lookNow());
+window.addEventListener('focus', () => { lookNow(); ways?.nowAll(); });
+// On another network there may be a direct way.
+window.addEventListener('online', () => ways?.nowAll());
+navigator.connection?.addEventListener?.('change', () => ways?.nowAll());
 
 // ---------- connected ----------
 
 /** Returns how many of `links` it went out to. */
-function send(msg, links = group?.links) {
+function send(msg, links = openLinks()) {
   if (!connected()) return 0;
   if (utf8ByteLength(encodeMessage(msg)) > MAX_MESSAGE_BYTES) {
     console.warn('Refusing to send oversized message:', msg?.type);
@@ -679,7 +777,8 @@ function send(msg, links = group?.links) {
 // Using each other's camera and so on. Whoever holds the phone is asked first.
 let ourParts = partsHere();
 partsFound().then(found => { ourParts = found; });
-const media = link => ({ iceServers: serversFor([link]), addresses: link.session?.addresses ?? [], prepare: letIn });
+// Sound and picture go the same way as the rest: through no relay, if that doesn't.
+const media = link => ({ iceServers: link.way?.relayed ? serversFor([link]) : withoutRelay(serversFor([link])), addresses: link.session?.addresses ?? [], prepare: letIn });
 const lending = mountLending({ bar: $('lending'), sheet: $('lend'), here: deviceName() });
 const uses = new Uses({
   send: (msg, link) => send(msg, [link]) > 0,
@@ -691,10 +790,10 @@ uses.addEventListener('change', () => lending.show(uses, id => uses.distrust(id)
 
 // The devices that are here, one by one and together, and what to do with them. These stay as they are when somebody
 // goes and comes back.
-const rooms = new Rooms({ links: () => group?.links ?? [], me: () => group?.id, send, media });
+const rooms = new Rooms({ links: openLinks, me: () => group?.id, send, media });
 const screens = mountScreens({ view: $('view-screen'), onChange: onScreen });
 const notices = mountNotices($('notices'));
-mountDevices({ list: $('devices'), rooms, open: room => visit(room) });
+mountDevices({ list: $('devices'), rooms, open: room => visit(room), shut: () => gate?.shut ?? [], look: link => openGate(link) });
 let here = null;         // the room that is open
 
 rooms.addEventListener('news', ({ detail: { room, app, link, text, at } }) => {
@@ -706,7 +805,67 @@ rooms.addEventListener('news', ({ detail: { room, app, link, text, at } }) => {
 for (const [type, what] of [['join', 'catchUp'], ['left', 'left'], ['moved', 'moved']]) {
   rooms.addEventListener(type, ({ detail: { room, link } }) => { for (const app of Object.values(APPS)) app[what]?.(room, link); });
 }
-mountCalls({ bar: $('calling'), sheet: $('ringing'), busy: () => testing, visit: room => visit(room, 'call'), freeCamera: () => scanner?.stop() });
+mountCalls({ bar: $('calling'), sheet: $('ringing'), busy: () => testing, visit: room => visit(room, 'call'), freeCamera: () => scanner?.stop(), onChange: () => showExposed() });
+uses.addEventListener('change', () => showExposed());
+
+// ---------- no private connection ----------
+
+const exposed = mountExposed({ bar: $('exposed'), onOpen: link => openGate(link) });
+/** What goes on here, or behind this screen, over a connection that isn't private? */
+function showExposed() {
+  const all = openLinks(), now = [...(here ? here.links : all), ...(inCall()?.links ?? []), ...uses.lent.map(u => u.link)].map(l => l.id);
+  const links = testing ? [] : all.filter(l => l.way?.relayed && now.includes(l.id));
+  exposed.show(links, links.length === all.length);
+}
+
+const lookAt = link => gateView({ link, ways, gate, onReport: () => openReport(), onDisconnect: () => disconnect([link]) });
+// As long as nobody else is here, it's what the first screen is about. Otherwise it's a screen of its own.
+let first = null, behind = null;
+function showGate() {
+  const shut = gate?.shut ?? [], link = shut.length === 1 && !openLinks().length ? shut[0] : null;
+  if (first?.link !== (link ?? undefined)) {
+    first = link && lookAt(link);
+    $('view-gate').replaceChildren(...(first ? [first.node] : []));
+  }
+  first?.draw();
+  behind?.draw();
+}
+function openGate(link) {
+  if (behind?.link === link || !link.gate) return;
+  const view = lookAt(link), { open } = link.gate;
+  const screen = screens.open({ name: 'gate', title: link.name, node: view.node, onClose() { behind = null; } });
+  behind = { link, draw() {
+    view.draw();
+    // What it was about is settled.
+    if (link.way?.relayed === false || (!open && link.gate.open) || !group?.links.includes(link)) { behind = null; screen.close(); }
+  } };
+}
+
+/** The app may use this one from now on. */
+function onOpened(link) {
+  const direct = link.way?.relayed === false;
+  link.usedOver = link.channel;
+  if (direct && !link.again) celebrateConnection();
+  note(rooms.with(link), direct ? link.wasKnown ? 'Connected again' : 'Connected' : 'Connected through a relay, which isn\'t private');
+  console.log(`${link.name}: ${direct ? 'connected directly' : 'through a relay, as someone wants it that way on both'}`);
+  rooms.joined(link);
+  greet(link);
+  showDevices();
+  for (const msg of gate.release(link)) onMessage(link, msg);
+}
+
+/** Not any more: there is only a relay now. Or on one of the two, someone doesn't want to use that any longer. */
+function onShut(link) {
+  uses.drop(link.id);
+  rooms.tell('left', link);
+  note(rooms.with(link), 'No private connection any more');
+  if (here?.kind === 'one' && here.id === link.id) screens.reset();
+  showDevices();
+}
+
+function greet(link) {
+  if (link.hello && link.gate?.open && !screens.depth && !testing) setStatus(`${link.name} is connected. Tap it to see what you can do together.`, link.way?.relayed ? 'info' : 'ok', 8000);
+}
 
 /** Open this room, and maybe an app in it, and something in that. */
 async function visit(room, app = null, at = null) {
@@ -727,10 +886,11 @@ function onScreen() {
     notices.clear();
     if (!connected() && useCamera && session) turnOnCamera();
   }
-  if (session) session.onScreen = !screens.depth;
+  if (session) session.onScreen = !screens.depth && !first;
   showView();
   showLinkState();
   showWaiting();
+  showExposed();
 }
 
 function showWaiting() {
@@ -739,9 +899,11 @@ function showWaiting() {
 
 function showLinkState() {
   const waiting = here?.links.filter(interrupted).map(l => l.name) ?? [], gone = here?.missing ?? [];
+  const shut = (gate?.shut ?? []).map(l => l.name).filter(name => gone.includes(name));
   const the = names => listed(names.map(name => `the ${name}`));
   $('link-status').hidden = !waiting.length && !gone.length && !(here && !here.links.length);
   $('link-status').textContent = waiting.length ? `Trying to reach ${the(waiting)} again…`
+    : shut.length ? `No private connection to ${the(shut)}. This goes on as soon as there is one.`
     : gone.length ? `No connection to ${the(gone)} any more. This goes on as soon as ${gone.length > 1 ? 'they are' : 'it is'} back.` : 'Nobody else is here any more.';
 }
 
@@ -784,34 +946,52 @@ function newGroup() {
   });
   g.certificate = known.certificate;
   const mine = fn => e => { if (g === group) fn(e.detail); };
+  ways = new Ways({ group: g, urgent: link => !link.gate?.open });      // it comes first, so that link.way is up to date for the others
   g.addEventListener('join', mine(({ link, again }) => onJoin(link, again)));
   g.addEventListener('leave', mine(({ link, reason, bye }) => onLeave(link, reason, bye)));
   g.addEventListener('message', mine(({ link, msg }) => onMessage(link, msg)));
-  g.addEventListener('state', mine(showDevices));
-  g.addEventListener('moved', mine(({ link }) => { note(rooms.with(link), 'Connected directly now'); rooms.tell('moved', link); }));
-  ways = new Ways({ group: g });
+  g.addEventListener('state', mine(({ link }) => { onInterrupted(link); showDevices(); }));
+  g.addEventListener('moved', mine(({ link }) => {
+    if (link.usedOver === link.channel) return;            // it hasn't been used before
+    link.usedOver = link.channel;
+    note(rooms.with(link), 'Connected directly now, so this is private');
+    rooms.tell('moved', link);
+    exposed.relief(link);
+    showExposed();
+  }));
   ways.addEventListener('change', mine(({ link }) => {
     if (link.way?.relayed === false && !link.via && link.placed === false) rememberPeer(link);
+    if (link.way?.relayed) arrangeReturn(link);
+    else if (link.way?.relayed === false && (link.arranged || link.back)) endReturn(link);
+    if (link.way?.relayed && !link.gate?.open && !link.told && screens.depth && !testing) {
+      link.told = true;
+      notices.show({ key: `gate ${link.id}`, image: 'relay', name: link.name, text: 'There\'s no private connection to it yet', onOpen: () => openGate(link) });
+    }
     showDevices();
   }));
+  gate = new Gate({ group: g, ways, yes: asIs });
+  gate.addEventListener('open', mine(({ link }) => onOpened(link)));
+  gate.addEventListener('shut', mine(({ link }) => onShut(link)));
+  gate.addEventListener('change', mine(showDevices));
   return g;
 }
 
 function onJoin(link, again) {
   const { session: s } = link;
   if (again) { uses.drop(link.id); rooms.tell('left', link); }   // whatever went over the old connection
-  else celebrateConnection();
+  const back = savedBack();
+  Object.assign(link, { again, wasKnown: !!known.find(link.fp), back: back?.id === link.id ? back.back : null });      // it's still good
+  if (link.way?.relayed === false) endReturn(link);
+  if (returning?.id === link.id) stopReturning();          // we've met in another way
   send({
-    type: 'hello', app: 'pair2peer', version: VERSION, device: ourName, keeps: known.kept, has: ourParts, apps: Object.keys(APPS), relay: !!settings.relay, ...(rolls && { rolls }),
+    type: 'hello', app: 'pair2peer', version: VERSION, device: ourName, keeps: known.kept, has: ourParts, apps: Object.keys(APPS), relay: !!settings.relay, asks: true, ...(rolls && { rolls }),
     ...(known.kept && s.place && { place: s.place }),
     ...(group.enabled && { kind: 'browser', can: Object.keys(EVERYONE) }),
   }, [link]);
-  note(rooms.with(link), known.find(link.fp) ? 'Connected again' : 'Connected');
   for (const left of [leftUs, weLeft]) left.delete(link.id);
   keepLeft();
   console.log(`Connected as ${s.role}${s.met ? ', without a scan' : ''}${link.via ? `, introduced by ${link.via.name}` : ''}`);
   if (globalThis.crypto?.subtle && s.fingerprint) checkCode(s.fingerprint, link.fp).then(code => { link.check = code; showDevices(); });
-  rooms.joined(link);
   showDevices();
   setTimeout(refreshDetails, 500);
 }
@@ -819,7 +999,9 @@ function onJoin(link, again) {
 const note = (room, text) => chat.note(room, `${text} at ${new Date().toLocaleTimeString()}`);
 
 function onLeave(link, reason, bye) {
-  if (bye) leftUs.add(link.id);
+  const back = !bye && canReturn(link);
+  if (bye) { leftUs.add(link.id); asIs.delete(link.id); endReturn(link); }
+  else if (back && link.back) { keepBack(link); comeBack(link); }
   uses.drop(link.id);
   rooms.tell('left', link);
   note(rooms.with(link), 'Disconnected');
@@ -832,25 +1014,34 @@ function onLeave(link, reason, bye) {
     return;
   }
   endGroup();
-  const back = !bye && !settings.bothScan && known.find(link.fp)?.places?.length;
-  startPairing(`Disconnected: ${reason}. ${back ? 'It connects by itself when it\'s back.' : 'Scan again to reconnect.'}`);
+  const again = back || (!bye && !settings.bothScan && known.find(link.fp)?.places?.length);
+  startPairing(`Disconnected: ${reason}. ${again ? 'It connects by itself when it\'s back.' : 'Scan again to reconnect.'}`);
 }
 
 function endGroup() {
   for (const link of group?.links ?? []) { uses.drop(link.id); rooms.tell('left', link); }
   group?.leave();
   ways?.close();
-  group = ways = null;
+  group = ways = gate = null;
   useCamera = usedCamera;
   rooms.changed();
   showLinkState();
+  showGate();
+  showExposed();
   answerDoor();
 }
 
 function disconnect(links) {
-  for (const link of links) if (known.find(link.fp)) weLeft.set(link.id, link.name);
+  const all = links.length === group.size;
+  if (all) keepBack(null);
+  if (all || links.some(l => l.id === returning?.id)) stopReturning();
+  for (const link of links) {
+    endReturn(link);           // this is on purpose
+    asIs.delete(link.id);
+    if (known.find(link.fp)) weLeft.set(link.id, link.name);
+  }
   keepLeft();
-  if (links.length < group.size) return links.forEach(link => group.drop(link));
+  if (!all) return links.forEach(link => group.drop(link));
   endGroup();
   screens.reset();
   startPairing();
@@ -861,6 +1052,8 @@ function showDevices() {
   if (!connected()) return;
   rooms.changed();
   showLinkState();
+  showGate();
+  showExposed();
   if (session?.code && $('qr-card').dataset.kind === 'offer') showCode(session.code, 'offer');
   tendCode();
 }
@@ -868,9 +1061,16 @@ function showDevices() {
 function onMessage(link, msg) {
   if (msg.type === 'hello') return onHello(link, msg);
   if (['knock-proof', 'meet'].includes(msg.type)) return;   // about how to connect, and we have
+  if (msg.type === 'way') {
+    if (typeof msg.back === 'string') onWayBack(link, msg.back);
+    gate.receive(link, msg);
+    return void ways.receive(link, msg);
+  }
+  // A report may help to find out what's in the way. Everything else is for the app.
+  if (!uses.isReport(link, msg) && gate.holds(link, msg)) return;
   if (msg.type === 'relay') return onRelay(link, msg.relay);
   if (msg.type === 'has-relay') { link.relay = true; return relaySettings.draw(); }
-  if (ways.receive(link, msg) || uses.receive(link, msg)) return;
+  if (uses.receive(link, msg)) return;
   const room = rooms.receive(link, msg);
   if (msg.type === 'room' || (room && Object.values(APPS).some(app => app.receive?.(room, link, msg)))) return;
   console.log('Ignoring message of type', msg.type);
@@ -885,6 +1085,7 @@ function onHello(link, hello) {
     has: cleanParts(hello.has), apps: cleanApps(hello.apps),
     joins: !!hello.kind,   // or it can't be introduced to anyone
     relay: typeof hello.relay === 'boolean' ? hello.relay : null,   // does it have one? Null: it doesn't know of such things
+    asks: hello.asks === true,                                      // does it ask someone before it uses one for the app?
     hello,
   });
   relaySettings.draw();
@@ -897,7 +1098,8 @@ function onHello(link, hello) {
   const chatHere = rooms.with(link);
   if (link.via) chat.note(chatHere, `Added by ${link.via.name}`);
   if (theirs !== VERSION && theirs !== 'dev' && VERSION !== 'dev') chat.note(chatHere, `${link.name} runs pair2peer ${theirs}; this one runs ${VERSION}.`);
-  if (!screens.depth && !testing) setStatus(`${link.name} is connected. Tap it to see what you can do together.`, 'ok', 8000);
+  greet(link);
+  if (link.way?.relayed) arrangeReturn(link);
 }
 
 // Both sides are proven by now: DTLS matched the fingerprints from the codes. Remember the other
@@ -1044,7 +1246,7 @@ const relaySettings = mountRelay({
     saveSettings(settings);
     renewCode(relay ? 'Here is a new code that others can reach through the relay.' : 'Here is a new code without the relay.');
   },
-  others: () => group?.links.filter(l => l.relay === false) ?? [],
+  others: () => openLinks().filter(l => l.relay === false),
   give: links => send({ type: 'relay', relay: cleanRelay(settings.relay) }, links),
 });
 
@@ -1217,6 +1419,7 @@ function closeReport() {
   clearInterval(reportTimer);
   testing = false;
   tendCode();
+  goBack();
 }
 
 // A check that takes a while looks like one that hangs, so say when the test moves on.
@@ -1376,7 +1579,7 @@ aboutDevice().then(device => {
 });
 
 // What an update would interrupt. Reports and open sheets count too: someone is reading or typing there.
-const busy = () => connected() || !!linkCode || knocked || testing || ['answered', 'connecting'].includes(session?.phase)
+const busy = () => connected() || !!returning || !!linkCode || knocked || testing || ['answered', 'connecting'].includes(session?.phase)
   || !!document.querySelector('dialog[open]');
 const pwa = DEV ? { applyUpdate() {} } : registerServiceWorker({
   isBusy: busy,
@@ -1400,13 +1603,22 @@ async function keepAwake() {
 // Closing the page: say goodbye, or others wait half a minute to be sure we're gone. Browsers may keep
 // it frozen, connections included, in case someone comes back to it. Nobody can use it meanwhile, so
 // that's a goodbye too, and coming back is like opening the app.
-window.addEventListener('pagehide', () => group?.send({ type: 'bye', closing: true }));
+window.addEventListener('pagehide', () => {
+  keepBackOpen();
+  group?.send({ type: 'bye', closing: true });
+});
 window.addEventListener('pageshow', e => {
   if (!e.persisted || testing) return;
   endGroup();
   screens.reset();
-  startPairing();
+  begin();
 });
+/** Show a code, and if we were connected to someone through a relay a moment ago, look for that one, too. */
+function begin() {
+  const to = !linkCode && mail() && savedBack();
+  startPairing(to ? `Trying to reach the ${to.name} again…` : '', { tone: 'info' });
+  if (to) identity.then(loaded => { known = loaded; goBack(); });
+}
 
 document.addEventListener('visibilitychange', () => {
   uses.setAway(document.hidden);
@@ -1417,6 +1629,7 @@ document.addEventListener('visibilitychange', () => {
     for (const s of [doorbell, (useCamera || connected()) && session]) if (s) s.scanning = true;
     if (session && useCamera && !screens.depth) startCamera().then(showPhase);
   } else {
+    keepBackOpen();
     for (const s of [doorbell, session]) if (s) s.scanning = false;
     if (session) scanner?.stop();   // the OS would cut the camera off anyway; restart cleanly on return
   }
@@ -1430,7 +1643,7 @@ window.pair2peer = {
   /** Who scanned whom, on our first link or else the code on screen. */
   get role() { return (group?.links[0]?.session ?? session)?.role ?? null; },
   get connected() { return connected(); },
-  get members() { return group?.links.map(l => ({ name: l.name, fp: bytesToFp(l.fp), hub: l.hub, can: l.can, has: l.has, via: l.via?.name ?? null, relayed: l.way?.relayed ?? null })) ?? []; },
+  get members() { return group?.links.map(l => ({ name: l.name, fp: bytesToFp(l.fp), hub: l.hub, can: l.can, has: l.has, via: l.via?.name ?? null, relayed: l.way?.relayed ?? null, open: !!l.gate?.open })) ?? []; },
   /** Why some of them aren't connected directly, as far as we know. */
   get ways() { return waysInWords(group?.links ?? []).trim(); },
   get lending() { return uses.lent.map(u => u.part); },
@@ -1452,7 +1665,7 @@ window.pair2peer = {
   get iceServers() { return (group?.links[0]?.pc ?? session?.peerConnection)?.getConfiguration().iceServers ?? null; },
   accept: bytes => acceptCode(Uint8Array.from(bytes)),
   /** To everyone. */
-  send: text => (group?.size > 1 ? rooms.all : rooms.list[0])?.send({ type: 'chat', text }) ?? false,
+  send: text => (openLinks().length > 1 ? rooms.all : rooms.list[0])?.send({ type: 'chat', text }) ?? false,
   diagnostics: () => (connected() ? collectDiagnostics(group.links[0].pc) : null),
   selfTest: () => runSelfTest({ iceServers: iceServersFor(settings) }),
   /** Is someone being waited for, whose link opened this page? */
@@ -1481,5 +1694,5 @@ if (testMode) {
   showVia(lanBase(offered) && offered !== via ? offered : null);
   keepAwake();
   if (linkCode) askTabs(linkCode);
-  startPairing();
+  begin();
 }

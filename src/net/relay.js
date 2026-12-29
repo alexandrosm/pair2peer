@@ -89,7 +89,7 @@ const NOBODY = 65535;            // a port where nobody answers. Only the addres
 export function letIn(pc) {
   const ours = new Set();
   const name = () => {
-    if (!pc.remoteDescription) return;
+    if (pc.signalingState === 'closed' || !pc.remoteDescription) return;      // (Firefox won't even be asked once it's closed)
     for (const addr of ours) pc.addIceCandidate({ candidate: candidateLine({ kind: 'srflx', addr, port: NOBODY, prio: 1 }), sdpMLineIndex: 0 }).catch(() => {});
     ours.clear();
   };
@@ -114,6 +114,19 @@ function endsOf(stats) {
 const sameHomeV6 = (...addresses) => new Set(addresses.map(a => (ipv6ToBig(a) ?? 0n) >> 64n)).size === 1;
 /** Does this connection go through a relay? Null if it isn't up yet. */
 export const relayed = stats => endsOf(stats)?.some(end => end.candidateType === 'relay') ?? null;
+const isRelay = ({ urls }) => [urls].flat().some(url => /^turns?:/i.test(url));
+/** `iceServers` without any relay: for something that may only go directly. */
+export const withoutRelay = servers => servers.filter(s => !isRelay(s));
+/** Is it certain that `pc` uses none, as far as we know, because it hasn't been told of any? (If only the other device has one, that one has to say so.) */
+export const knowsNoRelay = pc => {
+  const servers = pc.getConfiguration?.().iceServers;
+  return !!servers && !servers.some(isRelay) && !/^a=candidate:.* typ relay/im.test(pc.remoteDescription?.sdp ?? '');
+};
+/** The addresses of both ends on their own networks, as far as the two have told each other. */
+export function homesOf(pc) {
+  const [ours, theirs] = [pc.localDescription, pc.remoteDescription].map(d => (d?.sdp ? [...new Set(parseSDP(d.sdp).cands.filter(c => c.kind === 'host').map(c => c.addr))] : []));
+  return { ours, theirs };
+}
 /**
  * Does it go over the internet, through a relay or not? Both may be on networks that look the same from inside, so the
  * addresses alone don't tell. `maybe`: what to say if the browser hides where the other end is.

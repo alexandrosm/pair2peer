@@ -63,7 +63,7 @@ After a kill it takes the other phone about 5 s to notice that its link is dead.
 | Wi-Fi that loses 20% | 1.2 s | 0.5 s |
 | slow Wi-Fi, 1 Mbit/s | 0.2 s | 0.2 s |
 | B came by a link and never allowed the camera, so its addresses are hidden | | 0.3 s |
-| through a relay | 0.3 to 0.4 s | 0.3 s |
+| through a relay, once both have said to use it | 0.3 to 0.4 s | 0.3 s |
 
 In the scenarios called "relay" there's a router with internet behind it, a mobile network, and a TURN server out there: the
 one from [lab/relay](../relay/README.md), or coturn with `RELAY=coturn`. In each, one phone or both have it in their settings
@@ -71,28 +71,30 @@ one from [lab/relay](../relay/README.md), or coturn with `RELAY=coturn`. In each
 
 | | scans | then they say |
 |---|---|---|
-| plain Wi-Fi, with a relay, or with one that doesn't answer | 1, direct, 0.2 to 0.3 s | |
+| plain Wi-Fi, with a relay, or with one that doesn't answer | 1, direct, 0.2 to 0.7 s | |
 | the Wi-Fi keeps them apart, and either of them has the relay, or both | 2 | the Wi-Fi keeps them apart |
 | Android keeps Chrome off the network, on either of them | 2 | which one it is |
 | one of them is on mobile data only | 2 | they aren't on the same network |
 
-After the second scan it takes them 0.1 to 0.5 s to connect. When the obstacle goes away, they find the direct way by
-themselves: at the next try, after 6 seconds at first and less and less often.
+After the second scan it takes them 0.1 to 0.9 s to connect. The app stays closed then, as below, and opens by itself once the obstacle is gone.
 
 In the scenarios called "online" and "link to" there is also what the app uses out there: a server that passes letters on
 ([lab/mail](../mail/README.md)), one that does as Google's STUN server, and one that does as the free relay. Nobody sets up or chooses
 anything, and one scan or one link is all there is
 ([protocol 1.6](../../docs/protocol.md#16-by-mail-one-scan-or-one-link-on-any-network)). December 2026:
 
-| | connected after one scan | |
-|---|---|---|
-| plain Wi-Fi, or one where neither phone accepts unexpected calls | 0.3 s, directly | |
-| Wi-Fi that loses 20% | 0.4 to 2.4 s, directly | |
-| the Wi-Fi keeps them apart | 1.8 s, through the relay | directly 2.3 s after it stops doing that |
-| Android keeps Chrome off the network, on either of them or on both | 1.7 to 1.8 s, through the relay | directly 3 to 5 s after someone has allowed it |
-| one of them is on mobile data only | 1.8 s, through the relay | |
+| | connected after one scan | both say what's in the way, after so much more | the app opens |
+|---|---|---|---|
+| plain Wi-Fi, or one where neither phone accepts unexpected calls | 0.3 to 0.4 s, directly | | at once |
+| Wi-Fi that loses 20% | 0.4 to 3.9 s, directly | | at once |
+| the Wi-Fi keeps them apart | 1.7 s, through the relay | 5.0 s | 3.3 s after it stops doing that |
+| Android keeps Chrome off the network, on either of them or on both | 1.6 to 1.7 s, through the relay | 1.4 s | 0.1 s after someone has allowed it |
+| one of them is on mobile data only, or on another Wi-Fi | 1.7 to 1.8 s, through the relay | 1.3 s | 0.1 to 1.8 s after it's on the same Wi-Fi |
 
-Of the time that it takes through the relay, 1.2 s are for the direct way to show itself. Both say what's in the way, as above.
+Of the time that it takes through the relay, 1.2 s are for the direct way to show itself. In the last line the connection breaks when one of
+them changes to the other one's Wi-Fi. They find each other again by themselves
+([protocol 1.5](../../docs/protocol.md#15-through-a-relay-and-over-the-internet), *Losing each other on the way*). How soon the app opens is also a matter of luck: they
+try again every few seconds, and right away when somebody comes back to the app.
 
 With a link the other one is somewhere else, behind a router of its own, on a network that looks the same from inside. Loading the app is
 included. `LATE=60000`: the one that sent it has closed the app before they open it, and opens it again so many milliseconds later.

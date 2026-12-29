@@ -16,6 +16,8 @@
 </head>
 <body>
   <main id="app">
+    <!-- As long as something goes over a connection that isn't private. The red margin comes with it. -->
+    <div id="exposed" class="exposed" hidden></div>
     <header class="top">
       <h1>pair2peer</h1>
       <p id="flags-badge" class="badge" hidden></p>
@@ -76,6 +78,9 @@
       <button id="cant-scan" class="cant-scan" type="button">Can't scan? Send a link</button>
       <button id="stop-waiting" class="cant-scan" type="button">Stop waiting</button>
     </section>
+
+    <!-- A device is there, but only through a relay: what's in the way, and what to do about it (src/apps/gate.js). -->
+    <section id="view-gate" class="view" hidden aria-label="Connection"></section>
 
     <section id="view-report" class="view" hidden aria-label="Browser report">
       <h2>Test this phone</h2>
@@ -152,10 +157,10 @@
       <input type="checkbox" id="internet">
       <span>Use the internet where it helps</span>
     </label>
-    <p class="fine">On the same Wi-Fi, devices connect directly. Where that doesn't work, or with a link to someone somewhere else, a few public servers pass on where each device is, and if there's no direct way at all, a relay passes on what they send. All of it is encrypted, so they can't read it. Off: nothing but the two devices takes part, and they have to be on the same Wi-Fi.</p>
+    <p class="fine">On the same Wi-Fi, devices connect directly. Where that doesn't work, or with a link to someone somewhere else, a few public servers pass on where each device is, and if there's no direct way at all, a relay helps them find out why. Nothing else goes through it unless you say so on both. All of it is encrypted, so none of them can read it. Off: nothing but the two devices takes part, and they have to be on the same Wi-Fi.</p>
     <details id="relay" class="panel">
       <summary>Relay: <span id="relay-name">none</span></summary>
-      <p class="fine">For when two devices can't reach each other directly. A TURN server then passes on what they send. Whoever runs it sees their addresses and how much they send, but can't read it. The direct way always comes first, and only one of the two needs this.</p>
+      <p class="fine">For when two devices can't reach each other directly. Through a TURN server they can still find out why, or go on without a private connection. Whoever runs it sees their addresses and how much they send, but can't read it. The direct way always comes first, and only one of the two needs this.</p>
       <p id="relay-common" class="fine" hidden></p>
       <form id="relay-form" class="stack">
         <input id="relay-server" aria-label="Server" placeholder="Server, like turn:relay.example.com:3478" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
@@ -227,6 +232,7 @@
     <div id="lend-icon" class="lend-icon" aria-hidden="true"></div>
     <h2 id="lend-title" tabindex="-1" autofocus></h2>
     <p id="lend-means"></p>
+    <p id="lend-exposed" class="risk" hidden>This isn't a private connection: it goes through a relay on the internet.</p>
     <p class="fine">Until you disconnect or press Stop.</p>
     <label class="toggle"><input id="lend-all" type="checkbox"><span>Allow everything else too</span></label>
     <p id="lend-all-means" class="fine" hidden>Camera, microphone, location and all the rest, without asking again.</p>
@@ -237,6 +243,7 @@
   <!-- Somebody calls. -->
   <dialog id="ringing" class="sheet ringing" aria-labelledby="ringing-title">
     <h2 id="ringing-title" tabindex="-1" autofocus></h2>
+    <p id="ringing-exposed" class="risk" hidden>This isn't a private connection: it goes through a relay on the internet.</p>
     <button id="ringing-yes" type="button" class="wide"></button>
     <button id="ringing-other" type="button" class="secondary wide"></button>
     <button id="ringing-no" type="button" class="secondary wide">Not now</button>

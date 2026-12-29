@@ -43,7 +43,7 @@ import { HUB_UFRAG, whisper } from './whisper.js';
 import { answersEarly, askWhereWeAre, letIn, once } from '../net/relay.js';
 import { diagnose, lookAround, traffic } from '../net/trouble.js';
 import { Meeting, getWord, giveWord, placeFrom, portRange, portsOf, waitingCreds } from './meet.js';
-import { counted } from './room.js';
+import { newConnection } from './room.js';
 import { DOORS, Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, deskId, deskOf, enough, expectsNames, fits, freshCreds, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
 import { Reception, Roller } from './names.js';
 
@@ -177,7 +177,7 @@ let choosing = null;
  */
 export function canChoose() {
   return choosing ??= (async () => {
-    const pc = counted(new RTCPeerConnection());
+    const pc = newConnection();
     try {
       pc.createDataChannel('x');
       return await setLocalDerived(pc, await pc.createOffer());
@@ -399,7 +399,7 @@ export class PairingSession extends EventTarget {
   #newPc(iceServers = this.#iceServers) {
     const config = { iceServers };
     if (this.#certificate) config.certificates = [this.#certificate];
-    const pc = counted(new RTCPeerConnection(config));
+    const pc = newConnection(config);
     if (iceServers.length) letIn(pc);
     this.#follow(pc);
     return pc;

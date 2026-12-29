@@ -352,6 +352,17 @@ someone has entered (*Settings → Relay*; only one of the two needs one), or el
 connection is in 1.6. This is about what it takes to connect through a relay or from outside, also with nothing but codes. It's in
 [`src/net/relay.js`](../src/net/relay.js), and [lab/relay](../lab/relay/README.md) has a small server to try it with.
 
+**What it's for.** Since 4.9 the app is for direct connections only, on the same network or over the internet: these are private. Through a
+relay two devices find out what's in the way, and do nothing else ([`src/group/gate.js`](../src/group/gate.js)). Neither sends anything for
+the app, and what arrives for it waits, 200 messages at most. The app opens when the connection is a direct one, or when someone on *both* wants
+to use the relay all the same: each device says so with `way { use: true }`, and can take it back with `use: false`. That goes for this
+connection, also after an interruption, but not for one that comes after a direct one. As long as something goes through a relay
+there's a red margin around it, and a bar that says so. Two exceptions: the test reports (5.3), which help to find out more, and versions
+before 4.9. These don't ask anyone (no `asks` in their `hello`), so for them it's as if someone there had agreed.
+
+Whether there's a relay in between is what the browser says about the path that it uses. The other one may see nothing but an address
+that it doesn't know, so each tells the other what it sees: `way { relay }`. If neither has found out after 5 seconds, it counts as a relay.
+
 **In the code.** The offer then has two more addresses: where its device is seen from outside (srflx), and where the relay
 takes calls for it (relay). That's 14 bytes, or 26 if the relay has an IPv6 address. It says nothing about the relay's name or password. The code is first
 shown without them, so pairing at home is as quick as ever: one scan, by the same knocks to the same host addresses.
@@ -406,18 +417,21 @@ credentials that nobody else has. That makes the reply 21 bytes longer, and it's
 with such codes. (Tabs of one browser ask each other as well, over the `BroadcastChannel`: the second one then says that the link is
 open already.)
 
-**Finding a direct way.** Two devices that are connected through a relay look for a direct way as well: right away,
-then after 6, 12, 25 and 50 seconds and every two minutes from then on, and whenever someone returns to the app or asks for it.
+**Finding a direct way.** Two devices that are connected through a relay look for a direct way as well: right away, and then again
+every few seconds as long as the app waits for it. If it's in use all the same, that's after 6, 12, 25 and 50 seconds and every two minutes from
+then on. And whenever someone returns to the app or the network changes, on either of them (`way { ask }`).
 The one with the larger fingerprint sends a `signal` with `direct: true` over the link they have, and both use a connection without
 ICE servers for it.
 
 - If it opens, the link moves there. Each side sends `moved` as its last message the old way, and holds back what arrives the
   new way until it has seen the other's. So nothing gets lost and nothing overtakes anything. The old connection is closed 2
   seconds later.
-- If it doesn't within 8 seconds, each tells the other what it saw: `way { saw }`, with its addresses, how many of its checks
+- If it doesn't within 5 seconds, or 8 at later tries, each tells the other what it saw: `way { saw }`, with its addresses, how many of its checks
   went out and were answered, how many it heard, whether its system or browser keeps the page off the network, and
   whether the other device itself answers. From both together `compare()` in
-  [`src/net/trouble.js`](../src/net/trouble.js) concludes where it fails, which neither could tell alone:
+  [`src/net/trouble.js`](../src/net/trouble.js) concludes where it fails, which neither could tell alone. Some of it takes no try, so each
+  tells that right away (`early: true`). Where it's enough, as in the first and the fourth case, both say what's in the way about a second
+  after they have connected:
 
 | what they saw | |
 |---|---|
@@ -428,6 +442,12 @@ ICE servers for it.
 | neither hears anything, on the same network, and nothing answers | the Wi-Fi keeps them apart |
 
 Both show the same conclusion, each from its own side, with what to do about it.
+
+**Losing each other on the way.** That may be to change to another Wi-Fi, which ends the connection. So the one with the larger fingerprint
+makes an invitation (1.6) that is good for the other one only, and tells it the code: `way { back }`. When the connection is
+interrupted for 1.5 seconds, or ends without a goodbye, the other one comes back with it by mail, and goes on trying for 10
+minutes. If its page is loaded again meanwhile, that one goes on. Until there's a direct way the code stays the same, however often they are
+connected, so both always know one that is good. After a goodbye or once there's a direct way it's worth nothing.
 
 ### 1.6 By mail: one scan or one link, on any network
 
@@ -469,7 +489,8 @@ one that came by mail. That alone makes one scan enough for browsers that can't 
 before anything else happens, and no STUN or TURN server hears of it. If there's no sign of one 1.2 s after the knocks went out (none
 was answered), or 4 s after `ok` where some were, the scanner gives up on that connection and sends an offer for a new one, with
 Google's STUN server and the relay (1.5). From there on it's ordinary WebRTC: both browsers know all addresses of both sides and take
-the best way that works, which may still be a direct one. Whoever is connected through a relay goes on looking for a direct way (1.5).
+the best way that works, which may still be a direct one. Whoever is connected through a relay goes on looking for a direct way, and uses the
+relay for nothing else (1.5).
 
 **A link** (*Can't scan? Send a link*) is an *invitation* ([`src/pairing/invitations.js`](../src/pairing/invitations.js)): a code of
 its own, 54 bytes, with a random password, the device's fingerprint and no address. So all of it goes by mail. The device remembers
@@ -646,6 +667,7 @@ JSON object with a string `type`:
 | | `keeps` | it will have the same certificate next time, so it can be remembered |
 | | `place: { at, ports }` | where it can be called next time (1.4) |
 | | `relay` | does it have a relay in its settings? Then nobody needs to offer it one |
+| | `asks: true` | it uses a relay for the app only if someone on both wants that (1.5); missing before 4.9 |
 | | `rolls: true` | a Chrome that can't choose its connections' names any more (1.3, *Rolling names*) |
 | | `kind: "browser"` or `"hub"`, `can`, `code` | what it can do; a hub's code |
 | | `has` | the parts others can ask to use (5.3); missing from versions before 3.17 |
@@ -654,7 +676,7 @@ JSON object with a string `type`:
 | `meet`, `knock-proof` | | about how they connected (1.4, 1.3) |
 | `members`, `signal` | `members: [{ fp, name, hub, code, far }]`, … | how a group forms (`src/group/group.js`) |
 | `moved` | | the last message over this connection; the rest comes over a direct one (1.5) |
-| `way` | `ask`, `saw` | look for a direct way now; what this device saw when there was none (1.5) |
+| `way` | `relay`, `ask`, `saw`, `use`, `back` | about a connection through a relay (1.5): is there one; look for a direct way now; what this device saw when there was none; someone here wants to use the relay; a code to come back with |
 | `relay`, `has-relay` | `relay: { urls, username, credential }` | someone offers their relay to this device; it has one now |
 | `room` | `id`, `members` | some of us have a room now (5.4) |
 | `files`, `file-…` | `id`, … | files for others (5.7) |
@@ -873,7 +895,8 @@ admit members.
   that pass letters on (1.6). They learn its IP address and which other one it writes to, but not what, nor what app this is. Google's
   STUN server and the relay for everyone are asked only when there's no direct way (1.5). Whoever runs a relay learns the addresses
   of both, when they are connected through it and
-  how much they send. It can't read or change any of that: DTLS goes from one device to the other. Its name and password stay on
+  how much they send. It can't read or change any of that: DTLS goes from one device to the other. Still, the app sends nothing of its own that
+  way before someone on both devices has agreed to it, and shows a red margin as long as it does. The relay's name and password stay on
   the device where they were entered, unless someone there offers them to a connected device and someone here accepts. With *Use the
   internet where it helps* off the browser contacts nothing but the other device, and a relay if one has been entered.
 - **Not covered yet.** Someone who photographs both screens

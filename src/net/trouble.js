@@ -221,15 +221,25 @@ export async function answers(address) {
 
 /** Theirs on a network that we are on, too. */
 export const near = (ours, theirs) => theirs.find(t => isV4(t) && ours.some(o => isV4(o) && network(o) === network(t))) ?? null;
+/** Does that one answer? See answers(). */
+export async function reach({ ours, theirs }) {
+  const at = near(ours, theirs);
+  return at && answers(at);
+}
+
+/** What this device can tell without calling the other one. That's the quicker part of lookAround(). */
+export async function glance({ ours, theirs, seen = null }) {
+  const [permission, kept, device] = await Promise.all([localNetworkPermission(), keptOff(ours, theirs), aboutDevice()]);
+  return { ours, theirs, seen, permission, kept, device, via: sendsVia(), there: null };
+}
 
 /**
  * All that this device can tell about a connection that didn't work. `ours`, `theirs`, `seen`: see diagnose(), which
  * takes the result.
  */
-export async function lookAround({ ours, theirs, seen }) {
-  const at = near(ours, theirs);
-  const [permission, kept, there, device] = await Promise.all([localNetworkPermission(), keptOff(ours, theirs), at && answers(at), aboutDevice()]);
-  return { ours, theirs, seen, permission, kept, device, via: sendsVia(), there };
+export async function lookAround(attempt) {
+  const [saw, there] = await Promise.all([glance(attempt), reach(attempt)]);
+  return { ...saw, there };
 }
 
 /** May this page use the local network? Null where the browser doesn't have that permission. */

@@ -7,8 +7,10 @@ Where pair2peer is, and the order of the next steps. The why is in [design.md](d
 - One scan pairs two browsers, on the same network with no servers involved.
 - Where they can't reach each other, and with a link to someone somewhere else, one is enough, too, and nobody has to choose
   anything: they write to each other through public servers and connect over the internet
-  ([protocol 1.6](protocol.md#16-by-mail-one-scan-or-one-link-on-any-network)). Two homes mostly need no relay for that, and for the rest there's a
-  free one. Then they find out together what's in the way, and change to a direct connection once there is one.
+  ([protocol 1.6](protocol.md#16-by-mail-one-scan-or-one-link-on-any-network)). Two homes mostly need no relay for that.
+- The app runs over direct connections. Where there is none, the two meet at a free relay to find out what's in the way, and the app opens once
+  that's gone, or if someone on both wants to use the relay all the same. Then it has a red margin
+  ([protocol 1.5](protocol.md#15-through-a-relay-and-over-the-internet)).
 - The codec is specified, validated, and byte-compatible with 3.0; codes from future formats are
   recognised (see [protocol](protocol.md)).
 - Role conflicts can't happen; failed half-finished attempts recover by themselves.

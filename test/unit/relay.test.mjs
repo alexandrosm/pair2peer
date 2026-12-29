@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import { createHash, randomBytes } from 'node:crypto';
 import { build, parse, readAddress, startRelay } from '../../lab/relay/turn.mjs';
-import { COMMON_RELAY, abroad, answersEarly, askWhereWeAre, cleanRelay, commonRelay, fromOutside, hostOf, iceServersFor, letIn, once, reachable, readRelay, relayFor, relayInWords, relayed } from '../../src/net/relay.js';
+import { COMMON_RELAY, abroad, answersEarly, askWhereWeAre, cleanRelay, commonRelay, fromOutside, hostOf, iceServersFor, knowsNoRelay, letIn, once, reachable, readRelay, relayFor, relayInWords, relayed, withoutRelay } from '../../src/net/relay.js';
 import { wayInWords } from '../../src/net/advice.js';
 import { compare } from '../../src/net/trouble.js';
 import { Ways, cleanSaw, whyNot } from '../../src/group/ways.js';
@@ -148,7 +148,7 @@ test('ways: two together know where it fails', () => {
     assert.deepEqual(compare(b, a), { kind, at: { here: 'there', there: 'here' }[at] ?? at });
     for (const [x, y] of [[a, b], [b, a]]) {
       const words = wayInWords(compare(x, y), x, y, 'moto g84');
-      assert.ok(words.text.length > 20 && words.steps.length && !/undefined|null/.test(words.text + words.steps), JSON.stringify(words));
+      assert.ok(words.text.length > 20 && (words.steps.length || words.allow) && !/undefined|null|false/.test(words.text + words.steps), JSON.stringify(words));
     }
   };
   is(saw(), other(), 'apart', 'between');
@@ -170,15 +170,22 @@ test('ways: two together know where it fails', () => {
   is(saw(home), other({ ...away, via: 'cellular' }), 'mobile', 'there');
   is(saw(home), other({ ...away, via: 'cellular', ours: ['10.91.7.2'] }), 'networks', 'between');
   is(saw(home), other({ outside: [] }), 'apart', 'between');
-  assert.equal(wayInWords({ kind: 'networks', at: 'between' }, saw(home), other(away), 'moto g84').text, 'They aren\'t on the same network. If they aren\'t in the same place, that\'s as it should be.');
+  const networks = (a, b) => { const { text, steps } = wayInWords({ kind: 'networks', at: 'between' }, a, b, 'moto g84'); return [text, steps[0]]; };
+  assert.deepEqual(networks(saw(home), other(away)), ['They aren\'t on the same network.', 'Connect both to the same Wi-Fi.']);
+  assert.deepEqual(networks(saw(home), other({ ours: ['10.0.0.7'] })), ['They aren\'t on the same network: this device is on 192.168.1.x, the moto g84 on 10.0.0.x.', 'Connect both to the same Wi-Fi.']);
+  assert.deepEqual(networks(saw(home), other({ ...away, via: 'cellular' })), ['The moto g84 is on mobile data, not on the same network as this device.', 'Connect the moto g84 to the Wi-Fi that this device is on.']);
+  assert.deepEqual(networks(saw({ ...home, via: 'cellular' }), other(away)), ['This device is on mobile data, not on the same network as the moto g84.', 'Connect this device to the Wi-Fi that the moto g84 is on.']);
+  assert.deepEqual(networks(saw({ ...home, via: 'cellular' }), other({ ...away, via: 'cellular' })), ['Both are on mobile data, not on the same network.', 'Connect both to the same Wi-Fi.']);
   assert.match(wayInWords({ kind: 'android', at: 'there' }, saw(), other({ kept: true }), 'moto g84').steps[0], /^On the moto g84, open Settings → Apps → Chrome → Permissions → Nearby devices/);
-  assert.ok(wayInWords({ kind: 'android', at: 'here' }, saw({ kept: true }), other(), 'moto g84').allow);
+  assert.deepEqual(wayInWords({ kind: 'android', at: 'there' }, saw(), other({ kept: true }), 'moto g84', true).steps, ['On the moto g84, tap “Allow” in pair2peer.'], 'it shows a button for that');
+  assert.equal(wayInWords({ kind: 'android', at: 'here' }, saw({ kept: true }), other(), 'moto g84').allow.what, 'network');
+  assert.equal(wayInWords({ kind: 'hidden', at: 'both' }, saw(), other(), 'moto g84', true).allow.what, 'camera');
+  assert.deepEqual(wayInWords({ kind: 'hidden', at: 'both' }, saw(), other(), 'moto g84', true).steps, ['On the moto g84, tap “Turn on the camera” in pair2peer.']);
   assert.equal(wayInWords({ kind: 'android', at: 'there' }, saw(), other({ kept: true }), 'moto g84').allow, null);
   assert.equal(wayInWords({ kind: 'apart', at: 'between' }, saw(), other(), 'moto g84').allow, null);
   const both = wayInWords({ kind: 'android', at: 'both' }, saw({ kept: true }), other({ kept: true }), 'moto g84');
   assert.equal(both.text, 'Android keeps Chrome off the Wi-Fi on both of them.');
-  assert.equal(both.steps.length, 2);
-  assert.ok(both.allow);
+  assert.deepEqual([both.steps.length, both.allow.label], [1, 'Allow'], 'a button for this one, and what to do on the other');
 });
 
 test('ways: what the other device says is not taken at its word', () => {
@@ -199,7 +206,7 @@ test('ways: one of the two looks for a direct way, again and again, and both hea
     const group = Object.assign(new EventTarget(), { id, links: [], tries: 0, told: 0, tell() { this.told++; }, async goDirect(link) { this.tries++; for (const d of devices) d.group.dispatchEvent(new CustomEvent('missed', { detail: { link: d.link, session: { attempt: { ours: [`192.168.1.${d.i}`], theirs: [], seen: { counted: true, sent: 9, answered: 0, heard: 0 } } } } })); },
       send(msg) { const to = devices[1 - i]; queueMicrotask(() => to.ways.receive(to.link, JSON.parse(JSON.stringify(msg)))); } });
     const link = { id: 'ab'[1 - i], name: `Device ${1 - i}`, pc: { getStats: stats } };
-    return { i, group, link, ways: new Ways({ group, look: async attempt => ({ ...saw(), ...attempt }) }) };
+    return { i, group, link, ways: new Ways({ group, look: { glance: async places => ({ ...saw(), ...places }), reach: async () => null } }) };
   });
   const rest = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
   for (const d of devices) { d.group.links.push(d.link); d.group.dispatchEvent(new CustomEvent('join', { detail: { link: d.link } })); }
@@ -224,6 +231,110 @@ test('ways: one of the two looks for a direct way, again and again, and both hea
   t.mock.timers.tick(200000); await rest();
   assert.equal(devices[1].group.tries, 4, 'that was all');
   for (const d of devices) d.ways.close();
+});
+
+test('ways: what is clear before anyone has tried is said right away, and the rest only after that', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const rest = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+  for (const [mine, kind] of [[{ kept: true }, 'android'], [{}, null]]) {
+    const stats = () => Promise.resolve(new Map([['P', { type: 'candidate-pair', selected: true, localCandidateId: 'L', remoteCandidateId: 'R' }], ['L', { candidateType: 'relay' }], ['R', { candidateType: 'host' }]]));
+    const devices = ['a', 'b'].map((id, i) => {
+      const group = Object.assign(new EventTarget(), { id, links: [], tries: 0, tell() {}, async goDirect(link, { patient }) { this.tries++; this.patient = patient; for (const d of devices) d.say('looking', { session: {} }); },
+        send(msg) { const to = devices[1 - i]; queueMicrotask(() => to.ways.receive(to.link, JSON.parse(JSON.stringify(msg)))); } });
+      const link = { id: 'ab'[1 - i], name: `Device ${1 - i}`, pc: { getStats: stats } }, view = i ? other() : saw(mine), { ours, theirs, seen, there, ...rest } = view;
+      return { group, link, say(type, more) { group.dispatchEvent(new CustomEvent(type, { detail: { link, ...more } })); },
+        ways: new Ways({ group, urgent: () => true, look: { glance: async () => ({ ours, theirs, seen: null, ...rest }), reach: () => new Promise(resolve => setTimeout(resolve, 4000, false)) } }) };
+    });
+    for (const d of devices) { d.group.links.push(d.link); d.say('join'); }
+    t.mock.timers.tick(0); await rest();
+    assert.equal(devices[1].group.patient, false);
+    assert.deepEqual(devices.map(d => [d.link.way.looking, whyNot(d.link.way)?.kind ?? null]), [[true, kind], [true, kind]]);
+    t.mock.timers.tick(5000); await rest();
+    for (const d of devices) d.say('missed', { session: { attempt: { ours: ['192.168.1.20'], theirs: ['192.168.1.31'], seen: { counted: true, sent: 30, answered: 0, heard: 0 } } } });
+    await rest();
+    assert.deepEqual(devices.map(d => [d.link.way.looking, whyNot(d.link.way).kind, d.link.way.ours.there, d.group.tries]), [[false, kind ?? 'apart', false, 0], [false, kind ?? 'apart', false, 1]]);
+    // Someone is waiting, so it goes on soon.
+    t.mock.timers.tick(3000); await rest();
+    assert.deepEqual([devices[1].group.tries, devices[1].group.patient], [2, true], 'and takes longer over it, for slow devices');
+    // Something changes meanwhile: that's looked into right after this one.
+    devices[1].ways.now(devices[1].link);
+    assert.equal(devices[1].group.tries, 2);
+    for (const d of devices) d.say('missed', { session: { attempt: null } });
+    await rest();
+    assert.equal(devices[1].group.tries, 3);
+    assert.deepEqual(devices.map(d => d.link.way.ours.seen.sent), [30, 30], 'this one told nothing new');
+    for (const d of devices) d.ways.close();
+  }
+});
+
+test('ways: a try that ended before the two could call each other still says something', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const rest = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+  const devices = ['a', 'b'].map((id, i) => {
+    const stats = async () => new Map([['P', { type: 'candidate-pair', selected: true, localCandidateId: 'L', remoteCandidateId: 'R' }], ['L', { candidateType: 'relay' }], ['R', { candidateType: 'host' }]]);
+    const group = Object.assign(new EventTarget(), { id, links: [], tell() {}, async goDirect() { for (const d of devices) d.say('looking', { session: {} }); }, send(msg) { const to = devices[1 - i]; queueMicrotask(() => to.ways.receive(to.link, JSON.parse(JSON.stringify(msg)))); } });
+    const link = { id: 'ab'[1 - i], name: `Device ${1 - i}`, pc: { getStats: stats } }, { ours, theirs, seen, ...rest } = i ? other({ ours: [] }) : saw();
+    return { link, group, say: (type, more) => group.dispatchEvent(new CustomEvent(type, { detail: { link, ...more } })), ways: new Ways({ group, look: { glance: async () => ({ ours, theirs, seen: null, ...rest }), reach: async () => null } }) };
+  });
+  for (const d of devices) { d.group.links.push(d.link); d.say('join'); }
+  t.mock.timers.tick(0); await rest();
+  assert.deepEqual(devices.map(d => whyNot(d.link.way)), [null, null], 'nobody has tried yet');
+  for (const d of devices) d.say('missed', { session: { attempt: null } });
+  await rest();
+  assert.deepEqual(devices.map(d => whyNot(d.link.way)), [{ kind: 'hidden', at: 'there' }, { kind: 'hidden', at: 'here' }]);
+  for (const d of devices) d.ways.close();
+});
+
+test('ways: a try that can\'t even begin is followed by another one', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const rest = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  const stats = async () => new Map([['P', { type: 'candidate-pair', selected: true, localCandidateId: 'L', remoteCandidateId: 'R' }], ['L', { candidateType: 'relay' }], ['R', { candidateType: 'host' }]]);
+  const group = Object.assign(new EventTarget(), { id: 'b', links: [], tries: 0, tell() {}, send() {}, async goDirect() { this.tries++; throw new Error('Cannot create so many PeerConnections'); } });
+  const link = { id: 'a', name: 'Device', pc: { getStats: stats } }, ways = new Ways({ group, urgent: () => true, look: { glance: async () => saw(), reach: async () => null } });
+  group.links.push(link);
+  group.dispatchEvent(new CustomEvent('join', { detail: { link } }));
+  t.mock.timers.tick(0); await rest();
+  assert.deepEqual([group.tries, link.way.looking], [1, false]);
+  t.mock.timers.tick(3000); await rest();
+  assert.equal(group.tries, 2);
+  ways.close();
+});
+
+test('ways: only one of the two may see that there is a relay', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const rest = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  const devices = ['a', 'b'].map((id, i) => {
+    const stats = async () => new Map([['P', { type: 'candidate-pair', selected: true, localCandidateId: 'L', remoteCandidateId: 'R' }], ['L', { candidateType: i ? 'relay' : 'host' }], ['R', { candidateType: 'prflx' }]]);
+    const group = Object.assign(new EventTarget(), { id, links: [], tell() {}, async goDirect() {}, send(msg) { const to = devices[1 - i]; queueMicrotask(() => to.ways.receive(to.link, msg)); } });
+    const link = { id: 'ab'[1 - i], pc: { getStats: stats, getConfiguration: () => ({ iceServers: i ? [{ urls: ['stun:x', 'turn:y'] }] : [] }), localDescription: null, remoteDescription: null } };
+    return { group, link, ways: new Ways({ group, look: { glance: async () => saw(), reach: async () => null } }) };
+  });
+  for (const d of devices) { d.group.links.push(d.link); d.group.dispatchEvent(new CustomEvent('join', { detail: { link: d.link } })); }
+  assert.deepEqual(devices.map(d => d.link.way.relayed), [false, null], 'without a relay of its own it takes it for a direct one');
+  t.mock.timers.tick(0); await rest();
+  assert.deepEqual(devices.map(d => d.link.way.relayed), [true, true]);
+  for (const d of devices) d.ways.close();
+});
+
+test('ways: whoever cannot tell is on the safe side', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const group = Object.assign(new EventTarget(), { id: 'a', links: [], tell() {}, send() {} }), ways = new Ways({ group }), link = { id: 'b', pc: { getStats: async () => new Map() } };
+  group.links.push(link);
+  group.dispatchEvent(new CustomEvent('join', { detail: { link } }));
+  t.mock.timers.tick(4000);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.equal(link.way.relayed, null);
+  t.mock.timers.tick(1000);
+  assert.equal(link.way.relayed, true);
+  ways.close();
+});
+
+test('relay: does a connection know of any?', () => {
+  const pc = (servers, theirs = '') => ({ getConfiguration: () => ({ iceServers: servers }), remoteDescription: { sdp: `v=0\r\n${theirs}` } }), turn = { urls: ['turn:a.example:3478'] }, stun = { urls: 'stun:b.example' };
+  assert.deepEqual([[], [stun], [stun, turn]].map(s => knowsNoRelay(pc(s))), [true, true, false]);
+  assert.equal(knowsNoRelay(pc([], 'a=candidate:1 1 udp 41885439 203.0.113.9 49160 typ relay raddr 0.0.0.0 rport 0\r\n')), false);
+  assert.equal(knowsNoRelay({}), false, 'no telling');
+  assert.deepEqual(withoutRelay([stun, turn]), [stun]);
 });
 
 // ---------- the small relay for tests ----------
