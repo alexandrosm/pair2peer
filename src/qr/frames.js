@@ -6,6 +6,8 @@
 //   no, of         1 byte each
 //   data           a piece of the text, which is UTF-8 and deflated
 
+import { sha } from '../codec/hash.js';
+
 const MAGIC = [0x70, 0x32, 0x72, 0x31], HEAD = MAGIC.length + 4;
 const PIECE = 500;               // that makes QR version 15, which a phone's camera reads well from another one's screen
 const MOST_TEXT = 1_000_000;     // bytes of text to unpack. A few codes could hold far more than that of nothing at all
@@ -16,7 +18,7 @@ const bytesOf = async stream => {
   return new Uint8Array(await new Blob(parts).arrayBuffer());
 };
 const through = (bytes, transform) => bytesOf(new Blob([bytes]).stream().pipeThrough(transform));
-const idOf = async data => new Uint8Array(await crypto.subtle.digest('SHA-256', data)).slice(0, 2);
+const idOf = async data => (await sha(data)).slice(0, 2);
 
 export const canShowFrames = () => 'CompressionStream' in globalThis;
 

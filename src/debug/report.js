@@ -274,12 +274,14 @@ export async function runReport({ flags = new Set(), missed = [], relay = null, 
     onProgress(lines.join('\n'), current, progress);
   };
 
+  const isCompact = r => r.name === 'Denser code on screen';
   await section('Pairing', async add => {
     const { results } = await runSelfTest();
     const required = results.filter(r => !r.optional);
     for (const r of required) add(r.ok ? 'ok' : 'fail', r.name, r.detail);
+    for (const r of results.filter(isCompact)) add(r.ok ? 'ok' : 'no', r.name, r.detail);
     facts.pairing = required.length === 3 && required.every(r => r.ok);
-    facts.recogniseRows = results.filter(r => r.optional);
+    facts.recogniseRows = results.filter(r => r.optional && !isCompact(r));
   });
 
   await section('Recognising a remembered device', async add => {

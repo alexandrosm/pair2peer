@@ -4,10 +4,10 @@
 // The numbers are for a phone with a 6.6 cm wide screen, the code as wide as the app shows it (5.9 cm
 // with its margin), and a rear camera that sees 67 degrees along the long side of its picture.
 
-import { makeQR } from '../../src/qr/render.js';
+import { generate } from 'lean-qr';
+import { MARGIN, makeQR } from '../../src/qr/render.js';
 
 export const CODE_CM = 5.9;
-const PAD = 4;
 const HALF_FOV = 67 / 2 * Math.PI / 180;
 
 /** A repeatable source of chance (mulberry32). */
@@ -23,7 +23,7 @@ export function random(seed) {
 
 const focal = width => width / 2 / Math.tan(HALF_FOV);
 /** How many pixels a module takes at `cm`, straight on. */
-export const pixelsPerModule = (modules, cm, width) => focal(width) * CODE_CM / (modules + 2 * PAD) / cm;
+export const pixelsPerModule = (modules, cm, width, pad = MARGIN) => focal(width) * CODE_CM / (modules + 2 * pad) / cm;
 
 function blur(src, w, h, sigma) {
   if (sigma < 0.1) return src;
@@ -46,12 +46,13 @@ function blur(src, w, h, sigma) {
 /**
  * One frame of `width` by `height` pixels. `content`: bytes, or a link. `cm`: how far away. `tilt`: up to
  * how many degrees off straight. `shake`: how far the picture moves while it's taken, in pixels of a frame
- * 1280 wide. Returns { data, width, height, modules }.
+ * 1280 wide. `pad`: how wide the white margin of the code is, in modules. `glare`: a lamp is mirrored in the glass, as a spot with this radius in
+ * cm. `across`: how wide the code is with its margin, in cm. `level`: of error correction, 0 to 3; otherwise whatever there's room for. Returns { data, width, height, modules }.
  */
-export function frame(content, { cm, width = 1280, height = 720, tilt = 12, turn = 15, softness = 0.8, shake = 1, noise = 5, white = 225, black = 45, seed = 1, ec = null } = {}) {
+export function frame(content, { cm, width = 1280, height = 720, tilt = 12, turn = 15, softness = 0.8, shake = 1, noise = 5, white = 225, black = 45, seed = 1, pad = MARGIN, glare = 0, across = CODE_CM, level = null } = {}) {
   const rnd = random(seed);
   const gauss = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
-  const qr = ec ? ec(content) : makeQR(content);
+  const qr = level === null ? makeQR(content) : generate(content, { minCorrectionLevel: level, maxCorrectionLevel: level });
   const f = focal(width);
   const deg = Math.PI / 180;
   const [yaw, pitch, roll] = [(rnd() * 2 - 1) * tilt * deg, (rnd() * 2 - 1) * tilt * deg, (rnd() * 2 - 1) * turn * deg];
@@ -62,16 +63,26 @@ export function frame(content, { cm, width = 1280, height = 720, tilt = 12, turn
   const normal = [right[1] * down[2] - right[2] * down[1], right[2] * down[0] - right[0] * down[2], right[0] * down[1] - right[1] * down[0]];
   const at = [(rnd() - 0.5) * 0.15 * cm, (rnd() - 0.5) * 0.1 * cm, cm];
   const planeDistance = at[0] * normal[0] + at[1] * normal[1] + at[2] * normal[2];
-  const size = qr.size + 2 * PAD, cell = CODE_CM / size;
+  const size = qr.size + 2 * pad, cell = across / size;
   // What else is on that screen, and around it.
-  const clutter = Array.from({ length: 24 }, () => ({ x: (rnd() - 0.5) * 6.4, y: 3.6 + rnd() * 6, w: 0.2 + rnd() * 1.6, h: 0.1 + rnd() * 0.5, v: 40 + rnd() * 170 }));
+  const clutter = Array.from({ length: 24 }, () => ({ x: (rnd() - 0.5) * 6.4, y: 4.4 + rnd() * 6, w: 0.2 + rnd() * 1.6, h: 0.1 + rnd() * 0.5, v: 40 + rnd() * 170 }));
   const room = Array.from({ length: 40 }, () => ({ x: rnd() * width, y: rnd() * height, w: 20 + rnd() * 200, h: 20 + rnd() * 200, v: 20 + rnd() * 90 }));
+  const spot = glare ? { x: (rnd() - 0.5) * across * 0.8, y: (rnd() - 0.5) * across * 0.8 } : null;
   const screen = (x, y) => {
-    if (Math.abs(x) > 3.55 || y < -4 || y > 11) return -1;
-    if (Math.abs(x) > 3.3 || y < -3.7 || y > 10.7) return 12;                       // the edge of the phone
-    const mx = Math.floor(x / cell + size / 2) - PAD, my = Math.floor(y / cell + size / 2) - PAD;
+    const v = shown(x, y);
+    if (!spot || v < 0) return v;
+    const d = Math.hypot(x - spot.x, y - spot.y) / glare, light = d < 0.7 ? 1 : d > 1.15 ? 0 : (1.15 - d) / 0.45;
+    return v + (250 - v) * light;
+  };
+  const shown = (x, y) => {
+    if (Math.abs(x) > 3.55 || y < -4.3 || y > 10.7) return -1;
+    if (Math.abs(x) > 3.3 || y < -4 || y > 10.4) return 12;                       // the edge of the phone
+    const mx = Math.floor(x / cell + size / 2) - pad, my = Math.floor(y / cell + size / 2) - pad;
     if (mx >= 0 && my >= 0 && mx < qr.size && my < qr.size) return qr.get(mx, my) ? black : white;
-    if (y < 3.3) return white;
+    // As in the app: white around the code and above it, with the title there, and a coloured band right below it.
+    if (y < -across / 2 - 0.25 && y > -across / 2 - 0.55 && ((x > -3 && x < -1.7 && Math.floor(x * 9) % 3) || (x > 2.6 && x < 3))) return black;
+    if (y < across / 2) return white;
+    if (y < across / 2 + 1.35) return y > across / 2 + 0.25 && y < across / 2 + 0.55 && Math.abs(x) < 2.4 && Math.floor(x * 7) % 3 ? white : 87;
     for (const c of clutter) if (x > c.x && x < c.x + c.w && y > c.y && y < c.y + c.h) return c.v;
     return 70;
   };

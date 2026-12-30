@@ -110,16 +110,17 @@ Limits, for now:
 
 ## How it works
 
-Each device shows an offer of 40 to 60 bytes, as a link in a QR code. Whoever scans it
+Each device shows an offer as a link in a QR code. On a phone that has 33 squares a side, so that it can be read from far away, and says as much as fits
+into those: 42 bytes. Whoever scans it
 shows a reply and also sends it over the network, hidden in the ports it connects from, and by mail, through servers that pass on
 encrypted letters. If neither gets through, the first device scans it. Then WebRTC connects. It works in either order, and if
 both scan at once they agree on one of the two connections. The format is specified in [docs/protocol.md](docs/protocol.md), with sizes, validation
-rules and its history (72 → 58 bytes in the latest revision).
+rules and its history.
 
 ```
 src/
   main.js              wires the page to everything below
-  codec/               QR payload format v3, text form for copy/paste
+  codec/               what the codes say, in two formats (compact.js: the one on screen), links, text form for copy/paste
   pairing/             the code-and-reply session, meeting again, remembered devices, check code
   qr/                  QR rendering (lean-qr) and camera scanning (ZXing-C++, as WebAssembly)
   net/                 data channel messages, letters, the relay, finding out why a connection fails and what to say about it
@@ -167,8 +168,9 @@ URL to open the debug panel with the log and the self-test.
 
 **Without internet.** `npm run serve` serves the built app on your network and prints a code. Scan it
 with a phone that has the app, and that phone's codes will open the app from this computer. Or open
-the `localhost` address it prints and pair a phone with the computer itself. Plain http: use it at
-home, not on public networks.
+the `localhost` address it prints and pair a phone with the computer itself: the phone's own camera app
+will do, one scan is enough, and the computer needs no camera. Plain http: use it at home, not on public
+networks.
 
 **Trying changes on phones.** Phones only allow the camera on secure pages, so a dev server on your
 LAN address won't scan. Options: a pull request merged to master (it deploys), an HTTPS tunnel to

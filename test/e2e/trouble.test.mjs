@@ -18,10 +18,11 @@ test('the built-in self-test passes, recognising devices included', async () => 
   await a.page.click('#version');
   await a.page.click('#debug summary');
   await a.page.click('#run-selftest');
-  await a.page.waitForFunction(() => document.querySelectorAll('#selftest-results li').length === 6, { timeout: 30000 });
+  await a.page.waitForFunction(() => document.querySelectorAll('#selftest-results li').length === 7, { timeout: 30000 });
   const results = await a.page.$$eval('#selftest-results li', lis => lis.map(li => ({ ok: li.className === 'pass', text: li.textContent })));
   for (const r of results) assert.ok(r.ok, r.text);
-  assert.match(results[5].text, /connection without scanning the reply: data flowed after \d+ ms; DTLS 1\.[23]/);
+  assert.match(results[3].text, /^Denser code on screen: \d+ bytes, with a password that follows from it; data flowed after \d+ ms/);
+  assert.match(results[6].text, /connection without scanning the reply: data flowed after \d+ ms; DTLS 1\.[23]/);
   await a.context.close();
 });
 

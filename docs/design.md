@@ -53,7 +53,7 @@ comes next.
 
 | Fact | Consequence |
 |---|---|
-| Camera, service workers, `crypto.subtle` and installable web apps need a secure context (HTTPS or localhost). | A page served over plain HTTP from the hub can't scan, cache itself or install. |
+| Camera, service workers, `crypto.subtle` and installable web apps need a secure context (HTTPS or localhost). | A page served over plain HTTP from the hub can't scan, cache itself or install. It can pair, though, by the link that a phone's own camera app opens: WebRTC works there, and since 4.10 the app brings the hashes that it takes to need only one scan. |
 | A public certificate for a LAN device needs a public name and renewal; public certificate lifetimes are falling to 47 days by 2029. | HTTPS on the hub is a maintenance job, not a one-off. |
 | Shared-key services (local-ip.sh publishes its private key) give every user the same key. | Not acceptable for anything private. |
 | WebRTC authenticates peers by certificate fingerprint, with no CA involved, and is allowed from any secure page to any address. Chrome has prototyped putting LAN addresses behind the Local Network Access prompt for WebRTC too (off by default in Chrome 153). | An HTTPS-loaded page can talk to a plain LAN device over an encrypted channel that the QR code authenticates. This is pair2peer's foundation; if Chrome turns the prompt on, each phone grants "local network" once. |

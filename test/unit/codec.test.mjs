@@ -85,10 +85,10 @@ test('rejects truncated codes, trailing bytes and non-zero padding', () => {
 });
 
 test('reports codes from a future format instead of misreading them', () => {
-  // type 0, creds 111, ufrag length 0 (the reserved escape), format 1
-  const bits = '0' + '111' + '00000000' + '0001';
+  // type 0, creds 111, ufrag length 0 (the reserved escape), format 2. (Format 1 is compact.js.)
+  const bits = '0' + '111' + '00000000' + '0010';
   const bytes = Uint8Array.from(bits.padEnd(24, '0').match(/.{8}/g), b => parseInt(b, 2));
-  assert.throws(() => decode(bytes), err => err instanceof UnsupportedFormatError && err.format === 1);
+  assert.throws(() => decode(bytes), err => err instanceof UnsupportedFormatError && err.format === 2);
 });
 
 test('the encoder never produces the reserved escape', () => {

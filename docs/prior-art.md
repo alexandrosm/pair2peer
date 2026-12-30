@@ -36,6 +36,11 @@ cover reconnecting to a known peer.
 | reconnect to a known peer | ~6 B code (lab) | not specified |
 | status | deployed app, tests | specification |
 
+Since 4.10 the code on pair2peer's screen has another format ([protocol 2.7](protocol.md#27-the-code-on-screen-since-410)): 42 bytes with one address, which then
+also name the three doors that make one scan enough, and say when the code was made. With the link around them that's a QR code of version 4. It sends the SHA-1 and as much of
+the SHA-256 as there's room for, and a random number of 64 bits for the ICE password to follow from. (QWBP's follows from the fingerprint alone. That works
+where both scan each other. With one scan the password is all that shows that someone has seen the screen.)
+
 Timeline: pair2peer's compact binary QR format dates from June 2025 (repository created 16 June,
 binary encoding 17 June, ASN.1 UPER 21 June 2025), before QWBP draft-01. Neither cites the other;
 they reached similar conclusions independently, which is some evidence the conclusions are right.

@@ -21,7 +21,7 @@ export function openRoom({ room, screens, tools, onDisconnect, onClose = () => {
   function draw() {
     const { links } = room, one = room.kind === 'one';
     checkLine.hidden = !one || !links.length;
-    check.textContent = links[0]?.check ?? (globalThis.crypto?.subtle ? '…' : 'needs https');
+    check.textContent = links[0]?.check ?? '…';
     members.hidden = one;
     members.replaceChildren(...links.map(l => el('li', {}, el('span', { textContent: [l.name, wayOf(l)].filter(Boolean).join(', ') }), el('span', { className: 'check-code', textContent: l.check ?? '' }))));
     const behind = new Set();

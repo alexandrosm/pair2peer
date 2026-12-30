@@ -52,13 +52,13 @@ class Peer extends EventTarget {
 }
 globalThis.RTCPeerConnection = Peer;
 
-const hostOf = (mail, { who = fp(1), admits, take = () => true, maybe = () => true } = {}) => {
+const hostOf = (mail, { who = fp(1), card, admits, take = () => true, maybe = () => true } = {}) => {
   const seen = { hi: [], tries: 0, open: [], over: [] };
-  return Object.assign(new Host({ mail, secret: SECRET, certificate: who, servers: () => [], admits, on: { hi: code => { seen.hi.push(code); return maybe(); }, trying: () => { seen.tries++; }, open: (socket, by) => { seen.open.push({ socket, by }); return take(by); }, over: why => seen.over.push(why) } }), { seen });
+  return Object.assign(new Host({ mail, secret: SECRET, certificate: who, card, servers: () => [], admits, on: { hi: code => { seen.hi.push(code); return maybe(); }, trying: () => { seen.tries++; }, open: (socket, by) => { seen.open.push({ socket, by }); return take(by); }, over: why => seen.over.push(why) } }), { seen });
 };
-const guestOf = (mail, { who = fp(2), knows = fp(1) } = {}) => {
+const guestOf = (mail, { who = fp(2), knows = fp(1), identify } = {}) => {
   const seen = { heard: [], open: [], gone: 0, silent: 0, lost: [] };
-  return Object.assign(new Guest({ mail, secret: SECRET, fp: knows, certificate: who, servers: () => [], on: { heard: now => seen.heard.push(now), open: socket => seen.open.push(socket), gone: () => { seen.gone++; }, silent: () => { seen.silent++; }, lost: why => seen.lost.push(why) } }), { seen });
+  return Object.assign(new Guest({ mail, secret: SECRET, who: knows && { fp: knows }, identify, certificate: who, servers: () => [], on: { heard: now => seen.heard.push(now), open: socket => seen.open.push(socket), gone: () => { seen.gone++; }, silent: () => { seen.silent++; }, lost: why => seen.lost.push(why) } }), { seen });
 };
 const replyOf = who => codeToText(encodeInfo({ type: 'answer', ufrag: 'abcd', pwd: SECRET, fpAlg: 'sha-256', fp: who, cands: [] }, 'answer', { replyTo: 1 }));
 

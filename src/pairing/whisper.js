@@ -9,6 +9,7 @@
 // SHA-256 of the certificate (32), the ports it will connect from (2 each), then HMAC-SHA-256 (32) of all that and the hub's fingerprint, with
 // the password from the hub's code as the key.
 
+import { hmac, verifies } from '../codec/hash.js';
 import { parseSDP } from '../codec/sdp-codec-v3.js';
 
 /**
@@ -23,14 +24,13 @@ const MAC = 32;
 const MAX_PORTS = 8;
 const text = new TextEncoder();
 
-const hmacKey = secret => crypto.subtle.importKey('raw', text.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 const covered = (body, hubFp) => Uint8Array.of(...text.encode('pair2peer whisper'), ...hubFp, ...body);
 const b64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64url = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 
 export async function encodeWhisper({ ufrag, pwd, fp, ports }, secret, hubFp) {
   const body = Uint8Array.of(ufrag.length, ...text.encode(ufrag), pwd.length, ...text.encode(pwd), ...fp, ...ports.slice(0, MAX_PORTS).flatMap(p => [p >> 8, p & 255]));
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(secret), covered(body, hubFp)));
+  const mac = await hmac(text.encode(secret), covered(body, hubFp));
   return PREFIX + b64url(Uint8Array.of(...body, ...mac));
 }
 
@@ -40,7 +40,7 @@ export async function decodeWhisper(username, secret, hubFp) {
     if (!username.startsWith(PREFIX)) return null;
     const all = unb64url(username.slice(PREFIX.length));
     const body = all.subarray(0, -MAC);
-    if (!await crypto.subtle.verify('HMAC', await hmacKey(secret), all.subarray(-MAC), covered(body, hubFp))) return null;
+    if (!await verifies(text.encode(secret), covered(body, hubFp), all.subarray(-MAC))) return null;
     const read = (at, n) => new TextDecoder().decode(body.subarray(at, at + n));
     const u = body[0];
     const p = body[1 + u];

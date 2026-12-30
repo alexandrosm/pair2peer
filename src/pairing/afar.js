@@ -6,7 +6,8 @@
 // Whoever made the code is the host, those who have it are guests. They write { type, from, to, … }:
 //
 //   guest   hi { code }             I've read your code. `code`: our reply to it, if there is one. That spares the second scan
-//   host    ok { now }              I'm here, and I have that. `now`: there's no direct way with that code any more, so go on
+//   host    ok { now, cert }        I'm here, and I have that. `now`: there's no direct way with that code any more, so go on. `cert`: my
+//                                   certificate, since the code may say no more than its SHA-1
 //           here                    I'm here (again), if anybody has been waiting
 //   guest   sdp { no, sdp },        let's connect: the description and the addresses of a connection. `no`: which try it is
 //           ice { no, ice }
@@ -19,7 +20,7 @@
 
 import { decode, parseSDP } from '../codec/sdp-codec-v3.js';
 import { textToCode } from '../codec/text.js';
-import { sameBytes } from './bytes.js';
+import { isThis, sameBytes } from './bytes.js';
 import { getWord, giveWord, newSocket } from './meet.js';
 
 const HI_MS = [1500, 3000, 6000, 12000, 25000, 50000];   // when to say hi again while nobody answers. The last one again and again
@@ -130,20 +131,26 @@ const tryIt = options => {
 
 /** Waits for guests. */
 export class Host {
-  #box; #config; #admits; #on;
+  #box; #config; #card; #admits; #on; #closed = false;
   #guests = new Map();           // who has said hi -> { at: when that was, fp: who it is, if their code tells }
   #tries = new Map();            // guest -> the one going on
 
   /**
-   * `secret`: the password in the code. `servers()`: ICE servers. `admits(fp)`: may this one come in? If null, it doesn't even get an answer.
+   * `secret`: the password in the code. `card`: resolves to our certificate to show, in base64, or null. `servers()`: ICE servers. `admits(fp)`: may this one come in? If null, it doesn't even get an answer.
    * `on`: hi(code), the reply of whoever has scanned ours, or null, returns whether that may lead to a direct connection; trying();
    * open(socket, fp), returns whether it's the one; over(why): that one didn't work.
    */
-  constructor({ mail, secret, certificate, servers, admits = () => true, on }) {
+  constructor({ mail, secret, certificate, card = null, servers, admits = () => true, on }) {
     this.#config = () => ({ iceServers: servers(), ...(certificate && { certificates: [certificate] }) });
+    this.#card = card;
     this.#admits = admits;
     this.#on = on;
     this.#box = mail.open(secret, { greeting: () => ({ type: 'here' }), onLetter: letter => this.#read(letter) });
+  }
+
+  async #ok(to, now) {
+    const cert = await this.#card;
+    if (!this.#closed) this.#box.send({ type: 'ok', to, ...(now && { now }), ...(cert && { cert }) });
   }
 
   /** Is someone connecting this way? */
@@ -155,7 +162,7 @@ export class Host {
       let code = null, fp = null;
       try { code = textToCode(letter.code); ({ fp } = decode(code)); } catch { /* it has none, or not a good one */ }
       const maybe = this.#on.hi(fp && code);
-      if (now - (this.#guests.get(from)?.at ?? -Infinity) > NOT_SO_FAST_MS) this.#box.send({ type: 'ok', to: from, ...(!maybe && { now: true }) });
+      if (now - (this.#guests.get(from)?.at ?? -Infinity) > NOT_SO_FAST_MS) this.#ok(from, !maybe);
       this.#guests.set(from, { at: now, fp });
       return;
     }
@@ -184,32 +191,38 @@ export class Host {
     attempt.take(letter);
   }
 
-  /** `type`: what to tell those who are still waiting, 'wait' or 'gone'. Not the one with this fingerprint, `but`: that one has got in. */
+  /** `type`: what to tell those who are still waiting, 'wait' or 'gone'. Not this one, `but` ({ fp, sha1 }): that one has got in. */
   async close(type = null, but = null) {
+    this.#closed = true;
     for (const attempt of this.#tries.values()) attempt.close();
     this.#tries.clear();
-    if (type) await Promise.all([...this.#guests].filter(([, { fp }]) => !(fp && but && sameBytes(fp, but))).map(([to]) => this.#box.send({ type, to })));
+    if (type) await Promise.all([...this.#guests].filter(([, { fp }]) => !isThis(fp, but)).map(([to]) => this.#box.send({ type, to })));
     this.#box.close();
   }
 }
 
 /** Calls on a host. */
 export class Guest {
-  #box; #config; #fp; #on;
+  #box; #config; #who; #identify; #on;
   #host = null; #ready = false; #hailing = false; #code = null; #again = null; #times = 0; #hailedAt = -Infinity;
   #going = false; #try = null; #no = 0; #failures = 0; #closed = false;
 
   /**
-   * `secret` and `fp` are from the code: its password, and the host's fingerprint. `on`: heard(now): the host is there. open(socket). gone(): someone
+   * `secret`: the password in the code. `who`: the host by its certificate, as { fp, sha1 }, or null if the code doesn't say enough. Then the host
+   * shows it, and `identify(certificate)` resolves to who that is, or to null if the code is about another one. `on`: heard(now): the host is there. open(socket). gone(): someone
    * else has used the code. silent(): the host was there, but isn't any more; we keep saying hi. lost(why): it doesn't work, neither directly nor
    * over the internet.
    */
-  constructor({ mail, secret, fp, certificate, servers, on }) {
+  constructor({ mail, secret, who, identify = async () => null, certificate, servers, on }) {
     this.#config = () => ({ iceServers: servers(), ...(certificate && { certificates: [certificate] }) });
-    this.#fp = fp;
+    this.#who = who;
+    this.#identify = identify;
     this.#on = on;
     this.#box = mail.open(secret, { greeting: () => (this.#hailing ? { type: 'hi', ...(this.#code && { code: this.#code }) } : null), onLetter: letter => this.#read(letter) });
   }
+
+  /** Who the host is, as soon as we know. */
+  get who() { return this.#who; }
 
   /** Let the host know that we're here, until it answers. `code`: our reply to its code, as text. */
   hail(code = null) {
@@ -235,7 +248,7 @@ export class Guest {
     const host = this.#host;
     const attempt = this.#try = tryIt({
       no: ++this.#no, config: this.#config(), say: l => this.#box.send({ ...l, to: host }),
-      trusts: ({ fpAlg, fp }) => fpAlg === 'sha-256' && sameBytes(fp, this.#fp), waits: true,
+      trusts: ({ fpAlg, fp }) => fpAlg === 'sha-256' && sameBytes(fp, this.#who.fp), waits: true,
       onOpen: socket => { this.#try = null; this.#on.open(socket); },
       onOver: why => {
         this.#try = null;
@@ -257,6 +270,7 @@ export class Guest {
   #read({ type, from, ...letter }) {
     if (type === 'ok') {
       if (this.#try) return;               // from another tab there, say
+      if (!this.#who) return void this.#look(letter.cert).then(known => known && this.#read({ type, from, ...letter }));
       this.#host = from;
       this.#hailing = false;
       clearTimeout(this.#again);
@@ -275,6 +289,12 @@ export class Guest {
     } else if (type === 'gone') {
       if (!this.#host || from === this.#host) this.#on.gone();
     } else if (from === this.#host && this.#try?.no === letter.no) this.#try.take(letter);
+  }
+
+  async #look(cert) {
+    try { this.#who ??= await this.#identify(Uint8Array.from(atob(cert), c => c.charCodeAt(0))); } catch { /* it shows none */ }
+    if (!this.#who) console.warn('Someone else has answered');
+    return !!this.#who && !this.#closed;
   }
 
   close() {

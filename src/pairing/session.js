@@ -30,21 +30,24 @@
 //   open   { channel, pc, early }   the data channel is open; early: messages that already arrived
 //   slow   {}                a reply was applied a while ago and there is still no connection
 //   silence { code }  we have answered this code, and nobody there reacts
+//   old    { minutes, sure }  likewise, and it was made at least that long ago: a picture of it, probably. If `sure`, our offer is on screen
+//                            again. Otherwise they may only have to scan our reply
 //   gone   {}                the code that we have answered isn't good any more: someone else was quicker, say
 //   retry  { reason, failures }  an attempt failed before connecting; our offer is on screen again
 //   closed { reason }        an established connection ended
 
-import { candidateLine, encodeInfo, decode, parseSDP, toSDP, deriveCreds, withIceCreds, hexToBytes, bytesToFp, offerId } from '../codec/sdp-codec-v3.js';
+import { SEED, credsOf, madeNow, minutesSince, pack, startsAs, withCreds } from '../codec/compact.js';
+import { candidateLine, encodeInfo, decode, parseSDP, toSDP, deriveCreds, withIceCreds, hexToBytes, offerId } from '../codec/sdp-codec-v3.js';
 import { codeToText } from '../codec/text.js';
 import { Guest, Host } from './afar.js';
-import { compareBytes, sameBytes } from './bytes.js';
+import { compareBytes, isThis, sameBytes } from './bytes.js';
 import { isInvitation } from './invitations.js';
 import { HUB_UFRAG, whisper } from './whisper.js';
 import { answersEarly, askWhereWeAre, letIn, once } from '../net/relay.js';
 import { diagnose, lookAround, traffic } from '../net/trouble.js';
 import { Meeting, getWord, giveWord, placeFrom, portRange, portsOf, waitingCreds } from './meet.js';
 import { newConnection } from './room.js';
-import { DOORS, Knocker, KnockReader, LONG, SHORT, agreedCreds, canKnock, deskId, deskOf, enough, expectsNames, fits, freshCreds, isProof, knockTargets, doorAddresses, goesQuiet, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, provenSha256, proves, splitDoors } from './knock.js';
+import { DOORS, Knocker, KnockReader, LONG, SHORT, agreedCreds, deskId, deskOf, enough, expectsNames, fits, freshCreds, isProof, knockTargets, doorAddresses, goesQuiet, introduction, isAbout, needsDoor, openDoors, opensLate, ownCertificate, ownSha1, proof, proves, splitDoors, wantsNames, whoIsThere } from './knock.js';
 import { Reception, Roller } from './names.js';
 
 const GATHER_TIMEOUT_MS = 2500;
@@ -60,7 +63,7 @@ const UNSEEN_POLL_MS = 500;      // and while our code isn't on screen
 const FEW_KNOCKS = 8;            // more than this is someone sending a reply
 const KNOCKS_SETTLE_MS = 400;    // how long to tell the two apart
 const KNOCKS_LOST_MS = 2000;     // nothing new for this long: the reply isn't coming that way
-const PROOF_AGAIN_MS = 400;      // Chrome sometimes loses the first message on a new channel
+const PROOF_AGAIN_MS = 400;
 const KNOCK_FOR_MS = 15000;      // when to stop knocking if nobody listens
 const DRAW_AFTER_MS = 150;       // when to show our reply, even if we haven't knocked yet
 const NOTE_AFTER_MS = 2000;      // still not connected by then: note how the knocks went, for the log
@@ -84,6 +87,8 @@ const BUSY_MS = 15000;           // someone has scanned our code: how long until
 const NO_SIGN_MS = 1200, SIGN_MS = 4000, PATH_MS = 8000;
 const VISIT_MS = 5000;           // whoever was connecting by mail has failed: how long to wait for another try
 const MOST_CODES = 3;            // of ours whose owners may still write to us
+// A code on a screen is made anew every five minutes. So one that is older comes from a picture, and if nothing happens then, that's why.
+const OLD_MIN = 15, OLD_AFTER_MS = 3000, OLD_AFTER_LETTERS_MS = 4000;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // A reply names the code that it answers by this id, or by this one if it leaves the start of the encryption to us.
@@ -91,6 +96,15 @@ const youStart = id => id ^ 0xffff;
 const iceUp = pc => pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
 const isHome = c => c.kind === 'host';
 const isV4 = c => /^[\d.]+$/.test(c.addr);
+// Chrome sometimes loses the first message on a new channel. And Safari may say that one is open that no longer is.
+const sayTwice = (channel, message) => {
+  const say = () => { try { if (channel.readyState === 'open') channel.send(message); } catch { /* they have gone */ } };
+  say();
+  setTimeout(say, PROOF_AGAIN_MS);
+};
+const toB64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+/** The same code, whenever it was made? */
+const sameOffer = (a, b) => !!a && a.ufrag === b.ufrag && a.pwd === b.pwd && sameBytes(a.fp, b.fp) && JSON.stringify(a.cands) === JSON.stringify(b.cands);
 // Has this one been told to ask a server where it is?
 const asks = pc => (pc.getConfiguration?.().iceServers ?? []).length > 0;
 /**
@@ -208,6 +222,7 @@ export class PairingSession extends EventTarget {
   #phase = 'starting';
   #shown = null;
   #fp = null;
+  #sha1 = null;        // of our certificate, once a code of ours or someone else's says it
   #myFps = [];
   #failures = 0;
   #slowTimer = null;
@@ -225,7 +240,7 @@ export class PairingSession extends EventTarget {
   #calledAt = -Infinity;
   #place = null;
   #patient;
-  #mail; #afar; #invitations; #more;
+  #mail; #afar; #invitations; #more; #compact; #rooms; #name;
   #hosts = new Map();  // the password of a code of ours, or of an invitation -> its Host
   #visitTimer = null;
 
@@ -236,13 +251,18 @@ export class PairingSession extends EventTarget {
    * see ../net/relay.js. A code is shown before they have answered, and again after that, unless `patient`.
    * `mail`: see ../net/mail.js, or null: then only the two devices take part. `afar`: () => the `iceServers` for connections that are set up by
    * mail. `invitations`: see invitations.js. `more()`: once someone has got in, is there going to be another code for the next one?
+   * `compact`: show codes of the kind in ../codec/compact.js where possible. `rooms()`: how many bytes such a code may have, in a picture of the size we
+   * want and in the next larger ones; `name()`: what to call us.
    */
-  constructor({ iceServers = [], certificate = null, useDerivedCreds = true, knownPeers = () => [], friends = () => [], knock = true, scanning = true, faceToFace = () => false, names = false, patient = false, mail = null, afar = () => [], invitations = null, more = () => false } = {}) {
+  constructor({ iceServers = [], certificate = null, useDerivedCreds = true, knownPeers = () => [], friends = () => [], knock = true, scanning = true, faceToFace = () => false, names = false, patient = false, mail = null, afar = () => [], invitations = null, more = () => false, compact = true, rooms = () => [], name = () => '' } = {}) {
     super();
     this.#mail = mail;
     this.#afar = afar;
     this.#invitations = invitations;
     this.#more = more;
+    this.#compact = compact;
+    this.#rooms = rooms;
+    this.#name = name;
     this.#iceServers = iceServers;
     this.#certificate = certificate;
     this.#canDerive = useDerivedCreds;
@@ -251,7 +271,7 @@ export class PairingSession extends EventTarget {
     this.#scanning = scanning;
     this.#faceToFace = faceToFace;
     this.#patient = patient;
-    this.#knocking = knock && canKnock();
+    this.#knocking = knock;
     this.#names = names && this.#knocking;
     if (this.#rolls) this.#canDerive = false;
   }
@@ -293,6 +313,10 @@ export class PairingSession extends EventTarget {
   get toHub() { return !!this.#reply?.hub; }
   get fingerprint() { return this.#fp; }
   get peerFingerprint() { return this.#link?.fp ?? null; }
+  /** The SHA-1 of the same certificate, if that has come up. */
+  get peerSha1() { return this.#link?.sha1 ?? null; }
+  /** What the code that we are answering calls its device, or ''. */
+  get theirName() { return this.#reply?.info.name ?? ''; }
   get peerConnection() { return (this.#link ?? this.#reply ?? this.#offer)?.pc ?? null; }
   get channel() { return this.#link?.channel ?? null; }
   get iceServers() { return this.#iceServers; }
@@ -430,7 +454,7 @@ export class PairingSession extends EventTarget {
   }
 
   #stopTimers(connection) {
-    for (const timer of ['timer', 'stallTimer', 'giveUpTimer', 'busyTimer', 'lookTimer', 'callTimer', 'afarTimer']) clearTimeout(connection[timer]);
+    for (const timer of ['timer', 'stallTimer', 'giveUpTimer', 'busyTimer', 'lookTimer', 'callTimer', 'afarTimer', 'oldTimer']) clearTimeout(connection[timer]);
   }
 
   #noteFingerprint(pc) {
@@ -441,8 +465,8 @@ export class PairingSession extends EventTarget {
   // After a failure use the browser's own random credentials, so that nothing left over from the
   // last attempt can get mixed up with the next.
   // An offer that listens for knocks needs them too: its password is what the knocker proves to know.
-  // A reply sent by knocking uses the credentials `agreed` for that instead, if the browser allows it. And one that has to have
-  // credentials of its own (`own`) uses the browser's, or those.
+  // A reply sent by knocking uses the credentials `agreed` for that instead, if the browser allows it, and so does an offer whose code
+  // says only a number that they follow from. And a reply that has to have credentials of its own (`own`) uses the browser's, or those.
   async #setLocal(pc, desc, { agreed = null, own = false } = {}) {
     let derived = false;
     const secret = own || (this.#knocking && desc.type === 'offer');
@@ -458,12 +482,18 @@ export class PairingSession extends EventTarget {
   async #makeOffer() {
     if (this.#closed || this.#link) return;
     this.#drop(this.#offer);
-    const offer = this.#offer = this.#open({ code: null, derived: false, ids: new Set(), deskIds: new Set(), reply: null, knocks: new Set(), reader: null, doors: [], reception: null });
+    const offer = this.#offer = this.#open({ code: null, seed: null, sha1: null, said: null, made: 0, derived: false, ids: new Set(), deskIds: new Set(), reply: null, knocks: new Set(), reader: null, doors: [], reception: null });
     const { pc, until } = offer;
     this.#watchChannel(offer, pc.createDataChannel('pair2peer'));
     try {
-      offer.derived = await until(this.#setLocal(pc, await until(pc.createOffer())));
+      // (An offer that is to be reached at a relay needs the other kind of code, and shouldn't change from one to the other: whoever has scanned
+      // it goes by what that said.)
+      if (this.#compact && this.#knocking && !this.#iceServers.length) offer.sha1 = this.#sha1 ??= await until(ownSha1(this.#certificate));
+      const seed = offer.sha1 && await until(this.#agreeable()) ? crypto.getRandomValues(new Uint8Array(SEED)) : null;
+      const agreed = seed && await until(credsOf(seed, offer.sha1));
+      offer.derived = await until(this.#setLocal(pc, await until(pc.createOffer()), { agreed }));
       offer.secret = parseSDP(pc.localDescription.sdp).pwd;
+      if (offer.secret === agreed?.pwd) offer.seed = seed;
       const doors = this.#knocking && !this.#rolls ? this.#openDoors(offer) : null;
       await until(waitForGathering(pc, GATHER_TIMEOUT_MS, GATHERED_MS, this.#patient));
       await until(doors);
@@ -472,13 +502,19 @@ export class PairingSession extends EventTarget {
       if (offer === this.#offer) throw err;   // otherwise we connected or closed meanwhile
     }
     if (this.#closed || offer !== this.#offer) return;
-    const publish = () => {
+    const publish = offer.publish = () => {
       if (offer !== this.#offer || this.#link) return;
       const info = parseSDP(pc.localDescription.sdp);
       offer.far = !info.cands.every(isHome);
-      info.cands = [...oneRelay(placesToCall(info.cands, asks(pc))), ...doorAddresses([...offer.doors, ...offer.reception?.desk ?? []], info.cands.filter(isHome))];
-      offer.code = encodeInfo(info, 'offer', { derived: offer.derived, includeIPv6: true });
+      const home = placesToCall(info.cands.filter(isHome), false), others = doorAddresses([...offer.doors, ...offer.reception?.desk ?? []], home);
+      const { sha1, seed } = offer, made = offer.made = madeNow();
+      // Only addresses at which someone can knock, if there are any: one more may be a moment behind.
+      const cands = [...others.length ? home.filter(c => others.some(o => o.addr === c.addr)) : home, ...others];
+      const compact = sha1 && pack({ ...info, cands, sha1, seed, made, quiet: expectsNames(), name: this.#name() }, this.#rooms());
+      info.cands = [...oneRelay(placesToCall(info.cands, asks(pc))), ...others];
+      offer.code = compact || encodeInfo(info, 'offer', { derived: offer.derived, includeIPv6: true });
       const shown = decode(offer.code);
+      offer.said = shown.fp;
       offer.ids.add(offerId(shown));
       if (offer.reception) offer.deskIds.add(deskId(shown));
       this.#show();
@@ -545,6 +581,7 @@ export class PairingSession extends EventTarget {
     const onReply = offer.onReply = reply => this.#onKnocks(offer, reply, waiting).catch(err => console.warn('Reply by knocking not used:', err));
     const look = async () => {
       if (!waiting()) return;
+      if (offer.sha1 && offer.made !== madeNow()) offer.publish();      // the same code, but whoever reads it can tell that it isn't an old one
       try {
         // Chrome also lists who calls the offer itself, such as a phone that doesn't knock.
         const atOffer = [...(await offer.pc.getStats()).values()].filter(s => s.type === 'remote-candidate');
@@ -584,10 +621,13 @@ export class PairingSession extends EventTarget {
     return !!reception?.busy || (!!reader && reader.quiet() < (reader.count > FEW_KNOCKS ? KNOCKS_LOST_MS : KNOCKS_SETTLE_MS));
   }
 
+  // We've scanned someone's code, and they ours. Is it our offer that counts? It's the one whose code says the larger fingerprint: that's what both of us know.
+  get #leads() { return compareBytes(this.#offer?.said ?? this.#fp, this.#reply.fp) > 0; }
+
   // The other device's reply, as if we had scanned it, but provisional and still to be proven.
   async #onKnocks(offer, info, waiting) {
     // If we have scanned someone as well, only one of us should listen: the one whose offer wins.
-    if (this.#reply && compareBytes(this.#fp, this.#reply.fp) < 0) return;
+    if (this.#reply && !this.#leads) return;
     await this.#enqueue(async () => {
       if (waiting()) await this.#applyReply(offer, { info, bytes: null, scanned: false, knocked: true, at: performance.now() }).catch(err => { if (waiting()) throw err; });
     });
@@ -618,17 +658,23 @@ export class PairingSession extends EventTarget {
       return { result: error.name === 'UnsupportedFormatError' ? 'unsupported' : 'invalid', error };
     }
     const mine = this.#certificate?.getFingerprints?.().find(f => f.algorithm === 'sha-256')?.value;
-    if (this.#myFps.some(fp => sameBytes(fp, info.fp)) || (mine && sameBytes(hexToBytes(mine), info.fp))) return { result: 'own-code' };
+    if (info.fpAlg === 'sha-1') this.#sha1 ??= await ownSha1(this.#certificate);
+    if (this.#isMine(info.fp) || (mine && sameBytes(hexToBytes(mine), info.fp))) return { result: 'own-code' };
     if (this.#link || this.#held) return { result: 'ignored' };
-    return info.type === 'offer' ? this.#onOffer(info, bytes) : this.#onReply(info, bytes);
+    if (info.type === 'answer') return this.#onReply(info, bytes);
+    // A camera that goes on looking at it reads it again and again. So don't work out the password each time.
+    if (sameBytes(bytes, this.#reply?.to) && !this.#reply.failed) return { result: 'duplicate' };
+    info = await withCreds(info);
+    return this.#closed || this.#link || this.#held ? { result: 'ignored' } : this.#onOffer(info, bytes);
   }
 
   async #onOffer(info, bytes, since = performance.now()) {
-    if (sameBytes(bytes, this.#reply?.to) && !this.#reply.failed) return { result: 'duplicate' };
+    const again = sameOffer(this.#reply?.info, info);
+    if (again && !this.#reply.failed) return { result: 'duplicate' };
     if (isInvitation(info) && this.#mail) return this.#visit(info, bytes);
     // Firefox hears only those who go by the name it expects. If we can't, ask for the second scan now.
     const byName = this.#rolls && deskOf(info).length > 0;
-    let knocks = this.#canKnockAt(info) && !(this.#faceToFace() && goesQuiet()) && (byName || fits(info) || await this.#agreeable());
+    let knocks = this.#canKnockAt(info) && !(this.#faceToFace() && goesQuiet()) && (byName || !wantsNames(info) || await this.#agreeable());
     // A code that works from outside can be answered from anywhere, again and again, for as long as the connection lasts: someone taps
     // the link once more, say. If those replies had the same credentials, as they do when they follow from the code or the device,
     // the browser there would take the new one for us and send to that one from then on. So this takes credentials of its own,
@@ -649,11 +695,12 @@ export class PairingSession extends EventTarget {
       }
     }
     this.#stopMeeting();
-    const guest = (sameBytes(bytes, this.#reply?.to) && this.#reply.guest) || this.#guestAt(info);   // the same one if we make the reply anew
+    const guest = (again && this.#reply.guest) || this.#guestAt(info);   // the same one if we make the reply anew
     if (this.#reply) this.#reply.guest = null;
     this.#drop(this.#reply);
     const servers = once([...this.#iceServers, ...askWhereWeAre(info)]), waits = answersEarly(info.cands);
-    const reply = this.#reply = this.#open({ code: null, to: bytes, info, since, fp: info.fp, knocks, byName, waits, hub: info.ufrag === HUB_UFRAG, guest }, servers);
+    const old = info.compact && minutesSince(info.made) >= OLD_MIN;
+    const reply = this.#reply = this.#open({ code: null, to: bytes, info, since, fp: info.fp, old, knocks, byName, waits, hub: info.ufrag === HUB_UFRAG, guest }, servers);
     const { pc, until } = reply;
     pc.addEventListener('datachannel', e => this.#watchChannel(reply, e.channel));
     this.#noteTraffic(reply);
@@ -663,7 +710,7 @@ export class PairingSession extends EventTarget {
       // Firefox would rather give up than wait like this.) What takes so long is the encryption: we start
       // it as soon as there's a path, and then try again less and less often. If it has a desk, we can leave
       // that to Firefox, because it knows the reply to be ours by its id.
-      const wait = !byName && /^[0-9a-f]{8}$/.test(info.ufrag) && !/Firefox/.test(navigator.userAgent);
+      const wait = !byName && (info.quiet || /^[0-9a-f]{8}$/.test(info.ufrag)) && !/Firefox/.test(navigator.userAgent);
       const { main, doors } = splitDoors(info.cands), far = main.filter(c => !isHome(c));
       // Under a new name each time, or Chrome and Safari take it for the one they have given up on.
       let named = 0;
@@ -691,7 +738,8 @@ export class PairingSession extends EventTarget {
       if (reply.hub) whisper(info, pc.localDescription.sdp).catch(err => console.warn('Whispering failed:', err));   // it names our ports
       if (this.#link) return { result: 'answered' };   // a device that knows us was that quick
       if (this.#closed || reply !== this.#reply) return { result: 'ignored' };
-      reply.code = encodeInfo({ ...answer, cands: oneRelay(placesToCall(answer.cands, asks(pc))) }, 'answer', { derived, includeIPv6: true, replyTo: byName ? deskId(info) : waits ? youStart(offerId(info)) : offerId(info) });
+      const sha1 = info.compact && !derived ? this.#sha1 : null;      // they know us by what our own code says, and that's what it is
+      reply.code = encodeInfo({ ...answer, cands: oneRelay(placesToCall(answer.cands, asks(pc))) }, 'answer', { derived, sha1, includeIPv6: true, replyTo: byName ? deskId(info) : waits ? youStart(offerId(info)) : offerId(info) });
     } catch (error) {
       if (this.#link) return { result: 'answered' };
       if (reply === this.#reply) this.#withdrawReply();
@@ -704,8 +752,17 @@ export class PairingSession extends EventTarget {
     }
     if (reply === this.#reply) this.#show();
     reply.guest?.hail(codeToText(reply.code));
-    if (!knocks && opensLate()) setTimeout(() => { if (reply === this.#reply && !this.#link) this.#emit('silence', { code: bytes }); }, NOTE_AFTER_MS);
+    if (old) reply.oldTimer = setTimeout(() => this.#isOld(reply), guest ? OLD_AFTER_LETTERS_MS : OLD_AFTER_MS);
+    else if (!knocks && opensLate()) setTimeout(() => { if (reply === this.#reply && !this.#link) this.#emit('silence', { code: bytes }); }, NOTE_AFTER_MS);
     return { result: 'answered' };
+  }
+
+  // We've answered a code that isn't on anyone's screen any more, by the look of it. If nobody reacts to our knocks, there's no use in having
+  // them scan ours. Where we can't knock, nobody would have reacted yet, and perhaps it's their clock that is wrong.
+  #isOld(reply) {
+    if (reply !== this.#reply || this.#link || this.#closed || reply.heard || iceUp(reply.pc) || this.#knocker?.answered > 0) return;
+    this.#emit('old', { minutes: minutesSince(reply.info.made), sure: reply.knocks });
+    if (reply.knocks) this.#withdrawReply();
   }
 
   // Do we need names that spell ports? Only Chrome can roll them.
@@ -738,7 +795,7 @@ export class PairingSession extends EventTarget {
 
   // ---------- by mail ----------
 
-  #isMine(fp) { return this.#myFps.some(mine => sameBytes(mine, fp)) || sameBytes(this.#fp, fp); }
+  #isMine(fp) { return this.#myFps.some(mine => isThis(fp, { fp: mine, sha1: this.#sha1 })) || isThis(fp, { fp: this.#fp, sha1: this.#sha1 }); }
 
   // Whoever has this code of ours, or an invitation (then there's no `offer`), may write to us.
   #hostAt(secret, offer = null) {
@@ -747,8 +804,9 @@ export class PairingSession extends EventTarget {
     if (offer) for (const [old, host] of codes.slice(0, Math.max(0, codes.length - MOST_CODES + 1))) { host.close('gone'); this.#hosts.delete(old); }
     const host = new Host({
       mail: this.#mail, secret, certificate: this.#certificate, servers: this.#afar,
-      // If each of us has the other one's code, the one with the larger fingerprint is the host, as always.
-      admits: fp => (this.#isMine(fp) || (this.#reply?.heard && sameBytes(this.#reply.fp, fp) && compareBytes(this.#fp, fp) < 0) ? null : !!offer || this.#invitations.admits(secret, fp)),
+      card: ownCertificate(this.#certificate).then(cert => cert && toB64(cert)),
+      // If each of us has the other one's code, the one whose offer counts is the host, as always.
+      admits: fp => (this.#isMine(fp) || (this.#reply?.heard && isThis(fp, this.#reply.guest?.who) && !this.#leads) ? null : !!offer || this.#invitations.admits(secret, fp)),
       on: {
         hi: code => {
           if (!offer || !code || !this.#mayUse(offer, decode(code))) return false;
@@ -763,7 +821,7 @@ export class PairingSession extends EventTarget {
           if (!this.#link) this.#setPhase('connecting');
         },
         open: (socket, fp) => {
-          const taken = this.#adopt(socket, fp, 'offerer');
+          const taken = this.#adopt(socket, { fp }, 'offerer');
           if (taken && !offer) this.#invitations.used(secret, fp);
           return taken;
         },
@@ -802,7 +860,7 @@ export class PairingSession extends EventTarget {
   // Is this offer still waiting for a reply, or has it got this very one? (If each has scanned the other one, only one listens. Likewise.)
   #mayUse(offer, { type, fp }) {
     if (type !== 'answer' || this.#isMine(fp) || offer !== this.#offer || this.#link || this.#closed) return false;
-    if (sameBytes(this.#reply?.fp, fp) && compareBytes(this.#fp, fp) < 0) return false;
+    if ((sameBytes(this.#reply?.fp, fp) || isThis(fp, this.#reply?.guest?.who)) && !this.#leads) return false;
     const { reply } = offer;
     return !reply?.scanned || sameBytes(reply.info.fp, fp);    // one that was knocked doesn't tell, as it names the certificate by another hash
   }
@@ -819,10 +877,11 @@ export class PairingSession extends EventTarget {
 
   // Calls on whoever made this code. Null if they don't expect letters.
   #guestAt(info, invited = false) {
-    if (!this.#mail || info.derived || info.ufrag === HUB_UFRAG || info.fpAlg !== 'sha-256' || !(this.#knocking || invited)) return null;
+    if (!this.#mail || info.derived || info.ufrag === HUB_UFRAG || (info.fpAlg !== 'sha-256' && !info.compact) || !(this.#knocking || invited)) return null;
     const mine = () => (this.#reply?.guest === guest && !this.#link && !this.#closed ? this.#reply : null);
     const guest = new Guest({
-      mail: this.#mail, secret: info.pwd, fp: info.fp, certificate: this.#certificate, servers: this.#afar,
+      mail: this.#mail, secret: info.pwd, certificate: this.#certificate, servers: this.#afar,
+      who: info.compact ? null : { fp: info.fp }, identify: cert => isAbout(info, cert),
       on: {
         heard: now => {
           const reply = mine();
@@ -845,7 +904,7 @@ export class PairingSession extends EventTarget {
           this.#emit('gone');
           this.#withdrawReply();
         },
-        open: socket => this.#adopt(socket, info.fp, 'answerer'),
+        open: socket => this.#adopt(socket, guest.who, 'answerer'),
         lost: () => this.#onLost(mine()).catch(err => console.warn('Looking for the cause failed:', err)),
       },
     });
@@ -930,11 +989,11 @@ export class PairingSession extends EventTarget {
   }
 
   #onMet(socket, fp, role) {
-    return this.#free() && this.#adopt(socket, fp, role, true);
+    return this.#free() && this.#adopt(socket, { fp }, role, true);
   }
 
-  // Use this connection, which has come about without an offer or a reply of ours.
-  #adopt({ pc, channel, early, listen }, fp, role, met = false) {
+  // Use this connection to `who` ({ fp, sha1 }), which has come about without an offer or a reply of ours.
+  #adopt({ pc, channel, early, listen }, who, role, met = false) {
     if (this.#closed || this.#link) {
       pc.close();
       return false;
@@ -942,7 +1001,7 @@ export class PairingSession extends EventTarget {
     this.#follow(pc);
     channel.addEventListener('close', () => { if (channel === this.#link?.channel) this.#ended('the other device disconnected'); });
     listen();
-    this.#connected({ pc, role, met }, channel, fp, early);
+    this.#connected({ pc, role, met }, channel, who, early);
     return true;
   }
 
@@ -959,7 +1018,7 @@ export class PairingSession extends EventTarget {
 
   // An offer with derived credentials comes from a device that isn't listening: its password is no secret.
   #canKnockAt(info) {
-    return this.#knocking && (fits(info) || splitDoors(info.cands).doors.length > 0) && info.ufrag !== HUB_UFRAG && info.fpAlg === 'sha-256' && !info.derived && knockTargets(info).length > 0;
+    return this.#knocking && (!wantsNames(info) || splitDoors(info.cands).doors.length > 0) && info.ufrag !== HUB_UFRAG && (info.fpAlg === 'sha-256' || !!info.compact) && !info.derived && knockTargets(info).length > 0;
   }
 
   // Send the reply we're showing in the ports we connect from as well.
@@ -973,17 +1032,17 @@ export class PairingSession extends EventTarget {
     knocker.usedFor = reply;
     const { sdp } = reply.pc.localDescription;
     const { ufrag, pwd } = parseSDP(sdp);
-    const sha1 = await ownSha1(this.#certificate);
+    const sha1 = this.#sha1 ??= await ownSha1(this.#certificate);
     if (reply !== this.#reply) return;
     reply.timer = setTimeout(() => knocker.close(), KNOCK_FOR_MS);
-    const count = await knocker.knock(info, { ufrag, pwd, sha1, sdp, waits: reply.waits }, bytesToFp(info.fp));
+    const count = await knocker.knock(info, { ufrag, pwd, sha1, sdp, waits: reply.waits });
     if (count) {
       reply.knockedAt = performance.now();
       console.log(`Knocking from ${count} ports`);
       setTimeout(() => {
         if (reply !== this.#reply) return;
         console.log(`${knocker.answered} of the knocks were answered`);
-        if (!knocker.answered) this.#emit('silence', { code: reply.to });
+        if (!knocker.answered && !reply.old) this.#emit('silence', { code: reply.to });
       }, NOTE_AFTER_MS);
       if (reply.call) setTimeout(() => { if (reply === this.#reply) reply.call(); }, CALL_AFTER_MS);   // they know who we are by now
     } else reply.knocks = false;
@@ -1064,25 +1123,27 @@ export class PairingSession extends EventTarget {
     channel.addEventListener('open', async () => {
       if (connection.proof) {   // first, in case we got in by knocking
         const message = await connection.proof;
-        const prove = () => { if (channel.readyState === 'open') channel.send(message); };
-        prove();
-        setTimeout(prove, PROOF_AGAIN_MS);
+        sayTwice(channel, message);
       }
-      let fp = connection === this.#offer ? connection.reply?.info.fp : connection.fp;
-      if (connection === this.#offer && connection.reply?.knocked) {
-        fp = await this.#checkProof(connection, channel, early).catch(() => null);
-        if (!fp) return this.#attemptFailed(connection, "the other device couldn't show that it had scanned this code");
+      if (connection === this.#offer && connection.sha1) {     // our code says no more of our certificate, and not every browser shows it
+        ownCertificate(this.#certificate).then(cert => sayTwice(channel, introduction(cert)));
+      }
+      const who = await this.#whoIs(connection, channel, early).catch(() => null);
+      if (!who && connection.reply?.knocked) return this.#attemptFailed(connection, "the other device couldn't show that it had scanned this code");
+      if (!who && connection === this.#reply) {
+        this.#emit('retry', { reason: "it isn't the device whose code we have", failures: ++this.#failures, both: false });
+        return this.#withdrawReply();        // and trying again wouldn't change that
       }
       // They may be about to take someone else, who has scanned their code as well. If it's one that writes letters, it says which one it takes.
       if (connection.heard && !await getWord({ channel, early })) return;
-      if (this.#closed || this.#link || !fp || (connection !== this.#offer && connection !== this.#reply)) return;
+      if (this.#closed || this.#link || !who || (connection !== this.#offer && connection !== this.#reply)) return;
       const use = () => {
         if (this.#closed || this.#link || channel.readyState !== 'open') return;
         channel.removeEventListener('message', keep);
         if (connection === this.#offer) giveWord(channel);
-        this.#connected(connection, channel, fp, early);
+        this.#connected(connection, channel, who, early);
       };
-      if (this.#hasBetterRival(connection, fp)) {
+      if (this.#hasBetterRival(connection, who)) {
         this.#held = connection;
         setTimeout(() => { if (this.#held === connection) this.#held = null; use(); }, RIVAL_MS);
       } else use();
@@ -1093,9 +1154,21 @@ export class PairingSession extends EventTarget {
     });
   }
 
-  // Someone got in by knocking. Resolves to their fingerprint if they really read our code, which
-  // someone repeating knocks they overheard didn't. (If nothing comes, the stall timer ends it.)
-  async #checkProof({ pc }, channel, early) {
+  // Who is there, as { fp, sha1 }? The browser has checked that their certificate has the fingerprint that their code or their reply says. If
+  // that's only the SHA-1, there is more to look at. Null if it isn't them.
+  async #whoIs(connection, channel, early) {
+    const { pc, reply } = connection, message = () => this.#firstMessage(channel, early);
+    if (connection !== this.#offer) {
+      if (!connection.info.compact) return { fp: connection.fp };
+      const who = await whoIsThere(pc, message);
+      return who && startsAs(who.fp, connection.info.more) ? who : null;
+    }
+    if (reply?.knocked) return this.#checkProof(connection, await message());
+    return !reply ? null : reply.info.fpAlg === 'sha-1' ? whoIsThere(pc) : { fp: reply.info.fp };
+  }
+
+  // The proof that they have read our code, or the certificate that their code is about.
+  async #firstMessage(channel, early) {
     let at;
     while ((at = early.findIndex(isProof)) < 0) {
       if (channel.readyState !== 'open') return null;
@@ -1104,32 +1177,38 @@ export class PairingSession extends EventTarget {
         channel.addEventListener('close', resolve, { once: true });
       });
     }
-    const [message] = early.splice(at, 1);
+    return early.splice(at, 1)[0];
+  }
+
+  // Someone got in by knocking. Resolves to who it is if they really read our code, which
+  // someone repeating knocks they overheard didn't. (If nothing comes, the stall timer ends it.)
+  async #checkProof({ pc, sha1 }, message) {
+    if (!message) return null;
     const { fp, pwd } = parseSDP(pc.localDescription.sdp);
-    const theirs = await provenSha256(pc, message);
-    return theirs && await proves(message, pwd, fp, theirs) ? theirs : null;
+    const who = await whoIsThere(pc, async () => message);
+    // Theirs names us as our code does. That may have been another one a moment ago.
+    return who && (await proves(message, pwd, fp, who.fp) || (!!sha1 && await proves(message, pwd, sha1, who.fp))) ? who : null;
   }
 
-  // Both devices scanned each other, so a connection may form each way. Both prefer the one offered
-  // by the larger fingerprint; the other is used only if that one doesn't open.
-  #hasBetterRival(connection, fp) {
-    const oursIsPreferred = compareBytes(this.#fp, fp) > 0;
-    if (connection === this.#offer) return !oursIsPreferred && sameBytes(this.#reply?.fp, fp);
+  // Both devices scanned each other, so a connection may form each way. Both prefer the same one of the two offers;
+  // the other is used only if that one doesn't open.
+  #hasBetterRival(connection, who) {
+    if (connection === this.#offer) return isThis(this.#reply?.fp, who) && !this.#leads;
     const { reply } = this.#offer ?? {};
-    return oursIsPreferred && (!!reply?.knocked || sameBytes(reply?.info.fp, fp));
+    return this.#leads && (!!reply?.knocked || isThis(reply?.info.fp, who));
   }
 
-  #connected(connection, channel, fp, early) {
+  #connected(connection, channel, who, early) {
     const role = connection.role ?? (connection === this.#offer ? 'offerer' : 'answerer');
     const others = [this.#offer, this.#reply].filter(c => c !== connection);
     this.#stopTimers(connection);
-    this.#link = { pc: connection.pc, channel, role, fp, met: !!connection.met };
+    this.#link = { pc: connection.pc, channel, role, fp: who.fp, sha1: who.sha1 ?? null, met: !!connection.met };
     this.#offer = this.#reply = this.#held = null;
     this.#notePlace(connection.pc);
     const knocker = this.#knocker;
     this.#knocker = null;
     this.#stopMeeting();
-    this.#closeHosts(fp);
+    this.#closeHosts(who);
     this.#failures = 0;
     this.#setPhase('connected');
     this.#emit('open', { channel, pc: connection.pc, early });

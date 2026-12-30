@@ -29,7 +29,7 @@ import { bytesToFp, parseSDP, withIceCreds } from '../codec/sdp-codec-v3.js';
 import { AT_HOME } from '../net/trouble.js';
 import { sameBytes } from './bytes.js';
 import { chooseCalls } from './calls.js';
-import { DOORS, KNOCKER, KnockReader, addressToward, addressesOf, agreedCreds, callersOf, deskOf, encodeKnock, iceOf, inParts, isUp, portToward, theirAnswer, vector, withCheck, xorInto } from './knock.js';
+import { DOORS, KNOCKER, KnockReader, addressToward, addressesOf, agreedCreds, callersOf, deskOf, encodeKnock, fpLine, iceOf, inParts, isUp, portToward, theirAnswer, vector, withCheck, xorInto } from './knock.js';
 import { closeAll, counted, roomFor } from './room.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -137,7 +137,7 @@ export class Reception {
   // Tell the browser whom to expect at each socket of `pc`. They don't tell us their password, so nothing
   // more can come of it than a call.
   #expect(pc, names) {
-    return pc.setRemoteDescription({ type: 'answer', sdp: theirAnswer(pc.localDescription.sdp, { ufrag: names, pwd: KNOCKER.pwd, fp: bytesToFp(this.#creds.fp) }, new Map()) });
+    return pc.setRemoteDescription({ type: 'answer', sdp: theirAnswer(pc.localDescription.sdp, { ufrag: names, pwd: KNOCKER.pwd, fp: fpLine(this.#creds) }, new Map()) });
   }
 
   // Resolves to the number of sockets they take.
@@ -350,7 +350,7 @@ export class Roller {
    * Send `reply` ({ ufrag, pwd, sha1 }) to the offer `info`. Once all of it is said, resolves to a list of
    * the sockets that called, as { pc, section }. It's empty if it can't be done.
    */
-  async knock(info, reply, fpText) {
+  async knock(info, reply) {
     const desk = deskOf(info);
     if (!desk.length || !this.#set || this.#closed) return [];
     const since = performance.now(), { pc } = this.#set;
@@ -358,7 +358,7 @@ export class Roller {
     // Trying hundreds of ports is only polite at home, whatever address the code says.
     const addresses = [...new Set(desk.flat().map(c => c.addr))].filter(a => AT_HOME.test(a) || ours.has(network(a)));
     if (!addresses.length) return [];
-    this.#call = { to: { ufrag: info.ufrag, pwd: info.pwd, fp: fpText }, addresses, taken: new Set(info.cands.map(c => c.port)) };
+    this.#call = { to: { ufrag: info.ufrag, pwd: info.pwd, fp: fpLine(info) }, addresses, taken: new Set(info.cands.map(c => c.port)) };
     const [message, sockets] = await Promise.all([encodeKnock(reply, await agreedCreds(info.pwd)), this.#sockets(this.#set)]);
     const says = message && chooseCalls(sockets.map(s => s.vector), inParts(message, 2));
     if (!says) return [];

@@ -25,9 +25,16 @@ const counting = also => async page => {
     window.RTCPeerConnection = class extends Peer { constructor(config) { super(config); asked.push(...(config?.iceServers ?? []).flatMap(s => s.urls)); } };
   });
 };
-const open = (model, { url = server.url, away = true, settings = null, ...options } = {}) => openApp(browser, url, { viewport, ...options, as: counting(outThere({ mail, relay, google }, async page => {
+// An old browser that shows no certificates, not even its own.
+const blind = page => page.evaluateOnNewDocument(() => {
+  delete RTCDtlsTransport.prototype.getRemoteCertificates;
+  const get = RTCPeerConnection.prototype.getStats;
+  RTCPeerConnection.prototype.getStats = async function (...x) { return new Map([...await get.apply(this, x)].filter(([, s]) => s.type !== 'certificate')); };
+});
+const open = (model, { url = server.url, away = true, settings = null, old = false, ...options } = {}) => openApp(browser, url, { viewport, ...options, as: counting(outThere({ mail, relay, google }, async page => {
   const as = phone({ model });
   await (away ? cutOff(as) : as)(page);
+  if (old) await blind(page);
   if (settings) await page.evaluateOnNewDocument(s => { localStorage['pair2peer.settings'] ??= JSON.stringify(s); }, settings);
 })) });
 const until = (d, fn, arg, timeout = 15000) => d.page.waitForFunction(fn, { timeout, polling: 25 }, arg);
@@ -97,12 +104,10 @@ test('a direct way is taken, and then neither the relay nor Google hears of it',
 });
 
 test('one that can\'t knock needs no second scan either: its reply goes by mail', async () => {
-  // As if it were an old browser that says nothing about its certificate.
-  const a = await open('Pixel 9', { away: false }), b = await open('moto g84 5G', { away: false }), said = [];
+  const a = await open('Pixel 9', { away: false }), b = await open('moto g84 5G', { away: false, old: true }), said = [];
   await a.page.evaluate(() => { window.deaf = true; });
   a.page.on('console', m => said.push(m.text()));
   await Promise.all([a, b].map(reachable));
-  await b.page.evaluate(() => { const get = RTCPeerConnection.prototype.getStats; RTCPeerConnection.prototype.getStats = function (...x) { return get.apply(this, x); }; crypto.subtle.digest = new Proxy(crypto.subtle.digest, { apply: (f, t, [alg, ...rest]) => (alg === 'SHA-1' ? Promise.reject(new Error('no')) : Reflect.apply(f, crypto.subtle, [alg, ...rest])) }); });
   await accept(b, await code(a));
   await together(a, b);
   for (const d of [a, b]) await relayed(d, false);

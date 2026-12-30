@@ -2,7 +2,7 @@
 
 How far away, how tilted and how unsteady can a phone be, and still read the code? Nobody can hold a
 real phone the same way four hundred times, so `frames.mjs` computes what its camera would see:
-another phone's screen with the app's own code (5.9 cm wide, QR version 6 as on the live site), through
+another phone's screen with the app's own code (5.9 cm wide, with as many bytes as on the live site: 42, or `--bytes`), through
 a 1280×720 camera that sees 67 degrees, with perspective, blur, noise and a screen brighter than the
 room. `bench.mjs` gives those pictures to a reader, or real photos.
 
@@ -13,7 +13,8 @@ room. `bench.mjs` gives those pictures to a reader, or real photos.
 (`src/qr/zxing`). `jsqr@720` is what 3.13 had, with pictures shrunk to 720 pixels. For readers other than
 `app`, set `READERS` to a folder with `npm install jsqr qr zxing-wasm sharp`.
 
-Share of pictures read, 40 for each distance, December 2026:
+Share of pictures read, 40 for each distance, December 2026. (The code had 41 modules a side and a margin of 4 then, and there was a little more white below it:
+`--bytes 72 --set pad=4`.)
 
 | | 12–20 cm | 25 | 30 | 35 | 40 | 45 | 50 | 60 cm | median time |
 |---|---|---|---|---|---|---|---|---|---|
@@ -37,3 +38,24 @@ What we learned:
   `src/qr/zxing/no-exceptions.patch` has it take note and go on.
 - **A smaller code would help less.** Two QR versions smaller gives a fifth more distance and takes a new
   code format. With a steady hand the reader alone gave four fifths.
+
+## The picture itself
+
+Since 4.10 there is such a format ([protocol 2.7](../../docs/protocol.md#27-the-code-on-screen-since-410)). How far away can the code be, so that half of the pictures are still
+read? With the app's reader, a steady hand (as above) and the same 5.9 cm on the screen, 24 pictures for each distance:
+
+| Modules a side | margin of 4 | margin of 2 |
+|---|---|---|
+| 41, up to 4.9 | 52 cm | 57 cm |
+| **33, on phones since 4.10** | 63 cm | **71 cm** |
+| 29, if the link were 11 bytes shorter and most of the fingerprint came over the network | | 78 cm |
+| 25, with a link of 17 characters and all that could be left out left out | | 90 cm |
+
+**The margin.** The standard asks for 4 modules of white. Four readers (ZXing-C++, two in OpenCV 5, and `qr`) read codes with 2 and with 1 at 20 to 50 cm as often as with 4, or
+more often, because the modules are bigger in the same space. That goes for a code with the app's blue band right below it, and for one that fills
+the screen up to its dark edge (`across=6.6`). With no margin at all three of them read nothing, and the app's own 1 in 6. So the app draws 2. Not tested: the camera apps of
+iPhones and Android.
+
+**Error correction.** One level more in a picture of the same size (`level=1` instead of `level=0`) is worth about 2 cm. It helps where a lamp is mirrored in the glass, but only
+if that spot is large: with 0.8 cm radius, 62% instead of 30% of the codes with 33 modules were read, and with up to 0.6 cm there was no difference (`glare=0.8`). It takes
+the room of 16 bytes at 33 modules, and of 22 at 37. So it gets only what is left over.
