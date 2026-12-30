@@ -62,7 +62,7 @@ test('names: each section can expect someone else', () => {
   const names = answer => [...answer.matchAll(/^a=ice-ufrag:(\S+)/gm)].map(m => m[1]);
   assert.deepEqual(names(theirAnswer(own, { ufrag: ['AAAA', 'AABB'], pwd: 'x', fp: 'BB' }, new Map())), ['AAAA', 'AABB']);
   assert.deepEqual(names(theirAnswer(own, { ufrag: 'knck', pwd: 'x', fp: 'BB' }, new Map())), ['knck', 'knck']);
-  const calling = theirAnswer(own, { ufrag: 'knck', pwd: 'x', fp: 'BB' }, new Map([[1, 'a=candidate:1 1 udp 1 192.168.1.20 50000 typ host\r\n']]));
+  const calling = theirAnswer(own, { ufrag: 'knck', pwd: 'x', fp: 'sha-1 BB' }, new Map([[1, 'a=candidate:1 1 udp 1 192.168.1.20 50000 typ host\r\n']]));
   assert.equal(calling.split(/^m=/m)[2].includes('50000'), true);
   assert.equal(calling.split(/^m=/m)[1].includes('candidate'), false);
   assert.equal(parseSDP(calling).setup ?? 'active', 'active');

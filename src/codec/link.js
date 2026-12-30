@@ -12,6 +12,9 @@
 // means nothing to those versions. So a phone that still has one of them leaves the link alone, updates itself within
 // seconds, and then takes it.
 //
+// Since 4.10 most codes have a format of their own (compact.js), and then there is a k before the digits. That says as much as the two bytes such a
+// code starts with otherwise, so they're left out. Older versions leave those links alone, too.
+//
 // A link that goes to someone as text (../pairing/invitations.js) needn't fit into a QR code, and should look like any other:
 //
 //   https://alexandrosm.github.io/pair2peer/#i<the bytes in base64url>
@@ -19,10 +22,11 @@
 // Versions before 4.8 leave it alone, too.
 
 import { InvalidCodeError, decode } from './sdp-codec-v3.js';
+import { HEAD, isCompact } from './compact.js';
 import { answersEarly } from '../net/relay.js';
 
 const MAX_BYTES = 300;
-const digitsFor = byteCount => Math.ceil(byteCount * 8 * Math.log10(2));
+export const digitsFor = byteCount => Math.ceil(byteCount * 8 * Math.log10(2));
 const byteCounts = new Map(Array.from({ length: MAX_BYTES }, (_, i) => [digitsFor(i + 1), i + 1]));
 
 export function bytesToDigits(bytes) {
@@ -48,18 +52,22 @@ function takesNew(bytes) {
   } catch { return false; }
 }
 
-export function codeToLink(bytes, base) {
+const place = base => {
   const { origin, pathname } = new URL(base);
-  return `${origin.toUpperCase()}${pathname}#${takesNew(bytes) ? 'r' : ''}${bytesToDigits(bytes)}`;
-}
+  return `${origin.toUpperCase()}${pathname}#`;
+};
+/** What comes before the digits of a code in that format. */
+export const linkHead = base => `${place(base)}k`;
+
+export const codeToLink = (bytes, base) => (isCompact(bytes) ? linkHead(base) + bytesToDigits(bytes.subarray(HEAD.length)) : `${place(base)}${takesNew(bytes) ? 'r' : ''}${bytesToDigits(bytes)}`);
 
 /** An invitation as a link. It ends in a letter: some apps take a - or _ there for something that isn't part of it. */
 export const invitationToLink = (bytes, base) => `${new URL(base).href}#i${btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
 
 /** The code in a link or a location.hash, or null if there is none. */
 export function linkToCode(text) {
-  const [, digits, letters] = /^(?:https?:\/\/[^\s#]+)?#(?:r?(\d+)|i([\w-]{40,}))$/i.exec(String(text).trim()) ?? [];
-  try { return digits ? digitsToBytes(digits) : letters ? Uint8Array.from(atob(letters.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)) : null; } catch { return null; }
+  const [, compact, digits, letters] = /^(?:https?:\/\/[^\s#]+)?#(?:(?:(k)|r)?(\d+)|i([\w-]{40,}))$/i.exec(String(text).trim()) ?? [];
+  try { return digits ? Uint8Array.of(...compact ? HEAD : [], ...digitsToBytes(digits)) : letters ? Uint8Array.from(atob(letters.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)) : null; } catch { return null; }
 }
 
 /** What a camera read, as code bytes: a link's code if it is one, otherwise the bytes themselves. */

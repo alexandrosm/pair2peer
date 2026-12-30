@@ -15,6 +15,7 @@
 // The passwords follow from the fingerprints, so only devices that know each other can call or answer.
 // Who it is, though, only DTLS decides, as always: both ends check the other's certificate.
 
+import { hmac } from '../codec/hash.js';
 import { parseSDP, toSDP, withIceCreds } from '../codec/sdp-codec-v3.js';
 import { compareBytes } from './bytes.js';
 import { newConnection, roomFor } from './room.js';
@@ -42,8 +43,7 @@ const iceUp = pc => pc.iceConnectionState === 'connected' || pc.iceConnectionSta
 export const breathe = () => globalThis.scheduler?.yield?.() ?? new Promise(r => setTimeout(r));
 
 async function creds(fp, what) {
-  const key = await crypto.subtle.importKey('raw', fp, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`pair2peer ${what}`)));
+  const mac = await hmac(fp, new TextEncoder().encode(`pair2peer ${what}`));
   return { ufrag: b64(mac.slice(0, 3)), pwd: b64(mac.slice(3, 21)) };
 }
 

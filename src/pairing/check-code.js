@@ -5,6 +5,7 @@
 // authenticates the peer (you scanned the screen in front of you); the code is a quick visual
 // confirmation that the two phones in your hands are the two ends of this connection.
 
+import { sha } from '../codec/hash.js';
 import { compareBytes } from './bytes.js';
 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';   // Crockford base32: no I, L, O, U
@@ -14,7 +15,7 @@ export async function checkCode(fpA, fpB) {
   const data = new Uint8Array(lo.length + hi.length);
   data.set(lo);
   data.set(hi, lo.length);
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  const digest = await sha(data);
   let bits = 0n;
   for (let i = 0; i < 4; i++) bits = (bits << 8n) | BigInt(digest[i]);
   let out = '';

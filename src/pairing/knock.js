@@ -24,6 +24,8 @@
 // Anyone on the network could copy checks they overhear and send them from ports of their choice.
 // So the phone that knocked must also prove that it read the code: see proof().
 
+import { startsAs } from '../codec/compact.js';
+import { hmac, sha, verifies } from '../codec/hash.js';
 import { bytesToFp, parseSDP, withIceCreds } from '../codec/sdp-codec-v3.js';
 import { AT_HOME } from '../net/trouble.js';
 import { sameBytes } from './bytes.js';
@@ -67,12 +69,9 @@ export const goesQuiet = (nav = navigator) => opensLate(nav) && !(Number(/ Versi
 export const expectsNames = (nav = navigator) => needsDoor(nav) && !opensLate(nav);
 const QUIET_MS = 1500;          // a pause this long separates one device's knocks from the next's
 
-const sha = async (bytes, alg = 'SHA-256') => new Uint8Array(await crypto.subtle.digest(alg, bytes));
+const utf8 = text => new TextEncoder().encode(text);
 const fromB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const toB64 = bytes => btoa(String.fromCharCode(...bytes));
-
-/** Needs https, or a page on this device. */
-export const canKnock = () => !!globalThis.crypto?.subtle;
 
 /** Does this browser need a door to hear knocks? Others can list who calls an unanswered offer. */
 export const needsDoor = (nav = navigator) => !/Chrom(e|ium)\/\d/.test(nav.userAgent || '');
@@ -92,12 +91,11 @@ const xor = (a, b) => a.map((x, i) => x ^ b[i]);
 
 // ---------- the message ----------
 
-const hmacKey = secret => crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 const toCreds = bytes => ({ ufrag: toB64(bytes.slice(0, 3)), pwd: toB64(bytes.slice(3, CREDS)) });
 
 /** The ICE credentials of a reply to the offer whose password is `secret`, if the page can choose. */
 export async function agreedCreds(secret) {
-  return toCreds(new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(secret), new TextEncoder().encode('pair2peer reply'))));
+  return toCreds(await hmac(utf8(secret), utf8('pair2peer reply')));
 }
 
 /** Some that nobody else has, for a browser whose own don't fit in a message. */
@@ -105,6 +103,12 @@ export const freshCreds = () => toCreds(crypto.getRandomValues(new Uint8Array(CR
 
 /** Do these credentials fit in a message? Those Firefox makes up don't. */
 export const fits = ({ ufrag, pwd }) => /^[A-Za-z0-9+/]{4}$/.test(ufrag) && /^[A-Za-z0-9+/]{24}$/.test(pwd);
+
+/**
+ * Does whoever made this code (decoded) hear only callers who go by a name that they expect, and nobody at the offer itself? That's Firefox. Newer
+ * codes say so. In the others its credentials have a form of their own.
+ */
+export const wantsNames = info => !!info.quiet || !fits(info);
 
 export const withCheck = async body => Uint8Array.of(...body, ...(await sha(body)).slice(0, CHECK));
 // The same message with every bit of the check the other way round, which says: you start the encryption.
@@ -276,15 +280,18 @@ export function knockTargets(info) {
 // our own. They start the encryption, so our knocks stay quiet. Only sections in `calls` get
 // addresses to knock at. Doing it all in one go matters: adding addresses one by one makes the browser
 // rebuild the description every time, which froze the page for most of a second. `ufrag` can also be a
-// list, one for each section.
+// list, one for each section. `fp`: see fpLine().
 export function theirAnswer(own, { ufrag, pwd, fp }, calls) {
   const [head, ...sections] = own
     .replace(/^a=(candidate|end-of-candidates|group:BUNDLE).*\r\n/gm, '')
     .replace(/^a=ice-pwd:.*$/gm, `a=ice-pwd:${pwd}`)
-    .replace(/^a=fingerprint:.*$/gm, `a=fingerprint:sha-256 ${fp}`).replace(/^a=setup:.*$/gm, 'a=setup:active')
+    .replace(/^a=fingerprint:.*$/gm, `a=fingerprint:${fp}`).replace(/^a=setup:.*$/gm, 'a=setup:active')
     .split(/^(?=m=)/m);
   return head + sections.map((sdp, i) => sdp.replace(/^a=ice-ufrag:.*$/m, `a=ice-ufrag:${[ufrag].flat()[i] ?? ufrag}`) + (calls.get(i) ?? '')).join('');
 }
+
+/** The fingerprint in a code as an SDP says it. */
+export const fpLine = ({ fpAlg, fp }) => `${fpAlg} ${bytesToFp(fp)}`;
 
 export const isUp = state => state === 'connected' || state === 'completed';
 
@@ -384,12 +391,12 @@ export class Knocker {
    * Send `reply` ({ ufrag, pwd, sha1, sdp }: the connection that sent it knocks too) to the offer
    * `info`. Resolves to the number of knocks, or 0 if it can't be done here.
    */
-  async knock(info, reply, fpText) {
+  async knock(info, reply) {
     if (this.#roller && deskOf(info).length) {
       this.open(LONG, PARTS).catch(() => {});
       await this.#set;
       this.#knocked = true;
-      this.#calling = await this.#roller.knock(info, reply, fpText);
+      this.#calling = await this.#roller.knock(info, reply);
       return this.#calling.length;
     }
     const targets = knockTargets(info);
@@ -401,7 +408,7 @@ export class Knocker {
     let sockets, main, says = null;
     for (let i = 1, silent = 0; !says && i <= TRIES; i++) {
       await this.open(message.length, parts, i * SPARE + silent);
-      if (this.#closed || (atDoor && !fits(info) && !this.#named)) return 0;
+      if (this.#closed || (atDoor && wantsNames(info) && !this.#named)) return 0;
       this.#knocked = true;   // from here on, whatever happens on them is our own doing
       const sections = [...this.#sockets.map(s => s.pc), ...this.#shared].flatMap(pc => pc.localDescription.sdp.split(/^m=/m).slice(1).map((sdp, section) => ({ pc, sdp, section })))
         .filter(s => !/^\w+ 0 /.test(s.sdp));   // not in use: names.js makes a few more than it needs
@@ -421,7 +428,7 @@ export class Knocker {
     const calling = sockets.filter((d, i) => { d.says = says[i]; return d.says; });   // 1, 2 or 3: which door
     const byConnection = calling.reduce((m, d) => m.set(d.pc, (m.get(d.pc) ?? new Map()).set(d.section, addresses[d.says - 1])), new Map());
     await Promise.all([...byConnection].map(([pc, calls]) => pc.setRemoteDescription({
-      type: 'answer', sdp: theirAnswer(pc.localDescription.sdp, { ufrag: info.ufrag, pwd: info.pwd, fp: fpText }, calls),
+      type: 'answer', sdp: theirAnswer(pc.localDescription.sdp, { ufrag: info.ufrag, pwd: info.pwd, fp: fpLine(info) }, calls),
     })));
     this.#calling = calling;
     return calling.length + (main ? 1 : 0);
@@ -519,24 +526,30 @@ export function doorAddresses(doors, cands) {
 
 // ---------- proof ----------
 
-const proofText = (offerFp, replyFp) => Uint8Array.of(...new TextEncoder().encode('pair2peer knock'), ...offerFp, ...replyFp);
+const proofText = (offerFp, replyFp) => Uint8Array.of(...utf8('pair2peer knock'), ...offerFp, ...replyFp);
 
 /**
  * The first message of whoever knocked. The key is the ICE password in the code, random for every
- * offer and never sent; the text is both SHA-256 fingerprints, so it can't be passed on. The
- * certificate comes along for browsers that don't show it, see provenSha256().
+ * offer and never sent; the text is both fingerprints, ours by SHA-256 and theirs as their code says it,
+ * so it can't be passed on. The certificate comes along for browsers that don't show it, see whoIsThere().
  */
 export async function proof(secret, offerFp, replyFp, certificate = null) {
-  const mac = await crypto.subtle.sign('HMAC', await hmacKey(secret), proofText(offerFp, replyFp));
-  return JSON.stringify({ type: 'knock-proof', mac: toB64(new Uint8Array(mac)), ...(certificate && { cert: toB64(new Uint8Array(certificate)) }) });
+  const mac = await hmac(utf8(secret), proofText(offerFp, replyFp));
+  return JSON.stringify({ type: 'knock-proof', mac: toB64(mac), ...(certificate && { cert: toB64(new Uint8Array(certificate)) }) });
 }
+
+/**
+ * The first message of whoever showed the code, if that names the certificate by its SHA-1. Then the other browser has checked no
+ * more than that, and may not show it.
+ */
+export const introduction = certificate => JSON.stringify({ type: 'knock-proof', cert: toB64(new Uint8Array(certificate)) });
 
 export const isProof = message => typeof message === 'string' && message.startsWith('{"type":"knock-proof"');
 
 export async function proves(message, secret, offerFp, replyFp) {
   try {
     const { type, mac } = JSON.parse(message);
-    return type === 'knock-proof' && await crypto.subtle.verify('HMAC', await hmacKey(secret), fromB64(mac), proofText(offerFp, replyFp));
+    return type === 'knock-proof' && await verifies(utf8(secret), proofText(offerFp, replyFp), fromB64(mac));
   } catch {
     return false;
   }
@@ -590,18 +603,29 @@ async function peerCertificate(pc, timeoutMs = 3000) {
   return null;
 }
 
+/** What a certificate is known by: its SHA-256, `fp`, by which we remember a device, and its SHA-1, which some codes and knocks say. */
+export async function hashesOf(der) {
+  const [fp, sha1] = await Promise.all([sha(der), sha(der, 'SHA-1')]);
+  return { fp, sha1 };
+}
+
+/** Is that the certificate a code is about (decoded)? Resolves to what it's known by, or null. */
+export async function isAbout({ fpAlg, fp, more = null }, der) {
+  const who = await hashesOf(der);
+  return sameBytes(fp, fpAlg === 'sha-1' ? who.sha1 : who.fp) && (!more || startsAs(who.fp, more)) ? who : null;
+}
+
 /**
- * SHA-256 fingerprint of the certificate of whoever sent `message`, their proof, over `pc`. Older
- * Firefoxes don't show it, so there it comes from the message, and counts only if it has the SHA-1
- * that the browser checked when it connected.
+ * Who is at the other end of `pc`, by their certificate? Older Firefoxes don't show it, so there it comes from the first message
+ * that they send (`message()` resolves to that, or null), and counts only if it has the SHA-1 that the browser checked when it connected.
  */
-export async function provenSha256(pc, message) {
+export async function whoIsThere(pc, message = async () => null) {
   let der = await peerCertificate(pc);
   if (!der && !canSeePeer(pc)) {
-    const { cert } = JSON.parse(message);
+    const { cert } = JSON.parse(await message() ?? '{}');
     const [, checked] = /^a=fingerprint:sha-1 (\S+)/im.exec(pc.remoteDescription.sdp) ?? [];
     der = cert && fromB64(cert);
     if (!der || !checked || bytesToFp(await sha(der, 'SHA-1')).toLowerCase() !== checked.toLowerCase()) return null;
   }
-  return der && sha(der);
+  return der && hashesOf(der);
 }

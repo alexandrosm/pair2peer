@@ -98,7 +98,7 @@ test('a link with a code that no longer works ends in a normal pairing', async (
   await close(b, c, d);
 });
 
-test('over plain http the second phone still pairs, and is not remembered', async () => {
+test('over plain http the second phone still pairs, with two scans too, and is not remembered', async () => {
   const a = await open();
   const b = await openApp(browser, server.url.replace('localhost', 'phone.test') + await link(a), { bothScan: true });
   assert.equal(await b.page.evaluate(() => isSecureContext), false);
@@ -106,8 +106,9 @@ test('over plain http the second phone still pairs, and is not remembered', asyn
   await Promise.all([connected(a), connected(b)]);
   await sleep(300);
   assert.deepEqual(await a.page.evaluate(() => pair2peer.peers), []);
-  await enter(b);
-  assert.equal(await b.page.$eval('#check-code', el => el.textContent), 'needs https');
+  await Promise.all([a, b].map(d => enter(d)));
+  const [one, other] = await Promise.all([a, b].map(d => d.page.waitForFunction(() => /^\w{3}-\w{3}$/.exec(document.querySelector('#check-code').textContent)?.[0]).then(h => h.jsonValue())));
+  assert.equal(one, other, 'both show the same code to compare');
   await close(a, b);
 });
 
@@ -202,15 +203,16 @@ test('codes can point at a computer on the network, after asking, until told to 
   await close(a, evil);
 });
 
-test('npm run serve: a computer and a phone pair with no internet', async () => {
+test('npm run serve: a phone without the app scans a computer\'s screen, and that\'s it, with no internet and no camera on the computer', async () => {
   const child = spawn(process.execPath, ['scripts/serve.mjs', '--address', '192.168.77.5', '--port', '18765'], { stdio: ['ignore', 'pipe', 'inherit'] });
   try {
     await new Promise((resolve, reject) => { child.stdout.once('data', resolve); child.once('exit', () => reject(new Error('server exited'))); });
     const a = await openApp(browser, 'http://localhost:18765/');
-    assert.match(await a.page.evaluate(() => pair2peer.link), /^HTTP:\/\/192\.168\.77\.5:18765\/#\d+$/);
+    assert.match(await a.page.evaluate(() => pair2peer.link), /^HTTP:\/\/192\.168\.77\.5:18765\/#k\d+$/);
     const b = await openApp(browser, `http://phone.test:18765/${await link(a)}`);
-    await accept(a, (await state(b)).code);
+    assert.deepEqual(await b.page.evaluate(() => [isSecureContext, typeof crypto.subtle]), [false, 'undefined']);
     await Promise.all([connected(a), connected(b)]);
+    assert.deepEqual(await Promise.all([a, b].map(async d => (await state(d)).role)), ['offerer', 'answerer']);
     assert.equal((await fetch('http://localhost:18765/..%2fpackage.json')).status, 404);
     await close(a, b);
   } finally {

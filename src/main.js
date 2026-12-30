@@ -18,13 +18,15 @@ import { Gate } from './group/gate.js';
 import { Ways } from './group/ways.js';
 import { EVERYONE, believe } from './group/capabilities.js';
 import { checkCode } from './pairing/check-code.js';
-import { expectsNames, needsDoor, opensLate } from './pairing/knock.js';
+import { isThis } from './pairing/bytes.js';
+import { expectsNames, needsDoor, opensLate, ownCertificate, whoIsThere } from './pairing/knock.js';
 import { Scanner } from './qr/scanner.js';
 import { qrReader } from './qr/wasm.js';
 import { FrameReader, canShowFrames, isFrame, toFrames } from './qr/frames.js';
 import { renderQR } from './qr/render.js';
 import { codeToText, textToCode } from './codec/text.js';
 import { codeToLink, invitationToLink, linkToCode, scanToCode, lanBase, viaFromScan } from './codec/link.js';
+import { roomsFor } from './qr/room.js';
 import { bytesToFp, decode } from './codec/sdp-codec-v3.js';
 import { MAX_MESSAGE_BYTES, encodeMessage, utf8ByteLength } from './net/protocol.js';
 import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
@@ -59,6 +61,7 @@ const params = new URLSearchParams(location.search);
 const testMode = params.has('test');   // ?test: open with the report; it's also in Settings
 let testing = testMode;                // the report is on screen
 let identity = testMode ? null : Identity.load({ keep: settings.remember });   // a promise
+identity?.then(id => ownCertificate(id.certificate));  // looking at our certificate takes a moment, and our code needs that
 let known = null;                                      // the Identity, once loaded
 
 let pairing = false;     // there is a code on screen, or will be in a moment
@@ -294,6 +297,11 @@ function drawCode(bytes, kind) {
   console.log(`Showing ${kind} code: ${bytes.length} bytes, QR v${version}`);
 }
 
+const inWords = minutes => {
+  const [n, unit] = minutes < 60 ? [minutes, 'minute'] : minutes < 48 * 60 ? [Math.floor(minutes / 60), 'hour'] : [Math.floor(minutes / 1440), 'day'];
+  return n > 1 ? `${n} ${unit}s` : unit === 'hour' ? 'an hour' : `a ${unit}`;
+};
+
 // Someone has just connected: how long until the code for the next one. Their camera may still be on this screen, and
 // would take it for the one they are after.
 const SETTLE_MS = 2500;
@@ -342,7 +350,7 @@ async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
     if (s !== session) return;
     console.log('Phase:', e.detail.phase);
     if (e.detail.phase === 'answered' && s.toHub) setStatus('That is a hub. Connecting…', 'info', HUB_MS);   // likewise
-    else if (e.detail.phase === 'answered' && s.sending) setStatus('Got it. Connecting…', 'info', patience());   // then showPhase()
+    else if (e.detail.phase === 'answered' && s.sending) setStatus(`Got it. Connecting${s.theirName ? ` to ${s.theirName}` : ''}…`, 'info', patience());   // then showPhase()
     else showPhase();
   });
   s.addEventListener('open', e => { if (s === session) onOpen(s, e.detail); });
@@ -363,6 +371,14 @@ async function startPairing(note = '', { tone = 'warn', tries = 0 } = {}) {
     setStatus(offer && isLink(offer) ? 'Someone else has used that link. Ask them for a new one.' : 'That code has just been used. Scan the new one on their screen.', 'warn', 8000);
   });
   s.addEventListener('silence', e => { if (s === session) onSilence(s, e.detail.code).catch(err => console.warn('Could not tell whether we may reach others:', err)); });
+  s.addEventListener('old', e => {
+    if (s !== session) return;
+    const { minutes, sure } = e.detail, how = `That code is more than ${inWords(minutes)} old`;
+    console.log(`That code is at least ${minutes} minutes old`);
+    if (!sure) return setStatus(`${how}. If it's only a picture, ask them for a new one.`, 'warn', 8000);
+    if (!useCamera && !screens.depth && navigator.mediaDevices?.getUserMedia) turnOnCamera();
+    setStatus(`${how}, so nobody answers there. Ask them for a new one.`, 'warn', 12000);
+  });
   s.addEventListener('slow', () => {
     if (s !== session) return;
     setStatus(byMail() ? 'Still connecting…' : 'Still connecting… Both devices need to be on the same network; guest Wi-Fi often keeps devices apart.', byMail() ? 'info' : 'warn', 10000);
@@ -574,6 +590,7 @@ const serversFor = (links, far = false) => once([
 const newSession = options => new PairingSession({
   iceServers: serversFor(group?.links ?? []), useDerivedCreds: canDerive(),
   certificate: connected() ? group.certificate : known.certificate,   // the group knows us by this one
+  rooms: () => roomsFor($('qr-card').clientWidth * (matchMedia('(pointer: fine)').matches ? 1.4 : 1), linkBase()), name: () => ourName,   // a computer's pixels are that much larger
   ...options,
 });
 
@@ -632,7 +649,7 @@ window.addEventListener('hashchange', () => {
 });
 
 function hereAlready(bytes) {
-  try { return present(toHex(decode(bytes).fp)); } catch { return false; }
+  try { const { fp } = decode(bytes); return connected() && group.links.some(l => isThis(fp, l) && !interrupted(l)); } catch { return false; }
 }
 
 async function acceptCode(scanned) {
@@ -978,6 +995,8 @@ function newGroup() {
 
 function onJoin(link, again) {
   const { session: s } = link;
+  link.sha1 = s.peerSha1;        // its next code may say no more than that of its certificate
+  if (!link.sha1 && link.pc) whoIsThere(link.pc).then(who => { link.sha1 = who?.sha1 ?? null; }, () => {});
   if (again) { uses.drop(link.id); rooms.tell('left', link); }   // whatever went over the old connection
   const back = savedBack();
   Object.assign(link, { again, wasKnown: !!known.find(link.fp), back: back?.id === link.id ? back.back : null });      // it's still good
@@ -991,7 +1010,7 @@ function onJoin(link, again) {
   for (const left of [leftUs, weLeft]) left.delete(link.id);
   keepLeft();
   console.log(`Connected as ${s.role}${s.met ? ', without a scan' : ''}${link.via ? `, introduced by ${link.via.name}` : ''}`);
-  if (globalThis.crypto?.subtle && s.fingerprint) checkCode(s.fingerprint, link.fp).then(code => { link.check = code; showDevices(); });
+  if (s.fingerprint) checkCode(s.fingerprint, link.fp).then(code => { link.check = code; showDevices(); });
   showDevices();
   setTimeout(refreshDetails, 500);
 }

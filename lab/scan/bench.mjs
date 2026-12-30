@@ -13,6 +13,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { frame, shrink, pixelsPerModule } from './frames.mjs';
+import { HEAD } from '../../src/codec/compact.js';
 import { codeToLink } from '../../src/codec/link.js';
 import { QRReader } from '../../src/qr/reader.js';
 
@@ -74,18 +75,18 @@ const out = row => console.log(JSON.stringify(row));
 
 if (mode === 'frames') {
   const each = Number(option('each', 30));
-  // As many bytes as a real offer on a 192.168 network: --bytes, or content of a certain QR version.
-  const sizes = option('bytes', '72').split(',').map(Number);
+  // As many bytes as the code has that a phone shows: 42. With 70 or 97 it takes the next sizes, with 17 the one below.
+  const sizes = option('bytes', '42').split(',').map(Number);
   for (const bytes of sizes) for (const cm of option('cm', '15,20,25,30,35,40').split(',').map(Number)) for (let i = 0; i < each; i++) {
     const seed = i * 1000 + cm * 7 + bytes;
-    const code = Uint8Array.from({ length: bytes }, (_, k) => (Math.imul(k + 1, 2654435761) >>> 13) ^ (seed * 31 + k));
+    const code = Uint8Array.of(...HEAD, ...Uint8Array.from({ length: bytes }, (_, k) => (Math.imul(k + 1, 2654435761) >>> 13) ^ (seed * 31 + k)));
     const link = codeToLink(code, 'https://alexandrosm.github.io/pair2peer/');
     const image = kept(link, { cm, seed, ...settings });
     for (const { spec, longest, read } of readers) {
       const small = shrink(image, longest);
       const t = performance.now();
       const text = await read(small);
-      out({ reader: spec, bytes, modules: image.modules, cm, seed, px: pixelsPerModule(image.modules, cm, small.width), ok: text === link, wrong: !!text && text !== link, ms: performance.now() - t, ...settings });
+      out({ reader: spec, bytes, modules: image.modules, cm, seed, px: pixelsPerModule(image.modules, cm, small.width, settings.pad), ok: text === link, wrong: !!text && text !== link, ms: performance.now() - t, ...settings });
     }
   }
 } else {

@@ -4,7 +4,7 @@
 // and with one link, over an internet that is only on this computer, and with two scans through a relay that the first has in its settings.
 //
 //   (cd test/browsers && npm install && npm run install-browsers) && (cd lab/super-hub && npm install)
-//   npm run build && npm run test:browsers [hub pairs again faces strict relay internet report]
+//   npm run build && npm run test:browsers [hub pairs http again faces strict relay internet report]
 //
 // WebKit here is Safari's engine on Linux, not Safari: it has no camera, so it hides its addresses
 // behind .local names. HIDDEN=1 leaves them hidden; they only resolve where multicast works.
@@ -15,6 +15,7 @@ import { startHub, lanAddress } from '../../lab/super-hub/hub.mjs';
 import { startRelay } from '../../lab/relay/turn.mjs';
 import { startMail } from '../../lab/mail/server.mjs';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -109,6 +110,30 @@ try {
     console.log(`${shows.padEnd(8)} <- ${scans.padEnd(8)} ${one !== null ? `one scan, ${one} ms` : two !== null ? `two scans, ${two} ms after the second` : 'NO CONNECTION'}`);
     await a.close();
     await b.close();
+  }
+  // The first is a computer that serves the app itself (npm run serve), and so the other one's page comes over plain http: it has opened the link, as
+  // any camera app does.
+  if (on('http')) {
+    const { port, pathname } = new URL(server.url), plain = net.createServer(s => s.on('error', () => {}).pipe(net.connect(port, '127.0.0.1').on('error', () => {})).pipe(s));
+    await new Promise(done => plain.listen(0, lanAddress(), done));
+    const there = hash => `http://${lanAddress()}:${plain.address().port}${pathname}${hash}`;
+    for (const name of names) {        // likewise a hub with a printed code
+      const t = Date.now(), p = await open(name, { link: there(new URL(hub.link).hash) }), ms = await within(8000, p);
+      if (ms === null) failed++;
+      console.log(`hub      <- ${name.padEnd(8)} over http: ${ms === null ? 'NO CONNECTION' : `one scan, ${Date.now() - t} ms after opening the page`}`);
+      await p.close();
+    }
+    for (const shows of names) for (const scans of names) {
+      const a = await open(shows);
+      await sleep(1500);
+      const t = Date.now(), b = await open(scans, { link: there(await a.evaluate(() => new URL(pair2peer.link).hash)) });
+      const secure = await b.evaluate(() => isSecureContext || !!crypto.subtle), ms = await within(8000, a, b);
+      if (ms === null || secure) failed++;
+      console.log(`${shows.padEnd(8)} <- ${scans.padEnd(8)} over ${secure ? 'HTTPS?' : 'http'}: ${ms === null ? 'NO CONNECTION' : `one scan, ${Date.now() - t} ms after opening the page`}`);
+      await a.close();
+      await b.close();
+    }
+    plain.close();
   }
   if (on('again')) for (const name of names) {
     const [a, b] = [await open('chrome'), await open(name)];

@@ -1,9 +1,9 @@
 # pair2peer protocol
 
 This document specifies what two pair2peer devices exchange: the pairing flow, the binary code
-carried by each QR code (format v3), how the receiver turns it back into an SDP, and the messages
+carried by each QR code (format v3, and since 4.10 a denser one for the code on screen, 2.7), how the receiver turns it back into an SDP, and the messages
 the app sends once connected. The reference implementation is
-[`src/codec/sdp-codec-v3.js`](../src/codec/sdp-codec-v3.js) and
+[`src/codec/sdp-codec-v3.js`](../src/codec/sdp-codec-v3.js), [`src/codec/compact.js`](../src/codec/compact.js) and
 [`src/pairing/session.js`](../src/pairing/session.js).
 
 ## 1. Pairing flow
@@ -37,7 +37,8 @@ sequenceDiagram
 ```
 
 **Both scan at once.** Then both show a reply, both may scan it, and a connection can form each way.
-Both devices prefer the one whose offer came from the larger fingerprint (compared as byte strings).
+Both devices prefer the one whose offer came from the larger fingerprint (compared as byte strings, as the two codes say them: that's what
+both have read).
 A device whose other connection opens first waits 350 ms for the preferred one before using it.
 
 **Replies name their offer.** A reply carries the first candidate port of the offer it answers. A
@@ -60,6 +61,10 @@ Other rules:
   3 minutes its own offer, which is still good, comes back.
 - If the device changes networks, the offer on screen is redrawn with the new address. Connection
   and credentials stay the same, so the earlier code still works.
+- The code says when it was made (2.7), and one on a screen is redrawn every five minutes to say so again. So whoever scans one that is a quarter of
+  an hour old or more has a picture of a screen in front of them, probably, sent by someone or taken earlier. The app tries it all the same. If nobody
+  has reacted after 3 s, it says how old the code is, and shows its own again. Before 4.10 it asked for a second scan then, which can't work. (Where it
+  can't knock, it goes on showing its reply: nobody would have reacted yet, and it may be the other device's clock that is wrong.)
 - After the channel has opened, a failure or a close ends the session and pairing starts again.
 
 **Noticing a scan.** The second device's checks reach the offer connection before it has a remote
@@ -75,7 +80,8 @@ An offer is shown as a link: the app's address, `#`, and the code's bytes as dec
   a value that fits no byte count is rejected.
 - An `r` before the digits says that it takes 4.7 or later: the code names a relay at an IPv6 address (1.5), which made earlier
   versions fail. To them such a link says nothing. So a phone with one of those stored shows its own code, updates itself
-  within seconds, and the new version finds the link still there. Likewise `#i` and the bytes in base64url, from 4.8 on: that's an
+  within seconds, and the new version finds the link still there. Likewise a `k`, from 4.10 on: then the code has the format in 2.7, less its first two
+  bytes, which say no more than that. And `#i` and the bytes in base64url, from 4.8 on: that's an
   invitation (1.6), a link to send to someone rather than to show.
 - The scheme and host are in capitals. QR codes store capitals and digits compactly, so a link
   costs one QR version (four modules a side) more than the bare bytes. Replies are only read by the
@@ -83,7 +89,8 @@ An offer is shown as a link: the app's address, `#`, and the code's bytes as dec
 - Scanners accept both. 3.3 and earlier read only bytes and reject links until they update.
 
 The page answers the offer in the link, exactly as if it had scanned it. So the second phone needs
-no camera permission and no secure context.
+no camera permission and no secure context. Since 4.10 one scan is enough there, too (1.3): browsers keep `crypto.subtle` from pages over plain http, such as
+those of `npm run serve` or of a hub on this network, so the app brings hashes of its own for them (`src/codec/hash.js`). Only letters (1.6) still need https.
 
 ### 1.2 Remembered devices: one scan in total
 
@@ -139,12 +146,14 @@ connectivity checks to a door, through `getStats()`; the address is hidden. So:
    the network it comes from, and `getStats()` shows it. So callers of each priority are also XORed by
    themselves. The scanner makes sure that all its sockets count the port on the same network.
 5. The knocker's first message is `{"type":"knock-proof","mac":…,"cert":…}`: HMAC-SHA-256 over
-   `pair2peer knock`, the offer's and the reply's SHA-256 fingerprints, keyed with the ICE password
+   `pair2peer knock`, the offer's fingerprint as the code says it, and the SHA-256 of the replying side's certificate, keyed with the ICE password
    from the code. The offer's side doesn't treat
    the connection as open until it has it. It is sent twice, 0.4 s apart, because Chrome sometimes
    loses the first message on a new channel; receivers ignore a proof they don't need. Without this, anyone on the network
-   could repeat checks they overheard from ports of their own choosing. For the same reason such an
-   offer always uses the browser's random password, never a derived one.
+   could repeat checks they overheard from ports of their own choosing. For the same reason the password of such an
+   offer is always a new random one: the browser's own, or one that follows from the random number in the code (2.7). It never follows from
+   the fingerprint, which is no secret and always the same.
+6. Whoever showed the code sends its certificate, too, `{"type":"knock-proof","cert":…}`, if the code says no more than its SHA-1. See 2.7.
 
 If nothing usable arrives within 2 seconds, the second scan is still there and works the same. If both
 scan at once, only the one with the larger fingerprint listens. Knocking goes to IPv4 host addresses only. It is
@@ -152,8 +161,8 @@ skipped when the code has none, and where the offer itself listens but can also 
 could then come from unexpected ports.
 
 A long message only reads the browser's credentials, so knocking also works with Chrome's announced
-ban on changing them (field trial `WebRTC-NoSdpMangleUfrag`); devices switch to it by themselves. Under that ban codes grow to about 61 bytes (2.2) and
-remembered devices (1.2) need the second scan again, unless they knock. Measurements are in
+ban on changing them (field trial `WebRTC-NoSdpMangleUfrag`); devices switch to it by themselves. Under that ban a code has to say the whole password and
+takes a picture one size larger (2.7), and remembered devices (1.2) need the second scan again, unless they knock. Measurements are in
 [lab/knock](../lab/knock/README.md).
 
 **What it means for security.** The one who scans knows whom it is talking to: the fingerprint is in
@@ -164,7 +173,7 @@ the older rule, where a photo of one code gets nobody in.
 
 **Doors.** In the code a door is another host candidate with the address of an earlier one: the first
 time an address comes up is the offer, the second door 1, and so on. That costs 37 bits each on
-192.168 networks and no change to the format. The scanner connects to the offer, which is untouched
+192.168 networks, and 16 bits in the denser format (2.7). The scanner connects to the offer, which is untouched
 by all this. A code has three doors, one or none, so that both sides know how to read it:
 
 - *One*, in Safari's engine up to 26, which stopped hearing with three, or if the browser couldn't
@@ -192,7 +201,7 @@ alone. Seven doors would take 63 sockets, but the code would grow by more than t
   keep one, including Firefox scanning Chrome. Firefox answers callers it doesn't expect, but no
   statistic or event tells the page. *Rolling names*, below, are a way around that. A hub still makes it one step.
 - Checks that reach a Firefox offer before the reply does slow it down for seconds, so the scanner
-  connects 0.3 s after knocking.
+  connects 0.3 s after knocking. It takes a code for Firefox's by the form of its credentials, or in the denser format by a bit that says so.
 - Firefox doesn't tell a page the SHA-1 of its own certificate. The page connects to itself and reads
   it from the other end.
 
@@ -257,8 +266,7 @@ Two things that would cost seconds otherwise:
   offer for 0.3 s. A reply that names the first port of the desk as its offer (see *offer id* in 2) comes from someone who has been
   there, and leaves the start to Firefox (`a=setup:passive`).
 
-If it doesn't get through, the second scan works as always. The code grows from 65 to 85 bytes with one address and stays at
-QR version 6. Measured with both browsers on one computer with 2 cores: see [lab/names](../lab/names/README.md). Not yet
+If it doesn't get through, the second scan works as always. The code gets three more ports, 6 bytes, and takes a picture one size larger. Measured with both browsers on one computer with 2 cores: see [lab/names](../lab/names/README.md). Not yet
 measured on phones. Chrome's new rule leaves *meeting again* (1.4) without a way to work; this doesn't change that.
 
 **Face to face doesn't need any of this.** With both front cameras on, two phones held screen to
@@ -477,7 +485,7 @@ letter of our own first. One that doesn't within 5.5 seconds, or can't be reache
 | | type | |
 |---|---|---|
 | guest | `hi { code }` | I've read your code, and this is my reply to it. Again after 1.5, 3, 6, 12, 25 and then every 50 seconds, until someone answers |
-| host | `ok { now }` | I'm here and have it. `now: true`: that reply is of no use, so go on right away |
+| host | `ok { now, cert }` | I'm here and have it. `now: true`: that reply is of no use, so go on right away. `cert`: my certificate, since 4.10. The guest needs it if the code says only its SHA-1 (2.7) |
 | | `here` | I'm here: whenever a line to a server comes up, or the page comes back to the front. Whoever has been waiting says `hi` again |
 | guest | `sdp { no, sdp }`, `ice { no, ice }` | the offer of a new connection, the `no`th, and addresses that turned up later |
 | host | the same two | the answer, and its addresses |
@@ -526,7 +534,7 @@ of bytes. Every field is a prefix code; nothing is byte-aligned except the end.
 | | `110` hex | 8-char ufrag + 32-char pwd of lowercase hex, 4 bits per char (160 bits), Firefox's shape |
 | | `111` generic | 8-bit ufrag length (4-255), 8-bit pwd length (22-255), then 7-bit ASCII chars |
 | fingerprint | `0` | 256-bit SHA-256 |
-| | `1` | 160-bit SHA-1 (not used by the app yet, see 2.3) |
+| | `1` | 160-bit SHA-1, see 2.3 |
 | candidates | `1` + candidate, repeated, then `0` | |
 | &nbsp;&nbsp;kind | `0` host, `10` srflx, `11` relay | prflx is sent as srflx |
 | &nbsp;&nbsp;address | `00` + 16 bits | 192.168.x.x |
@@ -563,12 +571,14 @@ it.
 
 ### 2.3 SHA-1 fingerprints (`1`)
 
-A certificate's SHA-1 fingerprint is 96 bits shorter. Chrome accepts and enforces `sha-1` remote
-fingerprints (MD5 is rejected). Practical attacks on SHA-1 are collision attacks, which need the
+Replies to codes in the format of 2.7 have one, as those codes do, and so have knocks (1.3).
+
+A certificate's SHA-1 fingerprint is 96 bits shorter. Chrome, Firefox and Safari's engine accept and enforce `sha-1` remote
+fingerprints (Chrome rejects MD5). Practical attacks on SHA-1 are collision attacks, which need the
 attacker to control both inputs; impersonating a peer requires a second preimage of the honest
 certificate's fingerprint, which remains infeasible. The sender has to learn its own certificate's
-SHA-1 (browsers only report SHA-256), which the lab does with a loopback connection and
-`getRemoteCertificates()`. Not used by the app yet.
+SHA-1. Browsers only report the SHA-256, but some list the certificate itself in `getStats()`, and in the others the page connects to itself and
+looks at it from the other end, with `getRemoteCertificates()`. (Firefox 128 to 146 have neither, and stay with SHA-256.)
 
 ### 2.4 Validation
 
@@ -591,8 +601,8 @@ credentials, text) are rejected.
 `111` (generic credentials) followed by a ufrag length of `00000000` never occurs in a v3 code,
 because ICE ufrags are at least 4 characters. It is reserved as an escape: it is followed by a 4-bit
 format number, and everything after that belongs to the new format. A v3 decoder reports
-"made by a newer version" instead of misreading the code. This leaves v3 codes unchanged and costs
-nothing until a new format is needed.
+"made by a newer version" instead of misreading the code. This leaves v3 codes unchanged. With the type in front that makes two bytes. Format 1 is
+the one in 2.7.
 
 ### 2.6 Sizes
 
@@ -609,7 +619,50 @@ For a Chrome peer with one 192.168 host candidate (QR byte mode, error correctio
 | known-peer reconnect (both sides already hold each other's fingerprint) | ~6 B | | 1 |
 
 All rows were measured connecting in headless Chrome (`npm run lab -- v3Tiers`,
-`npm run lab:sizes`).
+`npm run lab:sizes`). For one scan an offer also needs the ports of three doors and a password that isn't derived. That made it 72 bytes, or as a link a QR
+code of version 6. With the format that follows it's version 4.
+
+### 2.7 The code on screen, since 4.10
+
+A code has to say more if one scan is to be enough, and be read from as far away as possible. How far depends on how big the modules of the QR code are, and
+so on how many there are. That number grows in steps of four a side. So what fits below the next step is free. A code in this format therefore says first what the
+other phone can't do without, and then goes down a list, the most useful first, until the picture is full:
+
+| Field | Bits | |
+|---|---|---|
+| own | 1 | `0`: the credentials follow from the random number. `1`: they are the browser's own |
+| doors | 2 | how many: none, one, three, or three and a desk (1.3) |
+| quiet | 1 | `1`: don't call before you've been called (Firefox) |
+| extras | 2 | how far down the list: `1` up to the time, `2` with a name. `0` and `3` are reserved, and reported as a newer version's |
+| random number | 64 | or if `own` is `1`, ufrag and password as in v3's `0`: 168 bits |
+| SHA-1 | 160 | of the certificate. It goes into the SDP, so the browser checks it |
+| made | 11 | when: the number of five-minute steps since 1970, modulo 2048. That starts over after a week |
+| addresses | 82 and more | for each: the address as in v3, and 16 bits for the port of the offer, of each door and of the desk. Then `1` if there's another one, `0` if not |
+| name | 4 + 6 a letter | what to call the device: its length less one, then letters out of space, `A-Za-z0-9` and `-` |
+| SHA-256 | up to 256 | the start of it, as much as there's room for. The rest of the last byte is zero if there's nothing left to say |
+
+After that the QR code itself uses what is left for more error correction.
+
+| Picture (modules a side) | 33 | 37 | 41 |
+|---|---|---|---|
+| Room for the code, in a link to `alexandrosm.github.io/pair2peer` | 42 bytes | 70 | 97 |
+| A phone on 192.168 or 10.x | all but the name, and 12 or 4 bits of the SHA-256 | also the name, and 166 or 158 bits | everything |
+| Two networks, a desk, a hidden address, or a Chrome that insists on its own password | – | all but part of the SHA-256 | everything |
+
+Phones show 33, or the next one if they have more to say. Where the code is drawn larger, on tablets and computers, it's 37 or 41 (`src/qr/room.js`): there the modules
+are as big all the same. So the same code has another length on another screen, or in a link to another address, and says more or less at its end.
+
+- **The password.** ICE ufrag (3 bytes) and password (18) in base64 are the first 168 bits of PBKDF2-HMAC-SHA-256 of the random number, with
+  `pair2peer code` ‖ SHA-1 as the salt and 2^14 rounds. That takes a phone some milliseconds. Someone who overhears the checks, or a letter (1.6), would have to go
+  through 2^63 numbers on average, 2^15 hashes for each, and all over again for every phone.
+- **The fingerprint.** The browser checks the SHA-1 (2.3). Once connected, the side that scanned looks at the certificate itself, works out its SHA-256, by which it
+  remembers a device, and compares that with what the code says of it. Where the browser doesn't show it (Firefox up to 146), the certificate that the other side
+  sends counts if it has the right SHA-1. So does the one in the letter `ok` (1.6).
+- **What it can't say.** Addresses outside, a relay, an invitation, a code that both have to scan, or a browser that doesn't tell the SHA-1 of its certificate. All
+  those use v3, and so do replies. Every version reads both.
+- **What may come next.** With most of the SHA-1 left out, and sent over the network instead, the first part fits into 21 to 27 bytes. The value `0` of *extras* is
+  for that. It works between all three engines (the side that shows the code knocks as well, at doors of the one that scanned), but it's no smaller a picture as long
+  as the link takes 35 bytes, and a second scan wouldn't be enough any more if knocking fails.
 
 ## 3. Rebuilding the SDP
 
@@ -642,8 +695,9 @@ candidates only), but the fuller template has been the one exercised against rea
 
 ## 4. QR codes and the text form
 
-- Byte mode, error correction level L, the smallest version that fits, a 4-module quiet zone, dark
-  modules on a light background. A 58-byte offer is version 4 (33×33 modules).
+- Byte mode for bytes, capitals and digits in their own modes for a link. The smallest version that fits at error correction level L, and then the highest level
+  that still fits. Dark modules on a light background, with a quiet zone of 2 modules. The standard asks for 4, but that takes a tenth of the modules' size, and the
+  readers that were tried do as well with 2 ([lab/scan](../lab/scan/README.md)).
 - Scanners must use the code's raw bytes. Do not round-trip through text: values 0x80-0xFF are not
   valid UTF-8.
 - pair2peer 3.0 drew light modules on dark. The app's scanner looks for that in every fourth camera
@@ -880,10 +934,14 @@ admit members.
   terminate at that device. No certificate authority is involved.
 - **Encryption.** DTLS 1.2 or 1.3 (browser-dependent) under SCTP; Chrome 153 negotiates DTLS 1.3 with
   `TLS_AES_128_GCM_SHA256`.
-- **Reachability.** The ICE password travels only inside the QR code. ICE checks without it fail,
+- **Reachability.** The ICE password travels only inside the QR code, or follows from a random number in it (2.7). ICE checks without it fail,
   and in the lab a peer without the password never even appeared in the other side's stats: only
   someone who saw the code can start a connection to it. With derived credentials (2.2) the password follows from the fingerprint, which isn't secret (DTLS 1.2 sends the certificate in
   the clear), so a check proves less. DTLS still authenticates both ends.
+- **A shorter fingerprint.** The code on screen says the SHA-1 of the certificate and only the start of its SHA-256 (2.7), and knocks say the SHA-1 (1.3). Passing for a
+  device would take another certificate with the same SHA-1. What is broken about SHA-1 is that someone can make two inputs that share one, and both of those would be
+  their own. Finding one for somebody else's SHA-1 would take about 2^160 tries. If that ever changes, the part of the SHA-256 that a larger picture
+  has room for still counts. And whoever sees a code no longer learns the whole SHA-256, by which devices find each other again (see *Meeting again*).
 - **Proximity.** A QR code can be photographed and shown somewhere else. Since 4.8 the copy is good there, too, for as long as the
   code is on screen and 20 seconds longer: whoever has it can get in by mail (1.6). A link that was sent is good for a week, for one
   device. Everyone who gets in shows up in the list of devices, and can do no more than ask. *Both phones must scan* keeps out those
@@ -930,7 +988,8 @@ admit members.
 |---|---|---|---|
 | v1 | June 2025 | compact binary + CRC + Base45 (alphanumeric QR) | 89 B (638 QR bits) |
 | v2 | June 2025 | ASN.1 UPER, binary QR, no CRC (QR error correction suffices) | 72 B |
-| v3 | November 2026 | bit-packed prefix codes (this document) | 58 B |
+| v3 | November 2026 | bit-packed prefix codes (this document) | 58 B; 72 B with what one scan takes, a link of 41×41 modules |
+| v3, format 1 | December 2026 | the code on screen: what can't be left out, then a list of extras until the picture is full (2.7) | 42 B with all of that, 33×33 modules |
 
 Generic compression never helped: DEFLATE, zstd and Brotli made an 89-byte payload 107 bytes, LZ4
 added a byte, a shared dictionary gave 93-103 bytes and protobuf about 110. About 80% of the payload
