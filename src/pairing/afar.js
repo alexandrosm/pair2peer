@@ -21,7 +21,8 @@
 import { decode, parseSDP } from '../codec/sdp-codec-v3.js';
 import { textToCode } from '../codec/text.js';
 import { isThis, sameBytes } from './bytes.js';
-import { getWord, giveWord, newSocket } from './meet.js';
+import { getWord, giveWord } from './meet.js';
+import { newSocket } from './ports.js';
 
 const HI_MS = [1500, 3000, 6000, 12000, 25000, 50000];   // when to say hi again while nobody answers. The last one again and again
 const NOT_SO_FAST_MS = 300;      // don't answer the same one more often than that

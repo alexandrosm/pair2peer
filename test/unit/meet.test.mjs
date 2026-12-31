@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import v8 from 'node:v8';
 import vm from 'node:vm';
-import { callingCreds, openSocket, placeFrom, placeOf, portRange, somePorts, waitingCreds } from '../../src/pairing/meet.js';
+import { callingCreds, placeFrom, placeOf, portRange, somePorts, waitingCreds } from '../../src/pairing/meet.js';
+import { openSocket } from '../../src/pairing/ports.js';
 import { roomFor } from '../../src/pairing/room.js';
 
 const rnd = n => new Uint8Array(randomBytes(n));
@@ -28,12 +29,13 @@ test('ports next time come from the range the system uses, not just around those
   assert.equal(new Set(some).size, 2048);
   assert.ok(some.every(p => p >= 32768 && p <= 60999));
   assert.equal(somePorts([50000, 50009], 64).length, 10);
+  assert.deepEqual(somePorts([50000, 50009], 64, new Set([50000, 50001, 50002, 50004, 50005, 50006, 50008])).sort(), [50003, 50007, 50009], 'the next round tries others');
 });
 
 test('a device is only called where we met it, and next to our own address', () => {
   const theirs = { at: ['10.8.0.2', '192.168.1.20'], ports: [32768, 60999] };
   const home = placeOf(theirs, ['fd00::2', '192.168.1.7']);
-  assert.deepEqual(home, { from: '192.168.1.7', at: '192.168.1.20', ports: [32768, 60999] });
+  assert.deepEqual(home, { from: '192.168.1.7', at: '192.168.1.20', ports: [32768, 60999], open: [] });
   assert.equal(placeFrom([home], ['100.64.0.1', '192.168.1.7']), home);
   assert.equal(placeFrom([home], ['192.168.1.8']), null, 'the same kind of network, but maybe not the same');
   assert.equal(placeFrom(undefined, ['192.168.1.7']), null);   // remembered by 3.13 or earlier
@@ -41,6 +43,12 @@ test('a device is only called where we met it, and next to our own address', () 
   for (const at of [['8.8.8.8'], ['x.local'], '192.168.1.20', [], null, [null, 7]]) assert.equal(placeOf({ at, ports: [1024, 2000] }, ['192.168.1.7']), null);
   // No ports, or none that make sense: it calls us, not we it.
   for (const ports of [undefined, null, [1, 60999], [2000, 1024], '1024-2000']) assert.deepEqual(placeOf({ at: ['192.168.1.20'], ports }, ['192.168.1.7']), { from: '192.168.1.7' });
+  // What stays open there, for as long as they do. It may be told by anybody, so it has to look like it.
+  const open = list => placeOf({ ...theirs, open: list }, ['192.168.1.7']).open;
+  assert.deepEqual(open([[1, 2], [40001, 40002]]), [40001, 40002], 'at that address');
+  assert.deepEqual(open([[], [22, 80.5, '40000', 40001, 70000, null]]), [40001]);
+  assert.equal(open([[], Array.from({ length: 500 }, (_, i) => 40000 + i)]).length, 3);
+  for (const none of [undefined, null, [], [[40001]], 'x', [[], 'x']]) assert.deepEqual(open(none), []);
   assert.equal(placeOf(undefined, ['192.168.1.7']), null);
   assert.equal(placeOf(theirs, []), null);
 });

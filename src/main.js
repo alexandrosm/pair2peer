@@ -462,11 +462,13 @@ function openGate(link) {
     if ((view.kind === 'gate' && link.direct) || (!open && link.open) || !p.links.includes(link) || !sameView(view, link)) { behind = null; screen.close(); }
   } };
 }
-p.on('way', link => {
-  if (link.direct !== false || link.open || link.told || !screens.depth || testing) return;
+// Once for each, and not before it has said its name.
+function tellOfGate(link) {
+  if (link.direct !== false || link.open || link.told || !link.hello || !screens.depth || testing) return;
   link.told = true;
   notices.show({ key: `gate ${link.id}`, image: 'relay', name: link.name, text: 'There\'s no private connection to it yet', onOpen: () => openGate(link) });
-});
+}
+p.on('way', tellOfGate);
 p.on('direct', link => {
   note(rooms.with(link), 'Connected directly now, so this is private');
   rooms.tell('moved', link);
@@ -493,6 +495,7 @@ p.on('hello', link => {
   if (link.via) chat.note(room, `Added by ${link.via.name}`);
   if (link.version !== VERSION && link.version !== 'dev' && VERSION !== 'dev') chat.note(room, `${link.name} runs pair2peer ${link.version}; this one runs ${VERSION}.`);
   greet(link);
+  tellOfGate(link);
 });
 
 // The app may use this one from now on.

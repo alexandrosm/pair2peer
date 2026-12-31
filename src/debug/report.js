@@ -240,7 +240,7 @@ function header(flags, device) {
 }
 
 const SECTIONS = 9;            // how many checks there are, for the progress bar. One more if we may use the internet
-const MEETING = 240;           // connections that two devices need to find each other again
+const MEETING = 80;            // connections that two devices need to find each other again, and more
 const SECTION_MS = 45000;
 const ASK_MS = 5000;           // for a question the browser should answer at once
 
@@ -392,7 +392,7 @@ export async function runReport({ flags = new Set(), missed = [], relay = null, 
 
   // This is how a phone that scans has it.
   await section('Pairing with one scan', async add => {
-    for (let i = 0; i < 5 && !await roomFor(MEETING); i++);   // it takes hundreds, and those of the checks before may still count
+    for (let i = 0; i < 5 && !await roomFor(MEETING); i++);   // those of the checks before may still count
     const two = await Promise.all([makeCertificate(), makeCertificate()]);
     const [mark, detail, known] = await knockCheck(two);
     add(mark, 'A reply sent by knocking', detail);

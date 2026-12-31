@@ -173,7 +173,7 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
   process.on('exit', () => { for (const p of running) p.kill(); });
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => process.exit(1));
   for (const [name, s] of Object.entries(SCENARIOS)) {
-    if (wanted.length && !wanted.some(w => name.includes(w))) continue;
+    if (wanted.length && !wanted.some(w => (SCENARIOS[w] ? name === w : name.includes(w)))) continue;      // the whole name, or a part that some have in common
     sh(SETUP); try { if (s.net) sh(s.net); } catch (e) { console.log(`skip ${name}: this machine can't simulate it (${String(e.stderr).trim().split('\n')[0]})`); continue; }
     const servers = ['pa', 'pb'].map(n => spawn('ip', ['netns', 'exec', n, process.execPath, here, 'serve', path.resolve(process.env.DIST || 'dist')], { stdio: 'ignore' }));
     running = servers;

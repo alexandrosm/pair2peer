@@ -32,6 +32,10 @@ const noting = (also, quiet) => async page => {
 const open = (model, { cut = {}, url = server.url, its = relay, quiet = false } = {}) => openApp(browser, url, { viewport, as: noting(outThere({ mail, relay: its, google }, cut ? cutOff(phone({ model }), cut) : phone({ model })), quiet) });
 const until = (d, fn, arg, timeout = 15000) => d.page.waitForFunction(fn, { timeout, polling: 25 }, arg);
 const all = (devs, fn, ...rest) => Promise.all(devs.map(d => until(d, fn, ...rest)));
+// Asks from outside, over and over. In Chrome 162 whatever waits inside a page that has only just been loaded may wait forever.
+const allAsked = (devs, fn) => Promise.all(devs.map(async ({ page }) => {
+  for (const since = Date.now(); !await page.evaluate(fn).catch(() => false); await sleep(50)) assert.ok(Date.now() - since < 40000, `in vain: ${fn}`);
+}));
 const code = d => until(d, () => pair2peer.phase === 'offering' && pair2peer.code?.length > 0 && [...pair2peer.code]).then(h => h.jsonValue());
 const text = (d, selector) => d.page.$eval(selector, el => (el.checkVisibility() ? el.textContent : null));
 const shown = (d, selector) => d.page.$eval(selector, el => el.checkVisibility());
@@ -160,7 +164,14 @@ test('two are connected directly, and a third one only through the relay: it is 
   await b.page.evaluate(x => pair2peer.accept(x), await code(a));
   await all([a, b], () => pair2peer.members[0]?.open);
   await sleep(300);
+  await enter(a, 'chat');
   await c.page.evaluate(x => pair2peer.accept(x), await code(a));
+  // Whoever is looking at something else hears of it, and finds more behind that.
+  await until(a, () => document.querySelector('#notices small')?.textContent === 'There\'s no private connection to it yet');
+  assert.equal(await a.page.$eval('#notices strong', el => el.textContent), 'Galaxy S26');
+  await a.page.click('#notices button');
+  await until(a, () => pair2peer.screens.at(-1) === 'gate');
+  await leaveRoom(a);
   await all([a, b, c], () => pair2peer.members.length === 2, null, 30000);
   const list = d => d.page.$$eval('#devices .line', els => els.map(el => [el.querySelector('strong').textContent, el.dataset.kind]));
   await until(a, () => document.querySelectorAll('#devices .line').length === 2);
@@ -238,7 +249,7 @@ test('the page of one is loaded again while they look for a private connection: 
     await d.page.evaluate(() => { const timer = setInterval(() => { if (window.pair2peer?.members[0]?.relayed) { clearInterval(timer); location.reload(); } }, 1); });
     for (let i = 0; i < 400 && await loads(d).catch(() => first) === first; i++) await sleep(25);
     assert.notEqual(await loads(d), first);
-    await all([d, other], () => pair2peer.members[0]?.relayed === true && document.querySelector('#view-gate').checkVisibility(), null, 40000);
+    await allAsked([d, other], () => window.pair2peer?.members[0]?.relayed === true && document.querySelector('#view-gate').checkVisibility());
   }
   // One is gone for a while, and the other one's page is loaded again meanwhile. It goes on trying behind the usual screen.
   await sleep(300);

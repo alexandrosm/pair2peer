@@ -9,7 +9,7 @@ const ALL = 470;
 const BIG = [128, 256, 512, 1024].map(mb => mb * 2 ** 20);     // never written to, so they take no memory
 const TAKES_MS = 150;            // to tidy up. Some 50 ms on a computer
 const LOOK_MS = 50, LOOKS = 24, ONCE_MORE = 12;
-const isChrome = () => /Chrom(e|ium)\//.test(navigator.userAgent);
+export const isChrome = () => /Chrom(e|ium)\//.test(navigator.userAgent);
 let remaining = 0;
 let big = 0;                     // which of those it takes here
 let droppedAt = -Infinity;

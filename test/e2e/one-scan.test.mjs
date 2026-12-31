@@ -36,12 +36,13 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
         }
       });
 
-      await t.test('once connected, that connection is all each of them has open', async () => {
+      await t.test('once connected, that connection is all each of them has open, apart from those that wait for the next one', async () => {
         for (let i = 0; i < 5; i++) {
           const [a, b] = [await open('', { as: phone() }), await open('', { as: phone() })];
           // It lasts for 2 seconds or so, until there is a code for the next one. So watch both from the start.
-          const alone = [a, b].map(d => d.page.waitForFunction(() => pair2peer.connected && pcs.filter(pc => pc.signalingState !== 'closed').map(pc => pc.signalingState).join() === 'stable', { timeout: 10000, polling: 25 })
-            .catch(async () => assert.fail(JSON.stringify(await d.page.evaluate(() => pcs.filter(pc => pc.signalingState !== 'closed').map(pc => `${pc.signalingState} ${pc.connectionState}`))))));
+          // (Those that wait have many ports, and have made an offer that nobody has answered.)
+          const alone = [a, b].map(d => d.page.waitForFunction(() => pair2peer.connected && pcs.filter(pc => pc.signalingState !== 'closed' && !(pc.signalingState === 'have-local-offer' && pc.getTransceivers().length === 9)).map(pc => pc.signalingState).join() === 'stable', { timeout: 10000, polling: 25 })
+            .catch(async () => assert.fail(JSON.stringify(await d.page.evaluate(() => pcs.filter(pc => pc.signalingState !== 'closed').map(pc => `${pc.signalingState} ${pc.connectionState} ${pc.getTransceivers().length}`))))));
           await accept(b, await code(a));
           await Promise.all(alone);
           await close(a, b);
@@ -65,7 +66,7 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
           const create = RTCPeerConnection.prototype.createDataChannel;
           let sockets = 0;
           RTCPeerConnection.prototype.createDataChannel = function (name, how) {
-            if (how?.negotiated && ++sockets > 10 && sockets <= 40) late.add(this);
+            if (how?.negotiated && ++sockets > 2 && sockets <= 5) late.add(this);      // ten each
             return create.call(this, name, how);
           };
           Object.defineProperty(RTCPeerConnection.prototype, 'localDescription', { get() {

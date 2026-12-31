@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { SERVERS } from '../../src/net/mail.js';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const DIST = path.join(ROOT, 'dist');
 export const BASE_PATH = '/pair2peer/';
 
@@ -238,6 +238,12 @@ export const slowIphone = async page => {
 };
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/** The page can't be seen any more, or it can again. */
+export const putAway = ({ page }, hidden = true) => page.evaluate(h => {
+  for (const [key, value] of [['hidden', h], ['visibilityState', h ? 'hidden' : 'visible']]) Object.defineProperty(document, key, { value, configurable: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+}, hidden);
 
 // From the list of devices into a room (the one with this title, or the first there is), and into an app there. If it's
 // open already that's fine.

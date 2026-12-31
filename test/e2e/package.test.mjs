@@ -6,7 +6,7 @@ import { startMail } from '../../lab/mail/server.mjs';
 import { startRelay } from '../../lab/relay/turn.mjs';
 import { scanToText } from '../../src/codec/link.js';
 import { QRReader } from '../../src/qr/reader.js';
-import { cutOff, follow, launchBrowser, note, outThere, sleep, startServer } from './helpers.mjs';
+import { cutOff, follow, launchBrowser, note, outThere, putAway, sleep, startServer } from './helpers.mjs';
 
 let server, browser;
 before(async () => { server = await startServer(undefined, { pages: { 'blank/': '<!DOCTYPE html><title>A page</title>' } }); browser = await launchBrowser(); });
@@ -116,6 +116,59 @@ test('package: devices that know each other connect by themselves, until somebod
   await back.run(() => p.forgetAll());
   assert.deepEqual(await back.run(() => p.known), []);
   await a.close(); await back.close();
+});
+
+test('package: whether the camera is on or not, devices that know each other connect, also when one has been put away for a while', async () => {
+  // As with the panel, whose camera is off until somebody taps.
+  const open = async (name, context = null) => {
+    const d = await device(named(name), { context, start: false });
+    await d.run(() => { p.scanning = false; p.start(); });
+    await d.until(() => p.state === 'ready');
+    return d;
+  };
+  const [a, b] = await Promise.all(['Kitchen', 'Hall'].map(name => open(name)));
+  await scan(b, a);
+  await Promise.all([a, b].map(d => d.until(() => p.known.length === 1)));
+  await b.page.close();
+  await a.until(() => !p.connected && p.state === 'ready');
+  await sleep(500);
+  await putAway(a);
+  await sleep(500);
+  await putAway(a, false);
+  const back = await open('Hall', b.context);
+  await Promise.all([connected(a), connected(back)]);
+  // Both of them have just been opened, so neither knows where the other one can be reached.
+  await Promise.all([a.page.close(), back.page.close()]);
+  const both = await Promise.all([open('Kitchen', a.context), open('Hall', b.context)]);
+  await Promise.all(both.map(connected));
+  for (const d of both) await d.close();
+});
+
+test('package: a device whose page has crashed is back in a moment, long before the line is known to be dead, but a second tab doesn\'t push out the first', async () => {
+  const [a, b] = await Promise.all(['Kitchen', 'Hall'].map(name => device(named(name))));
+  await pair(a, b);
+  await Promise.all([a, b].map(d => d.until(() => p.known.length === 1)));
+  // The same device twice: it's here already.
+  const twice = await device(named('Hall'), { context: b.context });
+  await sleep(4000);
+  assert.deepEqual([await a.run(() => p.devices.length), await b.run(() => p.connected), await twice.run(() => p.connected), await a.all('gone')], [1, true, false, []]);
+  await twice.page.close();
+  let there = b;
+  for (const times of [1, 2]) {
+    await sleep(3000);                   // until it has been told where to call
+    const { page } = there, crashed = new Promise(resolve => page.once('error', resolve)), cdp = await page.createCDPSession();
+    await a.run(() => { window.old = p.devices[0]; });
+    cdp.send('Page.crash').catch(() => {});                  // nobody is left to answer that
+    await crashed;
+    there = await device(named('Hall'), { context: b.context });
+    const since = Date.now();
+    await a.until(() => p.devices[0] && p.devices[0] !== old);
+    assert.ok(Date.now() - since < 3000, `${Date.now() - since} ms`);
+    await connected(there);
+    assert.deepEqual((await a.all('gone')).map(({ again }) => again), Array(times).fill(true));
+    await page.close();
+  }
+  for (const d of [a, there]) await d.close();
 });
 
 test('package: a device with another app isn\'t for us, and both hear why', async () => {

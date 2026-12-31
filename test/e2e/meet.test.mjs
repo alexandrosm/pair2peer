@@ -2,7 +2,7 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { disconnect, hears, said, startServer, launchBrowser, openApp, sleep } from './helpers.mjs';
+import { disconnect, hears, phone, putAway, said, startServer, launchBrowser, openApp, sleep } from './helpers.mjs';
 
 let server;
 let browser;
@@ -78,17 +78,14 @@ test('after Disconnect they stay apart until asked, or until the app is opened a
 });
 
 test('a phone that was put away for a moment can be found all the same', async () => {
-  const [a, b] = [await open(), await open()];
+  const [a, b] = [await open({ as: phone() }), await open()];
   await pair(a, b);
   await leave(b);
   await offering(a);
-  const turn = state => a.page.evaluate(s => {
-    Object.defineProperty(document, 'visibilityState', { value: s, configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-  }, state);
-  for (const state of ['hidden', 'visible', 'hidden', 'visible']) {
-    await turn(state);
+  for (const hidden of [true, false, true, false]) {
+    await putAway(a, hidden);
     await sleep(400);
+    if (hidden) assert.deepEqual(await a.page.evaluate(() => pcs.filter(pc => pc.signalingState === 'have-local-offer' && pc.getTransceivers().length === 9).length), 0, 'nobody can call while it may stop at any moment');
   }
   await back(b);
   await Promise.all([connected(a), connected(b)]);

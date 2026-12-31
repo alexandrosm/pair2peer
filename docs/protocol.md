@@ -129,9 +129,11 @@ connectivity checks to a door, through `getStats()`; the address is hidden. So:
    the ICE password from the code, which both sides can work out.
 2. A socket calls one of the doors or none, so it can say two bits. A device whose camera is on
    therefore opens one for every two bits in advance (idle, they cost next to nothing), and 12 to
-   spare: 100 for a short message, 188 for a long one. Each is a connection with a data channel, so
-   that it can do a second job meanwhile (1.4). In a Chrome that doesn't let pages choose
-   credentials they are inactive audio sections instead, 24 to an unbundled connection.
+   spare: 100 for a short message, 188 for a long one. In Chrome ten of them share a connection
+   ([`src/pairing/ports.js`](../src/pairing/ports.js)): a data channel, and nine audio sections that
+   never send anything. Each has a port of its own for as long as nobody has agreed to bundle them. In
+   other browsers each is a connection. They stay open from one code to the next, and only
+   connections that have been used are replaced, because they have a second job meanwhile (1.4).
 3. The message is cut into two halves, the first longer by a byte if need be. Each port stands for
    the first 43 bytes of SHA-256(port, 0) ‖ SHA-256(port, 1), cut to the length of a half. For each
    half it picks the sockets whose values XOR to it. A socket picked for the first half only calls
@@ -191,7 +193,9 @@ alone. Seven doors would take 63 sockets, but the code would grow by more than t
 [lab/doors](../lab/doors/README.md).
 
 - The door answers a companion connection on the same page. Without one, Firefox gives up after 5
-  seconds. Both think the other starts the encryption, so nothing more happens between them.
+  seconds. Both think the other starts the encryption, so nothing more happens between them. Chrome
+  needs none. There the three doors are sections of one connection, which has answered an offer that
+  the page wrote itself.
 - The door must be the side that answers. Those who knock have made an offer, so they lead (ICE
   controlling). If the door did too, a random draw would decide, and when Firefox loses it a whole
   connection goes quiet after its first knock. An offer without a door does contest it, so Firefox
@@ -293,23 +297,42 @@ other one is now. At home its address rarely changes, but its port is new every 
 
 So one waits and the other calls ([`src/pairing/meet.js`](../src/pairing/meet.js)):
 
-- **Waiting.** Every socket a device has ready for knocking is an offer that nobody has answered, a
-  hundred of them. When a check with the right password arrives at one, Chrome answers it and tells
-  the page (`iceConnectionState` turns to `checking`). Firefox answers but doesn't tell; Safari's
+- **Waiting.** The hundred ports that a device has ready for knocking (1.3) belong to connections that
+  have made an offer, and nobody has answered it. When a check with the right password arrives at one of them, Chrome
+  answers it and tells the page (`iceConnectionState` turns to `checking`, and so does the ICE transport of
+  that section). Firefox answers but doesn't tell; Safari's
   engine does neither. So one of the two has to be Chrome, or another browser built on it. The other
   can be anything but Safari up to 26. There, calling makes the page deaf to anyone who scans its
   code (measured in its engine on Linux), so it doesn't call.
-- **Calling.** 32 connections, each answering an offer the page wrote itself, with 64 random ports of
-  the other device's last address as candidates. Half a second later 32 more. Chrome and Safari's
-  engine try about 1,000 ports a second that way. Any one of the hundred will do, so of 28,232
-  possible ports 282 calls find one on average, and 2,048 calls miss them all with a probability of
-  e^(−2048 · 100 / 28232), once in 1,400 times. It is the birthday paradox, and how hole punchers get through
-  routers that give every connection another port. Firefox sends at most 170 checks a second, and
-  repeats most of them. There a new wave replaces the last one every 3 s, and it takes 2 to 4 s on
-  average.
+- **Calling.** A connection that answers an offer the page wrote itself, with ports of the other device's
+  last address as candidates. The caller answers rather than offers because an offer would make both sides think they lead. That
+  conflict is settled by a random draw, and when Firefox loses it, the connection goes quiet.
 
-The caller answers rather than offers because an offer would make both sides think they lead. That
-conflict is settled by a random draw, and when Firefox loses it, the connection goes quiet.
+Which ports?
+
+1. The three that the other device has told, since 4.13. They stay open for as long as its app does, so if it's still there, a
+   call to one of them is all it takes. They are called one after the other, and each from a connection of its own. If two of theirs answered the same port of ours, the encryption
+   would get mixed up between them, and once connected we would go on calling the others.
+2. If there's no answer within 0.1 s, it has probably been opened anew as well, and nobody knows its ports. But
+   any one of the hundred will do. So of 28,232
+   possible ports 282 calls find one on average, and 3,072 miss them all with a probability of
+   e^(−3072 · 100 / 28232), once in 50,000 times. It is the birthday paradox, and how hole punchers get through
+   routers that give every connection another port. Four connections with eight audio sections each begin, and each section
+   tries twelve random ports, one about every 60 ms and then all over again. Then there are more, up to 16 at the same time, while the device opens its own
+   ports in turns with that: mostly the other one has been open for a while, but both may just have been opened. After 1.6 s
+   the oldest make room for others that try other ports. The last ones go on for 5 s.
+
+Firefox can't call from several sections. It also sends at most 170 checks a second, and
+repeats most of them. There it is 32 connections with 64 ports each, which are replaced every 3 s, and it takes 2 to 4 s on
+average.
+
+**From many ports to one.** A connection with many ports goes on with the one that has found somebody. The page that was called
+answers for the caller, provisionally at first: the section that was called gets the caller's credentials, and the others get those of
+nobody. Once ICE connects, it answers for good. `a=group:BUNDLE` has this section and the data channel, and all the others are rejected
+(port 0). The caller writes itself a second offer that says the same, with the data channel as a new
+section. It may have hit two ports at the same moment, as one in ten do. Browsers answer all calls by themselves, but the encryption begins only where the other page wants to go on. So the
+caller waits for that. Neither side can see whether the other one has one port or many, so all of this works with
+versions from 3.14 on, which have a connection for each.
 
 **Names and passwords.** They follow from the fingerprint of the device they belong to, so only those
 who know it can call it or be called:
@@ -320,24 +343,31 @@ who know it can call it or be called:
 | one that calls | bytes 0 to 2 of HMAC-SHA-256(`pair2peer calls`), base64 | bytes 3 to 20 of the same |
 
 The key is the device's own SHA-256 fingerprint. The page that is called isn't told by whom. It tries
-the devices it knows in turn as provisional answers, 0.4 s each, until ICE connects; a wrong guess does
-no harm, since Chrome uses a password only for the ufrag that came with it. Then DTLS checks both
+the devices it knows in turn as provisional answers, 0.15 s each and then 0.4 s, until ICE connects; a wrong guess does
+no harm, since Chrome uses a password only for the ufrag that came with it. As far as possible it has told every device
+other ports, so it begins with the one that knows the port. Then DTLS checks both
 certificates, as always.
 
-**Where.** `hello` carries `place: { at, ports }`: the device's own IPv4 addresses and the range its
-ports come from; without `ports` if it can only call. The other one stores it with its own address at
+**Where.** `hello` carries `place: { at, ports, open }`: the device's own IPv4 addresses, the range its
+ports come from, and for each of the addresses up to three ports that are open there (since 4.13). Without `ports` and `open` if it can only call. When
+fewer than two of those that it has told are left, because somebody has scanned a code, say, a `way` message names others.
+The other one stores it with its own address at
 that moment, and calls only
 
 - from that same address, because many homes and cafés use the same few networks, and
 - at an address in the same /24 as its own, whatever the other one says.
 
-It calls when the app opens or comes back to the front, for 4 s, and once more 8 s later. If the other
-one comes after that, it is the one to call. A browser that can't be called itself calls for 10 s, ten
-times over. Whoever scans a code meanwhile comes first: the calls stop.
+It calls when the app opens or comes back to the front, for 7 s or so. If the other
+one comes after that, it is the one to call. A browser that can't be called itself does that ten
+times over. Whoever scans a code meanwhile comes first: the calls stop. And while nobody can see the page, it
+has none of these ports open and calls nobody, as phones may stop it at any moment.
+
+**In this order**, because a slow phone does one thing at a time: calls at ports that it knows, as soon as it knows its own address; the code
+on screen; calls at random ports, and ports of its own. Once somebody answers, everything else waits.
 
 **Which connection.** Each may call the other at the same time, and a call may hit twice. The device with
 the larger fingerprint takes the first channel that opens and sends `{"type":"meet"}` on it, twice, 0.4 s
-apart. The other one takes the channel on which it gets that.
+apart. The other one keeps all that have opened until it gets that on one of them.
 
 **Leaving.** `bye` says whether it was on purpose. After *Disconnect* the device where it was pressed
 neither calls nor answers the other one until someone taps *Reconnect* or the app is opened anew. The other
@@ -345,17 +375,28 @@ one answers, but it doesn't call either, unless it can't be called itself.
 After anything else they find each other again. While a link is interrupted, the device that is left
 lets that one, and only that one, back in; in a group, everyone it knows, as long as there is room.
 
+**Gone without a goodbye.** When a browser crashes, or a phone throws a page away in the background, the other side doesn't hear of it. Browsers take five seconds
+or more to say that a line is interrupted. The one that has started over calls much sooner, and the page that is called sees a call, but nobody whom it misses. So
+since 4.13 it holds the call for up to 3 s, and says `{"type":"meet"}` on all its lines, which means nothing any more once they're connected.
+The other browser confirms that by itself, even if its page is asleep. Whoever doesn't react within 0.6 s may be the one that calls. (If somebody has the app open twice, the first one does react, and stays.)
+
 **A hub** needs none of this. Its code always works, so the phone remembers it, and next time replies to
 it by itself, under the same rule: only from the address it had there.
 
 **Limits.** Chrome lets a page have 500 connections, and closed ones count until its memory is tidied up.
-So the page counts them, and drops a big buffer when it gets tight, which makes V8 tidy up. How big depends on
+Since 4.13 a device that waits has 12 of them open, and looking for one that isn't there takes 40 more. (It was 107 and 200 before, and what was left was barely
+enough at times.) The page still counts them, and drops a big buffer should it ever get tight, which makes V8 tidy up. How big depends on
 the version (64 MB in Chrome 159, 128 in 162), so if one does nothing, the next one is bigger. All of this
 ends when Chrome stops pages choosing credentials; then it takes one scan again.
 
-Measured between two Chromes on one computer, from the code on screen to connected: 0.3 to 1.3 s when
-the other one was waiting, 3 to 4 s with processors six times slower. See [lab/meet](../lab/meet/README.md)
-and [lab/network](../lab/network/README.md). Not yet measured on phones.
+Measured between two Chromes on one computer that has two processors:
+
+| | normally | with processors six times slower |
+|---|---|---|
+| tapping *Reconnect*, when the other one is still open | 0.03 s (up to 4.12: 0.7 s) | 0.13 s (1.7 s) |
+| both open the app at the same moment, from opening the page | 0.8 s (1.0 to 1.4 s) | 2.5 s (4.9 s) |
+
+See [lab/meet](../lab/meet/README.md) and [lab/network](../lab/network/README.md). Not yet measured on phones.
 
 ### 1.5 Through a relay, and over the internet
 
@@ -763,7 +804,7 @@ JSON object with a string `type`, or bytes. These are about the connection itsel
 |---|---|---|
 | `hello` | `app`, `version`, `device` | both sides, on open. What they run: only two that say the same `app` go on, the others say goodbye. The demo is `pair2peer`. For a hub it doesn't matter |
 | | `keeps` | it will have the same certificate next time, so it can be remembered |
-| | `place: { at, ports }` | where it can be called next time (1.4) |
+| | `place: { at, ports, open }` | where it can be called next time (1.4) |
 | | `relay` | does it have a relay in its settings? Then nobody needs to offer it one |
 | | `asks: true` | it uses a relay for the app only if someone on both wants that (1.5); missing before 4.9 |
 | | `door: true` | it can show a number at the door (5.2); missing before 4.11 |
@@ -776,7 +817,7 @@ JSON object with a string `type`, or bytes. These are about the connection itsel
 | `door` | `promise`, `mine`, `value`, `in`, … | somebody has to make sure who this is, before anything else (5.2) |
 | `members`, `signal` | `members: [{ fp, name, hub, code, far }]`, … | how a group forms (`src/group/group.js`) |
 | `moved` | | the last message over this connection; the rest comes over a direct one (1.5) |
-| `way` | `relay`, `ask`, `saw`, `use`, `back` | about a connection through a relay (1.5): is there one; look for a direct way now; what this device saw when there was none; someone here wants to use the relay; a code to come back with |
+| `way` | `relay`, `ask`, `saw`, `use`, `back`, `place` | about a connection through a relay (1.5): is there one; look for a direct way now; what this device saw when there was none; someone here wants to use the relay; a code to come back with. And where it can be called from now on (1.4), since 4.13 |
 | `app` | `data` | something from the app |
 
 Everything else belongs to the app, and arrives there as it was sent: bytes, and objects that have a `type` of their own, as long as it isn't one of these. Whatever else an app sends goes inside an `app` message. That list
