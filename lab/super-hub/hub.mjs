@@ -221,7 +221,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       : `${them.length ? 'More than one goes by that. Say which' : others.length ? `${which ? 'Nobody goes by that' : 'Who'}? There are` : 'Nobody has been in yet.'}${others.map(p => `\n  ${p.id.slice(0, 8)}  ${p.name}, in since ${p.since.slice(0, 16).replace('T', ' ')}, last seen ${p.seen.slice(0, 16).replace('T', ' ')}`).join('')}`);
     process.exit(them.length === 1 ? 0 : 1);
   }
-  if (arg('policy')) people.policy = arg('policy');
+  if (process.argv.includes('--policy')) {
+    const which = arg('policy') ?? '';
+    if (!Object.hasOwn(POLICIES, which)) {
+      console.log(`${which ? `There is no policy “${which}”` : 'Which one'}? There are${Object.entries(POLICIES).map(([n, p]) => `\n  ${n.padEnd(8)} ${p.about}`).join('')}`.replace('”?', '”.'));
+      process.exit(1);
+    }
+    people.policy = which;
+  }
   const named = Object.hasOwn(POLICIES, String(people.policy)), { about } = policyOf(people.policy), policy = `Policy${named ? ` “${people.policy}”` : ''}: ${about}`;
   try {
     const hub = await startHub(Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)));
@@ -230,8 +237,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 ${policy}\nTo change that at any time: node hub.mjs --policy ${Object.keys(POLICIES).filter(p => p !== people.policy).join(' | ')}\n
 Keep the state folder: printed codes depend on it.\n`);
   } catch (err) {
-    if (err.code !== 'EADDRINUSE' || !arg('policy')) throw err;
-    console.log(`That goes for the hub that is running, too. ${policy}`);
-    process.exit();
+    const running = err.code === 'EADDRINUSE';
+    if (running && arg('policy')) {
+      console.log(`That goes for the hub that is running, too. ${policy}`);
+      process.exit();
+    }
+    if (running) console.log(`A hub is running on this computer already, or something else uses port ${options.port ?? 4434}. In that case choose another one: --port 4440`);
+    else if (err.code === 'ENOENT' && err.path === 'openssl') console.log('This needs openssl to make a key for the hub. Install it, and start the hub again.');
+    else throw err;
+    process.exit(1);
   }
 }
