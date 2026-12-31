@@ -116,20 +116,64 @@ fingerprints, so the server can't swap them. That is the camera-less pairing pai
 short typed code is safe because every guess costs a live exchange. Its README is also frank about
 the web's weak spot: the server never sees the data, but a compromised webwormhole.io could serve
 malicious client code, so the project also ships a command-line tool and a browser extension that
-loads no remote code. pair2peer's frozen loader and signed bundles are its answer to the same
-problem.
+loads no remote code. A page with pair2peer has the same weak spot. All that helps is to load it once and keep it, which
+the demo's service worker does until there's a new version.
 
 ### At a glance
 
 | | finding the other device | first trust | transport | runs as | infrastructure |
 |---|---|---|---|---|---|
-| pair2peer | the code carries addresses; later, random ports at the last address (birthday paradox) | fingerprints in QR codes, check code | WebRTC data channel | web app | an HTTPS host, once per phone |
+| pair2peer | the code carries addresses; later, random ports at the last address (birthday paradox); hubs tell everyone in their network | fingerprints in QR codes, or a number that somebody types in | WebRTC data channel | web app | an HTTPS host, once per phone |
 | KDE Connect | UDP broadcast, mDNS | verification key, compared | TLS over TCP | native apps | none |
 | LocalSend | multicast UDP, HTTP subnet scan | certificate fingerprint | HTTPS | native apps | none |
 | Briar (BQP) | the code carries Bluetooth and LAN details | key hashes in mutual QR scans | Bluetooth, Wi-Fi, Tor | native apps | none; the app can be shared offline |
 | Open Screen | mDNS, fingerprint in TXT | SPAKE2 with a short code | QUIC, TLS 1.3 | browsers and devices | none |
 | WebWormhole | signalling server | PAKE over a short code | WebRTC | web, CLI | signalling server, optional relay |
 | PairDrop | its server groups devices by public IP | 6-digit code or QR, remembered | WebRTC, TURN, WebSocket fallback | web app | signalling server, TURN |
+
+## Who else separates connecting from getting in
+
+Looked at in December 2026, for the [package](package.md). The question to each: once two devices have an encrypted line, who decides whether the app gets to use it, and how?
+
+| | what it connects | who decides, and when | finds others | without internet |
+|---|---|---|---|---|
+| **pair2peer** | browsers, and a hub | a [policy](design.md#connecting-and-getting-in) by name, one's own, or a function; at the door, with a number to make sure | code, link, memory, hubs in the network | yes |
+| [Trystero](https://github.com/dmotz/trystero) | browsers, Node | `onPeerHandshake` (0.23, March 2026): both sides exchange what they like before the app sees the other one; 10 s at most, then it's refused. Also a password, a maximum of users, roles | a room's name, through public servers (BitTorrent, Nostr, MQTT, …) or one's own | with a server of one's own there |
+| [iroh](https://docs.iroh.computer/connecting/endpoint-hooks) | programs | hooks before connecting and after the handshake: accept, or refuse with a code and a reason | keys, looked up in DNS, a DHT or the local network | in the local network |
+| [Ditto](https://docs.ditto.live/key-concepts/authentication-and-authorization) | native apps | a handler for each new connection that gets what the other one says about itself: allow or deny. The documentation warns that one that never answers blocks others | Bluetooth, the local network, Wi-Fi Aware and others, by itself | yes |
+| [Nearby Connections](https://developers.google.com/nearby/connections/android/manage-connections) | native apps, mostly Android | connect first, then both sides accept or refuse. Both show the same digits meanwhile | Bluetooth and Wi-Fi, by itself | yes |
+| [js-libp2p](https://libp2p.github.io/js-libp2p/interfaces/_libp2p_interface.ConnectionGater.html) | browsers, programs | a *connection gater* with a function for each stage of a connection: true is a no | addresses, a DHT, relays; mDNS for programs | for programs |
+| [blind-pairing](https://github.com/holepunchto/blind-pairing) (Holepunch) | programs | a member hears of each candidate that comes with an invitation, and lets it in or doesn't | a DHT | no |
+| [Home Assistant](https://www.home-assistant.io/docs/authentication/providers/) | browsers and apps to a server | *providers*: a password, a trusted network, or any command, which says yes by its exit code | its app finds the server by itself | yes |
+| [Matter](https://developer.amazon.com/en-US/docs/alexa/smarthome/best-practices-commission-matter.html) | things at home | whoever is in already opens a window of 3 to 15 minutes, with a code for this once | Bluetooth, mDNS | yes |
+
+What we've taken from them: a function as policy, asked with what the other device says about itself, a limit to how long that takes, and that the other device knows that it's waiting. Codes for every way it can go wrong, so that an app can
+have its own words (Trystero, iroh). An identity that stays, or one for this visit only.
+
+What they don't have: none of them connects two browsers on a network where there's neither the internet nor a server, and we found none that says on both devices what's in the way when it doesn't work. With most, the decision is a bare
+yes or no by whoever holds the device, whereas a number proves that the line really ends at the device in front of you.
+
+**A window of a few minutes**, as with Matter, is something for hubs with a printed code. Amazon's own advice to makers says that people often miss it. On a phone the code changes every few minutes anyway.
+
+**Phishing with codes.** In August 2026 the IETF published [RFC 10027](https://datatracker.ietf.org/doc/rfc10027/) on attacks where somebody is made to approve a stranger's device. What it recommends is what the number at the door does: be sure that both are
+in the same place, codes that are good once and not for long, few tries, and something that has to be carried from one screen to the other.
+
+### Browsers and codes
+
+- **Codes both ways.** [webrtc-serverless-pairing](https://github.com/realJanWeiss/webrtc-serverless-pairing) (MIT, a package like ours) and others such as qr-p2p and libp2p-webrtc-qr put offer and answer into QR codes. Each needs a scan in both
+  directions, and leaves who gets in to the app.
+- **By hand.** In half a dozen unrelated projects on GitHub somebody was just building pairing by code into their app: a code that works once and for five minutes, *Allow* or *Deny*, six digits to compare. Some let in anybody on the
+  network. That's whom a package is for.
+- **The nearest to our hub** is [LMdecktools](https://github.com/Lordmzn/LMdecktools/issues/11): a program on a Mac that an iPhone's browser reaches after one scan, from Safari, Chrome and the Home Screen, tried on real devices in December 2026.
+  It confirms two things that we could only try with WebKit on Linux: Safari takes a `.local` name in a code only if it looks like those that browsers make, a UUID, as ours do; and it forgets what a page has kept after a week without a visit, unless
+  it's on the Home Screen.
+
+### Inside the browser, or beside it
+
+- **[WebTransport](https://webtransport.day/browser-support/) with a certificate's hash** lets a page reach a program at an address without any certificate authority: in Chrome since 100, in Firefox since 125, and in Safari since 26.4. The
+  certificate may be 14 days old at most, so the hash has to be renewed all the time, and there's no way through a router and no way to find the address. A second way to a hub, perhaps.
+- **The [Local Peer-to-Peer API](https://wicg.github.io/local-peer-to-peer/)** would do much of what pair2peer does. The draft was last changed in October 2026, and no browser has it.
+- **Apple's** own ways (AccessorySetupKit, DeviceDiscoveryUI, Wi-Fi Aware since iOS 26) are for native apps only.
 
 ## Pairing research
 

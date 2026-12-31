@@ -6,7 +6,8 @@ const WAIT_MS = 2500;
 /** Is another tab dealing with `code` already, which a link has brought? `name`: of the app in this browser's storage (../storage.js). */
 export function openElsewhere(name, code, ms = WAIT_MS) {
   if (!globalThis.BroadcastChannel) return Promise.resolve(false);
-  const channel = channelOf(name), question = { offer: [...code] };
+  // (Everybody hears the answer, also a tab that is asking the same about itself.)
+  const channel = channelOf(name), question = { offer: [...code], from: Math.random() };
   return new Promise(resolve => {
     const done = yes => { clearTimeout(timer); channel.close(); resolve(yes); };
     const timer = setTimeout(done, ms, false);

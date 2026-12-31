@@ -2,12 +2,14 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { startMail } from '../../lab/mail/server.mjs';
+import { startRelay } from '../../lab/relay/turn.mjs';
 import { scanToText } from '../../src/codec/link.js';
 import { QRReader } from '../../src/qr/reader.js';
 import { cutOff, launchBrowser, outThere, sleep, startServer } from './helpers.mjs';
 
 let server, browser;
-before(async () => { server = await startServer(); browser = await launchBrowser(); });
+before(async () => { server = await startServer(undefined, { pages: { 'blank/': '<!DOCTYPE html><title>A page</title>' } }); browser = await launchBrowser(); });
 after(async () => { await browser?.close(); await server?.close(); });
 
 const until = (page, fn, arg = null, ms = 8000) => page.waitForFunction(fn, { polling: 50, timeout: ms }, arg);
@@ -17,8 +19,6 @@ async function device(options = () => ({}), { context = null, at = '', as = null
   const page = await (context ?? await browser.createBrowserContext()).newPage(), errors = [];
   if (as) await as(page);
   page.on('pageerror', err => errors.push(String(err)));
-  await page.setRequestInterception(true);
-  page.on('request', request => (/\/blank\/(\?|$)/.test(request.url()) ? request.respond({ contentType: 'text/html', body: '<!DOCTYPE html><title>A page</title>' }) : request.continue()));
   await page.goto(`${server.url}blank/${at}`);
   await page.evaluate(async (options, start) => {
     const { Pair2Peer } = await import('../lib/pair2peer.js');
@@ -217,12 +217,65 @@ test('package: no more than there may be, a break, and the end', async () => {
   await a.close(); await b.close();
 });
 
+test('package: over the internet: one scan, only a relay in between, and it takes both to use that. Or nobody is asked', async () => {
+  const seen = ({ port }) => ({ address: '203.0.113.7', port }), [mail, relay, google] = await Promise.all([startMail(), startRelay({ open: true, seen }), startRelay({ seen })]);
+  const far = (name, more = '') => device(named(name, `internet: true, ${more}`), { as: outThere({ mail, relay, google }, cutOff()) });
+  try {
+    const [a, b] = await Promise.all([far('Kitchen'), far('Hall')]);
+    await Promise.all([a, b].map(d => d.until(() => p.letters.length > 0)));
+    assert.deepEqual(await a.run(() => [p.online, p.anywhere]), [true, true]);
+    await scan(b, a);
+    await Promise.all([a, b].map(d => d.until(() => p.pending.length === 1 && p.pending[0].direct === false && p.pending[0].hello, null, 20000)));
+    assert.deepEqual(await a.run(() => [p.devices.length, p.connected, p.pending[0].name, p.pending[0].open, p.pending[0].send('no')]), [0, true, 'Hall', false, false], 'the app can\'t use it yet');
+    await a.run(async () => { window.say = (await import('../lib/words.js')).wordsFor({ app: 'Test' }); });
+    await a.until(() => say.way(p.pending[0])?.text, null, 20000);
+    await a.run(() => p.pending[0].useRelay());
+    await b.until(() => p.pending[0].agreed.there);
+    assert.deepEqual([await a.run(() => [p.pending[0].agreed, p.devices.length]), await b.run(() => p.devices.length)], [[{ here: true, there: false }, 0], 0]);
+    await b.run(() => p.pending[0].useRelay());
+    await Promise.all([connected(a), connected(b)]);
+    assert.deepEqual(await a.run(() => [p.devices[0].direct, p.pending.length, p.serversFor(p.devices[0]).some(s => /^turn/.test([s.urls].flat()[0]))]), [false, 0, true]);
+    // One of them doesn't want that any more. There's still a line between the two, but not for the app.
+    await b.run(() => p.devices[0].useRelay(false));
+    await a.until(() => p.devices.length === 0);
+    assert.deepEqual((await a.all('left')).map(({ name, still }) => [name, still]), [['Hall', true]]);
+    assert.equal(await a.run(() => p.connected), true);
+    await a.close(); await b.close();
+
+    // A link for somebody who is elsewhere, and an app that takes what there is.
+    const c = await far('Kitchen', 'indirect: true');
+    await c.until(() => p.letters.length > 0 && p.state === 'ready');
+    const link = await c.run(() => p.invite().link);
+    assert.match(link, /\/pair2peer\/blank\/#i[\w-]+$/);
+    const d = await device(named('Hall', 'internet: true, indirect: true'), { as: outThere({ mail, relay, google }, cutOff()), at: link.slice(link.indexOf('#')) });
+    await Promise.all([c, d].map(x => x.until(() => p.devices.length === 1, null, 30000)));
+    assert.deepEqual(await d.run(() => [p.devices[0].name, p.devices[0].direct]), ['Kitchen', false]);
+    await c.close(); await d.close();
+
+    // Nobody is there who has sent it. The panel says so, and a second tab with the same link that the first one does that already.
+    const e = await example(link.slice(link.indexOf('#')), { as: outThere({ mail, relay, google }) });
+    await e.until(() => texts('.status')[0]?.startsWith('Waiting for the other device. It connects as soon as Shared note is open there'));
+    assert.deepEqual([await e.buttons(), await e.run(() => texts('canvas').length)], [['Stop waiting'], 0]);
+    const f = await example(link.slice(link.indexOf('#')), { as: outThere({ mail, relay, google }), context: e.page.browserContext() });
+    await f.until(() => texts('.status')[0]?.startsWith('You opened this link before'));
+    assert.deepEqual(await f.buttons(), ['Use this tab as well']);
+    await f.press('Use this tab as well');
+    await f.until(() => texts('.status')[0] === 'Scan this code with the other phone' && texts('canvas').length);
+    await f.page.close();
+    await e.press('Stop waiting');
+    await e.until(() => texts('.status')[0] === 'Scan this code with the other phone' && texts('canvas').length);
+    await e.close();
+  } finally {
+    relay.close(); google.close(); await mail.close();
+  }
+});
+
 // ---------- the example, with the panel ----------
 
 let reader;
 /** The example page, and what is in its panel. `root` is where that is. */
-async function example(at = '', { as = null } = {}) {
-  const page = await (await browser.createBrowserContext()).newPage(), errors = [];
+async function example(at = '', { as = null, context = null } = {}) {
+  const page = await (context ?? await browser.createBrowserContext()).newPage(), errors = [];
   if (as) await as(page);
   page.on('pageerror', err => errors.push(String(err)));
   await page.setViewport({ width: 390, height: 844 });

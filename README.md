@@ -2,9 +2,24 @@
 
 Connect two devices by letting one's camera see the other's screen, or with a link. They end up with a
 direct, encrypted WebRTC connection: no accounts, no certificate authorities, and on the same Wi-Fi no servers and no
-internet beyond loading the app once.
+internet beyond loading the page once.
 
-**Try it:** open <https://alexandrosm.github.io/pair2peer/> on a phone, with another one at hand or far away.
+- **[For your own app](docs/package.md)**: a file to put next to your page. It finds the other device, decides who gets in, and gives you the line between the two.
+- **[The demo](https://alexandrosm.github.io/pair2peer/)** shows what such a line is good for. It runs on the same file.
+
+```js
+const p = new Pair2Peer({ app: 'Chess', policy: 'careful' });
+mountPanel(p, document.querySelector('#connect'));      // the code, the camera, and all that people have to be told
+p.on('device', device => device.send({ hello: 'there' }));
+p.on('message', ({ device, data }) => console.log(device.name, 'says', data));
+p.start();
+```
+
+That's all it takes. Here is [a whole app](https://alexandrosm.github.io/pair2peer/example/) with it, a note that is the same on all devices, in [20 lines](example/index.html).
+
+## The demo
+
+Open <https://alexandrosm.github.io/pair2peer/> on a phone, with another one at hand or far away.
 
 1. Point the second phone's normal camera at the code and open the link. With the app open on both,
    point either one at the other's code.
@@ -30,14 +45,12 @@ seconds after scanning just one, let the first phone scan the second one's scree
 
 ## Why
 
-> pair2peer lets any two devices that can reach each other on a local network pair in person and
-> keep a trusted, encrypted channel for ongoing exchange of verifiable data, using only what they
-> already have. No external servers, accounts or certificate authorities, and no internet beyond
-> loading the code once before first pairing.
+> pair2peer lets any two devices that can reach each other on a local network connect in person, and from then on find each other by
+> themselves. Each of them decides who gets in. They use only what they already have: no external servers, accounts or certificate
+> authorities, and no internet beyond loading the page once.
 
-It is the first building block of a household setup where a local hub serves apps and data to the
-family's phones and keeps working through internet outages. [docs/design.md](docs/design.md)
-describes that direction, the constraints behind it, and the honest asterisks on the sentence above.
+Everybody who wants two devices to work together has to solve this first, and mostly does it with a server, an account or a bare *Allow*. pair2peer is that part, and
+nothing else: what the devices do then is up to the app. [docs/design.md](docs/design.md) has the constraints behind it, and the honest asterisks on the sentences above.
 Being **usable by a novice** is a hard requirement: no flags, certificates or apps to install.
 
 ## What works today
@@ -61,7 +74,8 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
   devices takes part.
 - A code is also a link: the second phone needs no app open and no camera permission.
 - Connecting is one thing, and who gets in is another ([design](docs/design.md#connecting-and-getting-in)). With *Settings → Check new devices*
-  on, whoever has your code connects as always, but has to show a number that you type in before anything else happens.
+  on, whoever has your code connects as always, but has to show a number that you type in before anything else happens. An app of your own can choose among five
+  policies, make one, or decide by itself.
 - Up to eight devices. One scan links a newcomer to everyone, any of them can add the next, and it goes on when the first
   one leaves. A [hub](lab/super-hub/README.md) on a computer has one code that always works, wherever the router puts it.
 - The app finds hubs on its network by itself, without any code. Who gets into one is up to its policy: a household, a party, an exhibit and more.
@@ -122,11 +136,17 @@ rules and its history.
 
 ```
 src/
-  main.js              wires the page to everything below
+  pair2peer.js         the package: holds everything together that it takes to connect, and knows nothing of any screen
   codec/               what the codes say, in two formats (compact.js: the one on screen), links, text form for copy/paste
-  pairing/             the code-and-reply session, meeting again, remembered devices, check code
+  pairing/             the code-and-reply session, meeting again, hubs, remembered devices, check code
+  net/                 data channel messages, letters, the relay, finding out why a connection fails
+  access/              who gets in, and as what, however they've got connected
+  group/               groups: links between everyone, which way they go, and who can do what
   qr/                  QR rendering (lean-qr) and camera scanning (ZXing-C++, as WebAssembly)
-  net/                 data channel messages, letters, the relay, finding out why a connection fails and what to say about it
+  words.js, panel.js   what to tell people, and a screen for apps that don't want to make one
+  types/               the package's types
+
+  main.js              the demo: its screen, and everything from here on
   parts/               lending a phone's camera and the like: what there is, asking, sound and picture
   apps/                the screens: devices, what to do with them, and the apps (index.js lists them)
   rooms/               whom an app is open with: one device, some or everyone
@@ -142,15 +162,14 @@ test/unit/             Node tests: codec (with golden vectors from 3.0), QR, pai
 test/e2e/              two browser contexts pairing in headless Chrome
 test/stress/           randomized pairing rounds (npm run test:stress), and impatient fingers (npm run test:fingers)
 lab/v3-codec/          browser experiments behind the codec's design
-src/access/            who gets in, and as what, however they've got connected
-src/group/             groups: links between everyone, and who can do what
+example/               a small app that uses the package
 lab/super-hub/         a hub on a computer: a permanent code, found by itself, with a policy for who gets in
 lab/knock/             replying through the ports of connectivity checks
 lab/network/           two phones on simulated networks: guest Wi-Fi, mobile data, Android's permission, a relay
 lab/relay/             a small TURN server, for tests and to try the relay at home
 lab/mail/              a stand-in for the servers that pass letters on, and a look at the real ones
 lab/rediscovery/       another way to find a hub again, by searching its network: stand-in hub, search, phone page
-docs/                  protocol, design, roadmap, prior art
+docs/                  the package's guide, protocol, design, roadmap, prior art
 ```
 
 ## Development
@@ -161,7 +180,8 @@ Requires Node 22 and, for the browser tests, Google Chrome or Chromium.
 npm install
 npm run dev          # http://localhost:8000/ with on-the-fly bundling, no service worker
 npm test             # unit tests, then build + end-to-end tests in headless Chrome
-npm run build        # dist/: hashed bundle, static files, precaching service worker
+npm run build        # dist/: hashed bundle, static files, precaching service worker, and the package in dist/lib/
+npm run build:lib    # lib/: only the package
 npm run test:stress  # randomized pairing rounds: scan lag, reloads mid-pairing (not in CI)
 npm run test:fingers # three phones, tapped at random: whatever happens, nothing is left on (not in CI)
 ```
@@ -214,10 +234,12 @@ runs a stand-in hub for phone tests (see [its README](lab/rediscovery/README.md)
 
 ## Documentation
 
+- [Package](docs/package.md): how to use it in your own app
 - [Protocol](docs/protocol.md): the pairing flow, the QR code format, messages, security properties
-- [Design](docs/design.md): the mission, constraints, hub architecture and fallback ladder
-- [Roadmap](docs/roadmap.md): what comes next and what "done" means for it
-- [Prior art](docs/prior-art.md): serverless-webrtc, QWBP, libp2p WebRTC Direct, Matter
+- [Design](docs/design.md): the mission, the constraints, connecting and getting in, and how the parts fit together
+- [Roadmap](docs/roadmap.md): what there is, and what comes next
+- [Prior art](docs/prior-art.md): who else does something like it, and what we learned from them
+- [Ideas](docs/ideas.md): what could be built on top. Not part of this
 - [Codec lab](lab/v3-codec/README.md): measurements and browser-behaviour experiments
 - [Super-hub lab](lab/super-hub/README.md): a computer as a member that is always there, and who gets into it
 - [Knock lab](lab/knock/README.md): replying without a second scan

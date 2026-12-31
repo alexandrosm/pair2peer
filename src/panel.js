@@ -24,14 +24,14 @@ p, h3, ul { margin: 0; }
 h3 { font-size: 1.1em; }
 .status { min-height: 2.6em; line-height: 1.3; text-wrap: balance; }
 .status[data-tone=turn] { font-weight: 600; }
-.status[data-tone=warn], .status[data-tone=error], .wrong { color: light-dark(#a33b00, #ffb185); }
-.box { width: 100%; box-sizing: border-box; display: grid; gap: 10px; justify-items: center; padding: 16px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 12px; }
+.status[data-tone=warn], .status[data-tone=error], .wrong { color: #c2540a; color: light-dark(#a33b00, #ffb185); }
+.box { width: 100%; box-sizing: border-box; display: grid; gap: 10px; justify-items: center; padding: 16px; border: 1px solid #8887; border-radius: 12px; }
 .row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
 .who { width: 100%; display: grid; gap: 8px; }
 .who div { display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; }
 .number { font-size: 2.6em; font-weight: 700; letter-spacing: .15em; margin-right: -.15em; font-variant-numeric: tabular-nums; }
 ul { text-align: left; padding-left: 1.2em; display: grid; gap: 6px; }
-button, input { font: inherit; min-height: 44px; border-radius: 10px; padding: 0 16px; box-sizing: border-box; border: 1px solid color-mix(in srgb, currentColor 40%, transparent); background: transparent; color: inherit; }
+button, input { font: inherit; min-height: 44px; border-radius: 10px; padding: 0 16px; box-sizing: border-box; border: 1px solid #888c; background: transparent; color: inherit; }
 button { cursor: pointer; }
 button.main { background: var(--p2p-accent, #1558d6); color: var(--p2p-on-accent, #fff); border-color: transparent; }
 button:focus-visible, input:focus-visible { outline: 3px solid var(--p2p-accent, #1558d6); outline-offset: 2px; }
@@ -54,6 +54,7 @@ export function mountPanel(p, where, { link = true } = {}) {
   root.replaceChildren(el('style', { textContent: STYLE }), el('section', {}, boxes, who, canvas, status, video, acts));
   const camera = canScan ? new Scanner(video, { onCode: bytes => p.scan(bytes) }) : null;
 
+  let elsewhere = false;                     // another tab is dealing with the link that has opened this one
   let open = true;                           // with somebody here, the code is out of the way until they want it
   let news = null, timer = null;             // what has just happened, for as long as it's worth showing
   function show({ text, tone, ms = NEWS_MS }) {
@@ -166,7 +167,7 @@ export function mountPanel(p, where, { link = true } = {}) {
 
     // Whatever these are about comes first.
     const free = !all.length, wanted = free && !['full', 'off', 'waiting', 'alone'].includes(state), code = wanted && open;
-    const { text, tone } = news ?? (connected && !open ? { text: '', tone: 'info' } : say.state(p, { camera: canScan, facing: !!camera?.running && camera.front }));
+    const { text, tone } = news ?? (elsewhere ? { text: 'You opened this link before, and it goes on in that tab. You can close this one.', tone: 'info' } : connected && !open ? { text: '', tone: 'info' } : say.state(p, { camera: canScan, facing: !!camera?.running && camera.front }));
     if (status.textContent !== text) status.textContent = text;
     status.dataset.tone = tone;
     status.hidden = !free || !text;
@@ -174,7 +175,9 @@ export function mountPanel(p, where, { link = true } = {}) {
     p.onScreen = code;
     if (!code && !video.hidden) scan(false);
     people(devices);
-    choices(wanted && !open ? [['Add another device', () => { open = true; draw(); }]] : code ? [
+    choices(elsewhere ? [['Use this tab as well', () => { elsewhere = false; p.resume(); }]]
+      : ['waiting', 'alone'].includes(state) ? [['Stop waiting', () => p.renew()]]
+      : wanted && !open ? [['Add another device', () => { open = true; draw(); }]] : code ? [
       camera && [video.hidden ? 'Scan a code' : 'Stop the camera', () => scan(video.hidden), video.hidden ? 'main' : ''],
       link && p.online && ['Send a link', send],
       parted.length > 0 && !p.connected && [`Reconnect to ${parted.at(-1)}`, () => p.reconnect()],
@@ -197,6 +200,10 @@ export function mountPanel(p, where, { link = true } = {}) {
   on('device', ({ name }) => {
     open = false;
     show({ text: `The ${name} is connected.` });
+  });
+  on('elsewhere', () => {
+    elsewhere = true;
+    draw();
   });
   on('change', draw);
   if (p.code) drawCode(canvas, p.code);

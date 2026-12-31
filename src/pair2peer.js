@@ -936,7 +936,7 @@ export class Pair2Peer extends Emitter {
     const { type, app = 'pair2peer', version, device, keeps, kind, can, code, relay, asks, door, rolls, place, as, ...about } = hello;
     // Only a device whose own code we used can be a hub: anyone can say they are one.
     const hub = kind === 'hub' && link.byCode;
-    if (!hub && app !== this.#o.app) return this.#part(link, { kind: 'other-app', app: cleanName(app), name: cleanName(device) });
+    if (!hub && app !== this.#o.app) return this.#part(link, link.via ? null : { kind: 'other-app', app: cleanName(app), name: cleanName(device) });     // at a hub that's nobody's fault
     if (typeof device === 'string') link.name = cleanName(device);
     Object.assign(link, {
       version: String(version || 'unknown').slice(0, 40), hub, can: believe(can, hub), code: hub ? codeOf(code, link.id) : null,
@@ -1053,10 +1053,10 @@ export class Pair2Peer extends Emitter {
     this.#tell();
   }
 
-  /** One of the two doesn't want this. `news`: why. */
+  /** One of the two doesn't want this. `news`: what to say about it. */
   #part(link, news) {
     if (!this.links.includes(link)) return;
-    this.emit('news', news);
+    if (news) this.emit('news', news);
     if (this.links.length > 1) return this.#group.drop(link);
     this.#endGroup();
     if (!this.#paused) this.#begin();

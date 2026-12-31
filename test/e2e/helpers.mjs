@@ -17,11 +17,14 @@ const TYPES = {
   '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.map': 'application/json', '.txt': 'text/plain',
 };
 
-export async function startServer(dir = DIST) {
+/** `pages`: others that it has, by their path, as HTML. */
+export async function startServer(dir = DIST, { pages = {} } = {}) {
   if (!fs.existsSync(path.join(dir, 'index.html'))) throw new Error(`${dir} has no index.html; run npm run build first`);
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (!url.pathname.startsWith(BASE_PATH)) { res.writeHead(404).end(); return; }
+    const page = pages[url.pathname.slice(BASE_PATH.length)];
+    if (page) return void res.writeHead(200, { 'Content-Type': TYPES['.html'] }).end(page);
     let file = path.join(dir, decodeURIComponent(url.pathname.slice(BASE_PATH.length)) || 'index.html');
     if (!file.startsWith(dir)) { res.writeHead(403).end(); return; }
     if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
