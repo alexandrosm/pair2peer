@@ -1,13 +1,14 @@
 // A device that we're connected to, but only through a relay: what's in the way of a private connection, what to do about that on
 // which of the two, and a way to use it all the same. As long as somebody does, there's a red margin and a bar at the top.
-// What is behind it: ../group/ways.js finds out, and ../group/gate.js keeps the app from using it before.
+// What is behind it: ../group/ways.js finds out, and ../access/gate.js keeps the app from using it before.
 
 import { wayInWords } from '../net/advice.js';
 import { askForLocalNetwork, describeDevice } from '../net/trouble.js';
-import { Gate } from '../group/gate.js';
+import { Gate } from '../access/gate.js';
 import { whyNot } from '../group/ways.js';
 import { listed } from '../rooms/rooms.js';
 import { button, el } from './dom.js';
+import { doorOf } from './door.js';
 
 const TOO_SOON_MS = 1000;        // the button for it may come up right under a finger that was after something else
 const LOOKING_MS = 15000;        // no try takes longer
@@ -24,7 +25,7 @@ const lost = link => link.session?.phase === 'interrupted';
 const late = ({ way }) => Math.max(0, way.began + LATE_MS - performance.now());
 
 /** The same for one that the app can't use yet. */
-export const gateOf = link => (lost(link) ? 'Reconnecting…' : Gate.waits(link) ? 'Waiting for someone to agree there' : link.gate?.theirs ? 'Someone there wants to go on without a private connection'
+export const gateOf = link => (lost(link) ? 'Reconnecting…' : Gate.atDoor(link) ? doorOf(link) : Gate.waits(link) ? 'Waiting for someone to agree there' : link.gate?.theirs ? 'Someone there wants to go on without a private connection'
   : why(link)?.text ?? (link.way?.ours && !link.way.ours.early ? 'No private connection yet' : 'Looking for a private connection…'));
 
 // Both of them, the direct way with what's in the way, and the way around by a relay.
@@ -43,7 +44,7 @@ function saw(name, { ours, outside = [], seen, permission, kept, device, via }) 
 }
 
 /**
- * All about the connection to one device. `ways`, `gate`: see ../group. `onReport()`: somebody wants to know everything. `onDisconnect()`:
+ * All about the connection to one device. `ways`: see ../group. `gate`: see ../access. `onReport()`: somebody wants to know everything. `onDisconnect()`:
  * they've had enough of it. Returns { node, draw() }. Draw it whenever something about `link` has changed.
  */
 export function gateView({ link, ways, gate, onReport, onDisconnect }) {
@@ -111,7 +112,7 @@ export function gateView({ link, ways, gate, onReport, onDisconnect }) {
   }
   draw();
   if (link.way) setTimeout(draw, late(link) + 100);
-  return { link, node, draw };
+  return { link, node, draw, kind: 'gate' };
 }
 
 /**

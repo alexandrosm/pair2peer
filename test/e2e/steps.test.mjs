@@ -20,7 +20,7 @@ const accept = (dev, code) => dev.page.evaluate(c => pair2peer.accept(c), code);
 const connected = (dev, timeout = 5000) => dev.page.waitForFunction(() => pair2peer.connected, { timeout });
 const link = dev => dev.page.evaluate(() => { const u = new URL(pair2peer.link); return u.hash; });
 const cameraOn = dev => dev.page.$eval('#camera', v => v.srcObject !== null);
-const open = (query = '', opts) => openApp(browser, server.url + query, { bothScan: true, ...opts });
+const open = (query = '', opts) => openApp(browser, server.url + query, { twoScans: true, ...opts });
 const close = (...devs) => Promise.all(devs.map(d => d.context.close()));
 
 async function reload(dev) {
@@ -100,7 +100,7 @@ test('a link with a code that no longer works ends in a normal pairing', async (
 
 test('over plain http the second phone still pairs, with two scans too, and is not remembered', async () => {
   const a = await open();
-  const b = await openApp(browser, server.url.replace('localhost', 'phone.test') + await link(a), { bothScan: true });
+  const b = await openApp(browser, server.url.replace('localhost', 'phone.test') + await link(a), { twoScans: true });
   assert.equal(await b.page.evaluate(() => isSecureContext), false);
   await accept(a, (await state(b)).code);
   await Promise.all([connected(a), connected(b)]);

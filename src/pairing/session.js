@@ -11,6 +11,9 @@
 // fingerprint doesn't, so we can write the reply of a device we know ourselves: when something
 // connects to our offer, try the ones we remember. The right one connects, and DTLS proves who it is.
 //
+// All this is about how two devices connect. Whether the other one is welcome is decided elsewhere (../access/policy.js), once we're connected
+// and know who it is; `shown` says what it has shown for that.
+//
 // One scan is usually enough for strangers too (unless the `knock` option is off): whoever scans also sends its reply in
 // the ports it connects from (knock.js), and whoever is shown a code listens for that. It is the same
 // reply, so if it doesn't get through, scanning it still works.
@@ -42,6 +45,8 @@ import { codeToText } from '../codec/text.js';
 import { Guest, Host } from './afar.js';
 import { compareBytes, isThis, sameBytes } from './bytes.js';
 import { isInvitation } from './invitations.js';
+import { findNearby } from './nearby.js';
+import { isCard } from './nameplate.js';
 import { HUB_UFRAG, whisper } from './whisper.js';
 import { answersEarly, askWhereWeAre, letIn, once } from '../net/relay.js';
 import { diagnose, lookAround, traffic } from '../net/trouble.js';
@@ -75,6 +80,7 @@ const REPLY_FOR_MS = 180000;     // how long to keep a reply on screen for the o
 const FAR_FOR_MS = 20 * 60000;   // the same, if it may have to be sent to someone
 const CALL_ON_MS = 2000;         // how often to call at a relay until it lets us in. Firefox gives up after 5 s without news
 const LOOK_MS = 1000;            // how often to note what goes over a connection, for when it fails
+const WHERE_MS = 400;            // when to ask where a hub is, if it doesn't answer where its code says. It takes a tenth of a second there
 const RIVAL_MS = 350;            // two connections formed: how long to wait for the preferred one
 // How to call devices we know. If the other one comes later, it calls us. So once is enough, and twice
 // is for a bad network. But a browser that can't be called itself has to try until the other one is there.
@@ -282,6 +288,8 @@ export class PairingSession extends EventTarget {
     const { sdp } = (this.#link ?? this.#offer)?.pc.localDescription ?? {};
     return sdp ? [...new Set(parseSDP(sdp).cands.filter(c => isHome(c) && isV4(c)).map(c => c.addr))] : [];
   }
+  /** Does the browser see a network that this device is on? Null until there's a code to show, as it takes a moment to find out. */
+  get onNetwork() { const { code, pc } = this.#reply ?? this.#offer ?? {}; return code ? /^a=candidate:/m.test(pc.localDescription.sdp) : null; }
   /** How it stands with the connection we are trying to make: { ours, theirs, seen }, addresses at home and traffic() so far, or null. */
   get attempt() {
     const connection = this.#reply ?? (this.#offer?.reply && this.#offer);
@@ -289,6 +297,12 @@ export class PairingSession extends EventTarget {
   }
   /** Did we connect without a scan? */
   get met() { return !!this.#link?.met; }
+  /**
+   * What the other one has shown apart from its key, for whoever decides about it (../access/policy.js). `code`: it has read ours, or it has a link
+   * from here. `read`: we've read its. If neither is so, we've met as two that know each other. `found`: we've only read what it says in the network
+   * (nameplate.js), and there anybody could say that.
+   */
+  get shown() { const { role, read, found } = this.#link ?? {}; return { code: role === 'offerer' && !this.met, read: !!read && !this.met, found: !!found }; }
   /** Once connected, what to tell the other one: where it can call us, as { at, ports }; without ports if we can only call; null if neither. */
   get place() { return this.#place; }
   /** Can we and a device we know find each other here without a scan? One of us has to be one that can be called. */
@@ -440,6 +454,7 @@ export class PairingSession extends EventTarget {
     this.#stopTimers(connection);
     this.#stopListening(connection);
     connection.guest?.close();
+    connection.search?.abort();
     if (!connection.pc) return;
     connection.pc.close();
     connection.drop?.();
@@ -454,7 +469,7 @@ export class PairingSession extends EventTarget {
   }
 
   #stopTimers(connection) {
-    for (const timer of ['timer', 'stallTimer', 'giveUpTimer', 'busyTimer', 'lookTimer', 'callTimer', 'afarTimer', 'oldTimer']) clearTimeout(connection[timer]);
+    for (const timer of ['timer', 'stallTimer', 'giveUpTimer', 'busyTimer', 'lookTimer', 'callTimer', 'afarTimer', 'oldTimer', 'whereTimer']) clearTimeout(connection[timer]);
   }
 
   #noteFingerprint(pc) {
@@ -735,7 +750,10 @@ export class PairingSession extends EventTarget {
       if (opensLate() && !parseSDP(pc.localDescription.sdp).cands.length) await until(waitForGathering(pc, LATE_MS));
       const answer = parseSDP(pc.localDescription.sdp);
       if (wait && !answer.cands.some(c => isHome(c) && isV4(c))) call();
-      if (reply.hub) whisper(info, pc.localDescription.sdp).catch(err => console.warn('Whispering failed:', err));   // it names our ports
+      if (reply.hub) {
+        whisper(info, pc.localDescription.sdp).catch(err => console.warn('Whispering failed:', err));   // it names our ports
+        reply.whereTimer = setTimeout(() => this.#askWhere(reply).catch(err => console.warn('Could not ask where the hub is:', err)), WHERE_MS);
+      }
       if (this.#link) return { result: 'answered' };   // a device that knows us was that quick
       if (this.#closed || reply !== this.#reply) return { result: 'ignored' };
       const sha1 = info.compact && !derived ? this.#sha1 : null;      // they know us by what our own code says, and that's what it is
@@ -755,6 +773,19 @@ export class PairingSession extends EventTarget {
     if (old) reply.oldTimer = setTimeout(() => this.#isOld(reply), guest ? OLD_AFTER_LETTERS_MS : OLD_AFTER_MS);
     else if (!knocks && opensLate()) setTimeout(() => { if (reply === this.#reply && !this.#link) this.#emit('silence', { code: bytes }); }, NOTE_AFTER_MS);
     return { result: 'answered' };
+  }
+
+  // The code of a hub is good for years, but the address in it only until the router gives the hub another one. The hub itself knows where it is
+  // now, and tells everyone who asks (nameplate.js).
+  async #askWhere(reply) {
+    if (reply !== this.#reply || iceUp(reply.pc)) return;
+    reply.search = new AbortController();
+    const [hub] = await findNearby({ known: [reply.info.fp], only: true, gathered: waitForGathering, signal: reply.search.signal });
+    const { cands } = hub?.info ?? {}, was = reply.info.cands;
+    if (!cands || reply !== this.#reply || this.#link || iceUp(reply.pc) || cands.every(c => was.some(o => o.addr === c.addr && o.port === c.port))) return;
+    console.log('The hub is somewhere else now');
+    for (const c of cands) reply.pc.addIceCandidate({ candidate: candidateLine(c, was.length), sdpMid: '0' }).catch(() => {});
+    await whisper({ ...reply.info, cands }, reply.pc.localDescription.sdp);
   }
 
   // We've answered a code that isn't on anyone's screen any more, by the look of it. If nobody reacts to our knocks, there's no use in having
@@ -1200,9 +1231,9 @@ export class PairingSession extends EventTarget {
 
   #connected(connection, channel, who, early) {
     const role = connection.role ?? (connection === this.#offer ? 'offerer' : 'answerer');
-    const others = [this.#offer, this.#reply].filter(c => c !== connection);
+    const others = [this.#offer, this.#reply].filter(c => c !== connection), theirs = connection.reply;
     this.#stopTimers(connection);
-    this.#link = { pc: connection.pc, channel, role, fp: who.fp, sha1: who.sha1 ?? null, met: !!connection.met };
+    this.#link = { pc: connection.pc, channel, role, fp: who.fp, sha1: who.sha1 ?? null, met: !!connection.met, read: role === 'answerer' || !!(theirs?.scanned && !theirs.mailed), found: !!connection.hub && isCard(connection.info) };
     this.#offer = this.#reply = this.#held = null;
     this.#notePlace(connection.pc);
     const knocker = this.#knocker;

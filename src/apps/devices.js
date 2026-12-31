@@ -11,7 +11,7 @@ const looks = link => (link.hub ? 'hub' : wordFor(link.name));
 
 /**
  * `list`: the element for it. `rooms`: see ../rooms/rooms.js. `open(room)`: someone wants that one. `shut()`: devices that can't be used yet,
- * for want of a private connection (gate.js), and `look(link)`: someone wants to know why.
+ * because someone has to let them in (door.js) or for want of a private connection (gate.js), and `look(link)`: someone wants to know why.
  */
 export function mountDevices({ list, rooms, open, shut = () => [], look = () => {} }) {
   let picking = null;            // ids of the devices picked so far, while someone does

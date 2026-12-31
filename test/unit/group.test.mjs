@@ -277,3 +277,22 @@ test('a device with an older version replaces the link instead, and that works t
   await tick(30);
   assert.deepEqual(heard.map(h => h.length), [1, 1]);
 });
+
+test('group: nobody hears of someone who is still at the door, nor they of anybody', async () => {
+  const [a, b, c] = [1, 2, 3].map(n => member(n));
+  const { la: aToB } = wire(a, b);
+  await tick();
+  a.addEventListener('join', ({ detail: { link } }) => a.setApart(link, true), { once: true });
+  const { la: aToC, ca } = wire(a, c);
+  await tick(30);
+  assert.deepEqual([aToB.apart, aToC.apart], [false, true]);
+  assert.deepEqual([b.links[0].members, ca.sent.filter(m => m.type === 'members'), c.links[0].members], [[], [], []]);
+  assert.deepEqual([b.size, c.size], [1, 1]);
+  // It can't get to the others through us, either.
+  c.send({ type: 'signal', to: b.id, from: c.id, id: 'x', code: codeToText(code(3, 'offer')) });
+  await tick(20);
+  assert.deepEqual([b.size, c.size], [1, 1]);
+  a.setApart(aToC, false);
+  await tick(60);
+  assert.deepEqual([a, b, c].map(g => g.size), [2, 2, 2], 'and once it is in, everyone is linked');
+});

@@ -75,7 +75,7 @@ export async function launchBrowser(extra = [], { keepIn = true, names = [], exe
 
 // Opens the app in a fresh browser context (separate storage, like a second device). Records
 // every request the page makes and every console error.
-export async function openApp(browser, url, { context: existing = null, as = null, bothScan = false, viewport = { width: 390, height: 844, deviceScaleFactor: 2 } } = {}) {
+export async function openApp(browser, url, { context: existing = null, as = null, twoScans = false, viewport = { width: 390, height: 844, deviceScaleFactor: 2 } } = {}) {
   const context = existing ?? await browser.createBrowserContext();
   const page = await context.newPage();
   // Look every 50 ms, and not when the browser draws: it hardly does that for a page that nobody looks at.
@@ -83,8 +83,8 @@ export async function openApp(browser, url, { context: existing = null, as = nul
   page.waitForFunction = (fn, options = {}, ...args) => wait(fn, { polling: 50, ...options }, ...args);
   await page.setViewport(viewport);
   if (as) await as(page);
-  // The setting for two scans, unless the page has changed it since.
-  if (bothScan) await page.evaluateOnNewDocument(() => { try { localStorage['pair2peer.settings'] ??= '{"bothScan":true}'; } catch { /* about:blank */ } });
+  // As in a browser where one scan isn't enough.
+  if (twoScans) await page.evaluateOnNewDocument(() => { try { localStorage['pair2peer.settings'] ??= '{"quick":false}'; } catch { /* about:blank */ } });
   const requests = [];
   const errors = [];
   page.on('request', r => requests.push(r.url()));

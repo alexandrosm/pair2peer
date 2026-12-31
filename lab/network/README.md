@@ -28,6 +28,18 @@ And in 3.14.0, after a report from a phone with mobile data on that reached nobo
 | Android keeps Chrome off the network, on one phone or both | blames the Wi-Fi after 20 s | asks before anyone scans |
 | the Wi-Fi has no internet, so Android sends everything over mobile data | blames the Wi-Fi after 20 s | says to turn mobile data off after 10 s |
 
+**Hotspots.** Android has browsers see only networks that lead to the internet. The one that a phone shares itself isn't one of them, so on that phone the
+browser goes by mobile data. Imitated with an interface that Chrome ignores, December 2026:
+
+| the phone that shares its hotspot | mobile data on | off |
+|---|---|---|
+| shows the code | one scan, 0.6 s | never. The app says that the browser sees no network |
+| scans | one scan, 0.7 s | never, likewise |
+| shows the code, and the other one opens it as a link | by itself, 0.6 s | |
+| opens the link | two scans | |
+
+Offline Protocol has seen the same on a real phone: a Samsung with Android 16 and Chrome 154, which couldn't be reached at its own hotspot.
+
 Android 17's block is imitated with a firewall, which refuses packets the way it does. The browser counts
 exactly the same as on a Wi-Fi that keeps phones apart: 241 checks sent, none answered, none heard. But it
 also refuses to connect, at once, and that's how the app tells. In the scenarios called "Android 17 asks", someone taps

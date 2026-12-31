@@ -141,13 +141,18 @@ h3 { font-size: 1rem; margin: 10px 0 0; }
   .their-half { min-height: 7rem; }
 }
 
+/* Hubs that this phone has found on its network. */
+#nearby { padding: 12px 16px; }
+.pair:has(#nearby:not([hidden])) .their-half { flex-basis: 6.5rem; min-height: 6.5rem; }
+@media (orientation: landscape) and (max-height: 560px) { .pair:has(#nearby:not([hidden])) { grid-template-rows: auto auto 1fr auto; } }
+
 /* Others are connected: they come first. Then what has just happened to them, or what the code below it is for. */
 .devices { padding: 4px 16px 16px; background: var(--bg); }
 .pair[data-connected] :is(.your-half, .their-half, .cant-scan) { order: 1; }
 .pair[data-connected] .your-half { padding: 10px 0; }
 .pair[data-connected] .qr-card { width: min(100%, 38dvh); margin: 0 auto; }
 /* Until there's a code for the next one: it worked. */
-.pair[data-connected] .qr-card[data-state="empty"] { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b7f4f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='m8.5 12.3 2.4 2.4 4.6-5'/%3E%3C/svg%3E") center / 42% no-repeat; }
+.pair[data-connected]:not([data-door]) .qr-card[data-state="empty"] { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b7f4f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='m8.5 12.3 2.4 2.4 4.6-5'/%3E%3C/svg%3E") center / 42% no-repeat; }
 .pair[data-connected]:has(#camera-off:not([hidden])) .their-half { flex-basis: auto; min-height: 0; display: grid; }
 .pair[data-connected] .camera-off { position: static; padding: 14px 28px; }
 .pair[data-connected][data-no-code] :is(.your-half, .their-half, .cant-scan) { display: none; }
@@ -157,6 +162,8 @@ h3 { font-size: 1rem; margin: 10px 0 0; }
   .pair[data-connected] .your-half { grid-area: 1 / 1 / 5 / 2; }
   .pair[data-connected] .qr-card { width: calc(100dvh - 76px); }
   .pair[data-connected][data-no-code] { grid-template-columns: 1fr; }
+  .pair[data-connected]:has(#nearby:not([hidden])) { grid-template-rows: auto auto auto 1fr auto; }
+  .pair[data-connected]:has(#nearby:not([hidden])) .your-half { grid-row-end: 6; }
 }
 
 .icon-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: none; color: inherit; }
@@ -220,6 +227,7 @@ input:not([type]), input[type="text"] {
 .view > .status[data-tone="info"] { background: var(--panel); color: var(--text); }
 .view > .status[data-tone="ok"] { background: #0b7f4f; color: #fff; }
 .view > .status[data-tone="error"] { background: #c62f2f; color: #fff; }
+#report-status { min-height: 4.125rem; display: grid; align-content: center; }   /* two lines, or the buttons below would move */
 
 /* --- sheets: everything you don't need for pairing --- */
 
@@ -266,7 +274,7 @@ input:not([type]), input[type="text"] {
 .screen, .screen-body, .room, .chat { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .screen-body > * { flex: 1; }
 .screen-head { display: flex; align-items: center; gap: 2px; margin-left: -10px; }
-#screen-title, #lend-title, #ringing-title { outline: none; }
+#screen-title, #lend-title, #ringing-title, #door-title { outline: none; }
 #screen-back { position: relative; flex: none; }
 #screen-back[data-unread]::after { content: ""; position: absolute; top: 8px; right: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--amber); }
 .screen { padding-top: max(8px, env(safe-area-inset-top)); }
@@ -526,6 +534,13 @@ video.mirrored { transform: scaleX(-1); }
 .sheet.lend > .fine { margin: -6px 0 0; }
 .sheet.lend > .toggle + .fine { margin-top: 0; }
 .sheet.lend > #lend-yes { margin-top: 18px; }
+
+/* Someone waits to be let in: the number on their screen, and where it goes on ours. */
+.number { margin: 6px 0; font-size: clamp(3.2rem, 20vw, 5rem); line-height: 1.1; font-weight: 800; letter-spacing: .18em; text-indent: .18em; text-align: center; font-variant-numeric: tabular-nums; }
+.door #door-number { width: 100%; padding: 8px; font-size: 2.6rem; font-weight: 800; letter-spacing: .3em; text-indent: .3em; text-align: center; font-variant-numeric: tabular-nums; }
+.door > #door-no { margin-top: 14px; }
+.gate.door { flex: 1; }
+.gate.door .gate-news { margin: auto 0; text-align: center; }
 
 /* Words or a picture that the other phone puts on this one. */
 .cover { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; background: #fff; color: var(--ink); overflow: hidden; }

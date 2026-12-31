@@ -190,14 +190,15 @@ test('someone who has the link can\'t pass for the one who sent it', async () =>
   await close(a, b, m);
 });
 
-test('with “Both phones must scan” on, a scan doesn\'t get anyone in by mail, but a link does', async () => {
-  const a = await open('Pixel 9', { settings: { bothScan: true } }), b = await open('moto g84 5G');
+test('someone far away connects by mail as well, and still has to show a number where new devices are checked', async () => {
+  const a = await open('Pixel 9', { settings: { policy: 'careful' } }), b = await open('moto g84 5G');
   await Promise.all([reachable(b), sleep(1000)]);
-  await accept(b, await code(a));
-  await sleep(4000);
-  assert.equal(await b.page.evaluate(() => pair2peer.connected), false);
-  assert.match(await status(b), /^Got it\. Now let their camera see this code|^Almost there/);
   await b.page.goto(await link(a), { waitUntil: 'load' });
+  await until(b, () => document.querySelector('#door-shown')?.textContent.length === 4, null, 30000);
+  assert.deepEqual(await Promise.all([a, b].map(d => d.page.evaluate(() => pair2peer.members.map(m => m.open)))), [[false], [false]]);
+  const number = await b.page.$eval('#door-shown', el => el.textContent);
+  await until(a, () => document.querySelector('#door').open);
+  await a.page.type('#door-number', number);
   await together(a, b);
   await close(a, b);
 });

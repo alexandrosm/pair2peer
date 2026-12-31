@@ -57,8 +57,8 @@ export class Identity {
   #db = null;
   certificate = null;
   fp = null;           // its SHA-256 fingerprint
-  // [{ fp: Uint8Array, name, lastSeen, places, code }], most recent first. places: see meet.js; code: a
-  // hub's, which always works
+  // [{ fp: Uint8Array, name, lastSeen, places, code, checked }], most recent first. places: see meet.js; code: a
+  // hub's, which always works; checked: someone here has made sure that it's the one they mean
   peers = [];
 
   /** True if this certificate will still be here next time, so others may remember it. */
@@ -101,11 +101,11 @@ export class Identity {
   find(fp) { return this.peers.find(p => sameBytes(p.fp, fp)) ?? null; }
 
   /** Remember a device we are connected to, and how to reach it again. Resolves to true if it is new. */
-  async remember(fp, name, place = null, code = null) {
+  async remember(fp, name, place = null, code = null, checked = false) {
     if (!this.kept || fp?.length !== 32) return false;
     const before = this.find(fp);
     const places = [...(place ? [place] : []), ...(before?.places ?? []).filter(p => p.from !== place?.from)].slice(0, MAX_PLACES);
-    this.peers = [{ fp, name, lastSeen: Date.now(), places, code }, ...this.peers.filter(p => !sameBytes(p.fp, fp))].slice(0, MAX_PEERS);
+    this.peers = [{ fp, name, lastSeen: Date.now(), places, code, checked: checked || !!before?.checked }, ...this.peers.filter(p => !sameBytes(p.fp, fp))].slice(0, MAX_PEERS);
     await this.#save();
     return !before;
   }

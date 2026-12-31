@@ -27,8 +27,8 @@ comes next.
    are not yet verified.
 5. A browser peer is reachable only while the page is open.
 6. Clearing site data breaks remembered pairings (once pairings are remembered).
-7. Addresses change, so a remembered peer may need finding again. For the hub, a phone searches
-   the subnet in about a second (see [Finding the hub again](#finding-the-hub-again)).
+7. Addresses change, so a remembered peer may need finding again. A hub tells anyone in its network
+   where it is (see [Finding a hub, and finding it again](#finding-a-hub-and-finding-it-again)).
 8. iPhones need the internet once to install the app: iOS has no way to trust a LAN-served page.
 
 ## Design constraints
@@ -57,6 +57,7 @@ comes next.
 | A public certificate for a LAN device needs a public name and renewal; public certificate lifetimes are falling to 47 days by 2029. | HTTPS on the hub is a maintenance job, not a one-off. |
 | Shared-key services (local-ip.sh publishes its private key) give every user the same key. | Not acceptable for anything private. |
 | WebRTC authenticates peers by certificate fingerprint, with no CA involved, and is allowed from any secure page to any address. Chrome has prototyped putting LAN addresses behind the Local Network Access prompt for WebRTC too (off by default in Chrome 153). | An HTTPS-loaded page can talk to a plain LAN device over an encrypted channel that the QR code authenticates. This is pair2peer's foundation; if Chrome turns the prompt on, each phone grants "local network" once. |
+| A page can't look around in its network. But WebRTC lets it call any address and any `.local` name, and a multicast address reaches everyone who listens there. | A hub can be found without a code ([protocol 1.8](protocol.md#18-the-nameplate-finding-a-hub-without-a-code)). Phones can't find each other that way: a page can't listen. |
 | Since Android 17 (2026) an app that is built for it reaches the local network, in or out, only with the *Nearby devices* permission, which is off until someone allows it. That includes Chrome. | A page isn't told: checks count as sent, nobody answers, and Chrome's own permission for the page may say "granted". The app finds out by itself, before anyone scans, and has Chrome and Android ask (see "Android 17" below). |
 | Android sends everything over one network. If the Wi-Fi has no internet, that is mobile data, where it is on. | A phone with an address on a hub's own Wi-Fi may not reach the hub. `navigator.connection.type` says which network it is; the app then asks to turn mobile data off. |
 | Chrome's Local Network Access lets HTTPS pages fetch private addresses after a permission prompt (Chrome 141, including Android). Safari has no equivalent. | Plain fetches to the hub are a Chrome-only shortcut. |
@@ -156,18 +157,23 @@ hub's code instead of its own, which works in one scan even where knocking doesn
 own code was used to reach it. An introduction is one member's word: the code that comes through it
 must carry the fingerprint it named, but whether that device belongs is for the members to trust each
 other on. Every member can add others, so a group is as careful as its least careful member. The
-hub's code is of the *printed* kind (below): whoever has seen it and is on the network can join.
+hub's code is of the *printed* kind (below): whoever has seen it and is on the network can join, as far as the hub's policy goes.
 
 **Limits.** Eight devices, because everyone links to everyone. Beyond that messages should go through
-a hub, which would be another hub-only ability. *Both phones must scan* is about who scans you, so it
-doesn't apply to a hub you scan yourself.
+a hub, which would be another hub-only ability.
 
-### Finding the hub again
+### Finding a hub, and finding it again
 
-DHCP can give the hub a new address, and a phone that remembers the old one then finds nothing. The
-hub therefore keeps its key across restarts, listens on a fixed UDP port, and derives its ICE
-credentials from its fingerprint the way derived-credential codes do (protocol 2.2). A phone that
-knows the fingerprint can reach the hub at any address without a new code, so finding it is a
+DHCP can give the hub a new address, and a phone that remembers the old one, or a sticker that was printed before, then leads nowhere. And
+somebody who has no code yet doesn't even know that there is a hub. Since 4.11 one thing solves both: every hub has a *nameplate*
+([protocol 1.8](protocol.md#18-the-nameplate-finding-a-hub-without-a-code)), which any phone in the network can read without knowing anything. It says what the hub is called and where it is. The
+app looks for nameplates as long as its code is on screen and shows the hubs that it finds. It connects by itself to one that it knows, and
+asks for a certain one when a code says an address where nobody answers. All of that is about connecting; whether someone gets in is up to the hub's policy.
+
+It needs a network that passes on multicast, as printers and Chromecasts do. Some guest networks don't, and most of those keep devices apart in any
+case. What was planned before needs no multicast, and could still help there. It relies on ICE
+credentials that follow from the hub's fingerprint the way derived-credential codes do (protocol 2.2). A phone that
+knows the fingerprint can then reach the hub at any address without a new code, so finding it is a
 search, done entirely with WebRTC:
 
 1. **Last-known address**, on a connection of its own: under 0.2 s when it is still right (about
@@ -191,7 +197,7 @@ search, done entirely with WebRTC:
    code. The search assumes a /24, which almost every home router uses.
 
 Since 3.14 the app takes the first step: it remembers the hub's code, and replies to it whenever it is
-opened with the address it had there. The search isn't in the app yet. (Two phones find each other
+opened with the address it had there. Where that fails it reads the nameplate, and doesn't search. (Two phones find each other
 [another way](protocol.md#14-meeting-again-no-scan): they have no fixed port, but a hundred open ones.)
 
 It needs no mDNS (often filtered), no DHCP reservation and no camera permission. LocalSend, a
@@ -201,11 +207,11 @@ which is why the times above come in pairs. Each search sends one STUN request t
 the /24 on the hub's port, and nothing but the hub answers. Measurements and a phone test page are
 in [lab/rediscovery](../lab/rediscovery/).
 
-**NFC.** The same idea makes a sticker on the hub work without a camera: a link holding an ordinary
+**NFC.** A sticker on the hub works without a camera: a link holding an ordinary
 v3 code, the hub's fingerprint and its address when the sticker was written (the port is fixed).
 That is about 38 bytes, a link of roughly 96 characters, which fits a cheap NTAG213 tag; iPhones
-and Android phones open NFC links natively. Because the address is only where the search starts,
-the sticker keeps working after DHCP moves the hub, and searching the phone's own /24 covers a new
+and Android phones open NFC links natively. Because the address is only the first place to look,
+the sticker keeps working after DHCP moves the hub, or with a new
 router. It goes stale only if the hub's key changes.
 
 **Android 17.** What it keeps from an app without the permission is, on each network, the whole private range
@@ -246,7 +252,7 @@ pair2peer should stay application-agnostic: mechanism here, policy in the app th
 | `codec` | done | QR payload format (header, kinds, versions) |
 | `qr` | done | render and scan |
 | `connect` | symmetric done | symmetric (two QRs), invite (one QR to a hub), known (remembered peer) |
-| `verify` | check code done | the [two security models](#two-security-models): check codes and approval by typing a code (verified), printed-code proofs and policy (printed); delegated approval; devices signed by the hub and a second signer |
+| `access` | policies, numbers and the door done | [who gets in, and as what](#connecting-and-getting-in), whatever way they've come. Later: owners, delegated approval, devices signed by the hub and a second signer |
 | `identity` | next | persistent certificates and remembered peers, each with the model that admitted it |
 | `rpc` | next | request/response over the data channel: 64 KB chunks, flow control |
 | `transfer` | next | signed manifests and content-addressed blobs |
@@ -256,12 +262,61 @@ pair2peer should stay application-agnostic: mechanism here, policy in the app th
 | `parts` | with someone there | [using another device's](protocol.md#53-using-each-others-parts) camera, sound, light and sensors once its holder allows it; unattended devices later |
 | `reach` | later | being reachable from outside the home (below) |
 
+## Connecting, and getting in
+
+Since 4.11 these are two parts of the program that know nothing of each other's business.
+
+| | Connection | Policy |
+|---|---|---|
+| The question | Where is the other device, and how do we get an encrypted line to it? | Is it welcome, and as what? |
+| Where | `src/pairing`, `src/net` | `src/access` |
+| Knows about | codes, addresses, networks, browsers | who has to be sure of what |
+| What comes out | a line to a device whose key is certain, and the *facts*: what it has shown on the way | in as a member, in as a guest, somebody has to make sure first, or no |
+
+So there can be as many ways to connect as we like, by a screen, a sticker, a link, or by finding the other one in the network, and none of
+them needs rules of its own. And one and the same connection does for a family, a party and an exhibit. Up to 4.10 the two were mixed: whoever got through
+was in, and a setting that asked for more did so by making it harder to connect.
+
+**The facts** ([`policy.js`](../src/access/policy.js)). Someone has our code (`code`: from a screen, a sticker or a link). We went to it (`read`). A
+member brings it along (`via`). It has been in before (`known`), and somebody has made sure of it back then, or has thrown it out. Somebody has just
+read the number on its screen (`number`). And if none of that is so, it has only found us in the network.
+
+**The policies** say what these are good for. Everyone decides about those who come to them, and nobody else does.
+
+| | has the code | has only found us | known | for |
+|---|---|---|---|---|
+| `home` | member | ask | member | a household. What the app does, too |
+| `party` | member | guest | member | anyone who's here, for as long as they stay |
+| `exhibit` | guest | guest | member | visitors of a thing that stands somewhere. They don't meet each other |
+| `careful` | ask | ask | member, if somebody made sure | where others may see the code. In the app: *Settings → Check new devices* |
+| `closed` | no | no | member | nobody new. Strangers don't find it either |
+
+A policy is no more than these few answers, so whoever builds something on this can give their own, such as one where the code makes guests and nobody else gets in. If it makes no
+sense, nobody new gets in.
+
+A *member* is introduced to the others, may let in someone new, and is remembered. A *guest* uses what there is. It gets no code to pass on, nobody
+remembers it, and what it leaves behind goes with it. The app knows `home` and `careful`; a hub knows all five, and its owner can change
+the policy while it's running ([lab/super-hub](../lab/super-hub/README.md)). Doing that from a phone takes owners, which there aren't yet.
+
+**The door** ([`door.js`](../src/access/door.js)) is where someone waits who is connected, but not in. "Ask" means that the one that has come shows a number, and
+somebody where it wants to go types it in: the person who holds that device, or for a hub without a screen, anyone who's in. The number
+follows from both keys ([protocol 5.2](protocol.md#52-check-code-and-the-number-at-the-door)), so it's right only if these two are really connected to each other, whatever
+they know about each other. That is what lets a phone join a hub that it has only found, over a network that nobody has to trust. Nobody can
+let someone in by tapping, because that would become a habit (see number matching in [prior art](prior-art.md#approving-devices)).
+
+What is sent for the app before someone is in waits ([`gate.js`](../src/access/gate.js)). The same gate asks the other question that comes between connecting and
+using it: whether the way is private ([protocol 1.5](protocol.md#15-through-a-relay-and-over-the-internet)).
+
+**What it can't do.** A phone that has found a hub in the network knows it by the name that it gives itself, and anybody could call theirs that. If the
+number was typed in on a phone that was in already, it was that hub. If nobody was asked, as at a party, there's no telling, and only the code on the
+device settles it.
+
 ## Two security models
 
-A device joins in one of two ways, with different requirements and different guarantees.
-**Verified** is for devices with screens and a person at hand: a live code, checked by a person.
+There are two ways to be sure about a device, with different requirements and different guarantees.
+**Verified** is for devices with screens and a person at hand: a live code or a number, checked by a person.
 **Printed** is for headless devices: a code on a sticker that works whenever someone scans it.
-pair2peer records which model admitted each device, and apps decide what each one may do.
+A policy says which of them is enough.
 
 | | Verified | Printed |
 |---|---|---|
@@ -281,14 +336,13 @@ app in a secure context, which the camera and WebCrypto need.
 
 ### The verified model
 
-This is what the app does between two browsers when *Both phones must scan* is on: each phone scans
-the other's code. By default one scan is enough, which verifies one side only: whoever scanned knows
-the other, and the other knows just that its code was read ([protocol 1.3](protocol.md#13-one-scan-between-strangers)). A hub with a screen works the same way if it has a camera;
-without one, someone types the phone's approval code on it. A headless hub gets it through an owner: the new phone scans the sticker, and an owner standing next to it approves on
-their own phone by typing the new phone's approval code. Approving never means tapping
+One scan verifies one side only: whoever scanned knows
+the other, and the other knows just that its code was read ([protocol 1.3](protocol.md#13-one-scan-between-strangers)). With *Check new devices* on, the
+other side makes sure as well, by the number at the door. (Up to 4.10 it had to scan the first one's code for that.) A headless hub
+has somebody who is in type the number of the new phone. Approving never means tapping
 Allow on its own (see number matching in [prior art](prior-art.md#approving-devices)).
 
-**The approval code is not the check code.** Between two phones that scanned each other, DTLS has
+**The number at the door is not the check code.** Between two phones that scanned each other, DTLS has
 already authenticated both ends, and the check code (30 bits of a hash over both fingerprints) only
 confirms it. A hub that was scanned one way knows nothing about the phone, so there the code *is*
 the authentication, and a hash of public values is forgeable: someone on the LAN who has seen the
@@ -297,15 +351,16 @@ That takes about 2^30 tries: a few minutes on a two-core machine (at its measure
 SHA-256 hashes a second), and far less on a graphics card. So the hub makes up a fresh random code
 for each connection and sends it over the data channel. The phone trusts that channel, because it
 checked the hub's fingerprint, and shows the code; the person types it on the hub or an owner's
-phone. An impostor's connection has a different random code. Each code works once, for one
+phone. (Where the phone has only found the hub, it can't trust the channel. So the number isn't sent at all: both work it out, from their keys and from random values
+that they have promised each other first.) An impostor's connection has a different random code. Each code works once, for one
 connection, for a few minutes, and wrong entries are limited. Typing beats picking from three,
 where a careless tap is right a third of the time; if a prompt does offer choices, it needs "none
 of these".
 
 **Expiry matters for the hub, not for two phones.** A hub admits whoever scanned it, so its
 on-screen code should expire. So does a phone by default, but each code
-admits one device and is on screen only while its owner is pairing. When both phones must scan, a
-photo of one code gets nobody in. What does go stale is the address: a code is redrawn when
+admits one device and is on screen only while its owner is pairing. Where new devices are checked, a
+photo of a code gets nobody in. What does go stale is the address: a code is redrawn when
 the phone changes networks.
 
 ### The printed model
@@ -321,10 +376,10 @@ the phone changes networks.
   password on a router's label. A linked phone doesn't keep the secret, because the device knows it
   by its own key from then on, so only the sticker admits new phones. A printed short number for
   typing would be guessable, and would need a PAKE and an attempt limit.
-- **What a scan grants is the device's policy**, set by an owner. *Open*, the default: anyone who
-  scans the sticker links as a member, and every owner's phone is told ("Pixel 8 linked with the
-  sticker": keep or remove). *Ask*: each new phone waits until an owner approves it in person,
-  which admits it as verified. *Closed*: the sticker does nothing until an owner opens it for a
+- **What a scan grants is the device's policy** (above). With `home`, the default, anyone who
+  scans the sticker is a member, and every owner's phone should be told ("Pixel 8 linked with the
+  sticker": keep or remove; not built yet). With `careful` each new phone waits until somebody checks it in person,
+  which makes it a verified one. With `closed` the sticker does nothing until an owner opens the device for a
   while.
 - **Ownership never comes from the sticker.** It comes from the owner card, a second printed code
   kept in a drawer, or from an existing owner verifying a phone in person. Whoever sets up a
@@ -346,9 +401,8 @@ doesn't affect how linked phones find the hub.
 
 ### Moving between the models
 
-An owner can verify a printed device in person at any time, which makes it a verified one. *Ask*
-makes every sticker scan wait for exactly that, and *closed* turns printed admissions off while the
-verified path keeps working. Apps read the model from the device record: a household app might let
+An owner can verify a printed device in person at any time, which makes it a verified one. `careful`
+makes every sticker scan wait for exactly that, and `closed` turns admissions off altogether. Apps read the model from the device record: a household app might let
 printed members use the shared apps and the assistant, and keep device management and data export
 for verified devices.
 

@@ -60,9 +60,12 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
   who it writes to, but never what. *Settings → Use the internet where it helps* switches all of that off. Then nothing but the two
   devices takes part.
 - A code is also a link: the second phone needs no app open and no camera permission.
-- *Settings → Both phones must scan* keeps out anyone who merely saw your code.
+- Connecting is one thing, and who gets in is another ([design](docs/design.md#connecting-and-getting-in)). With *Settings → Check new devices*
+  on, whoever has your code connects as always, but has to show a number that you type in before anything else happens.
 - Up to eight devices. One scan links a newcomer to everyone, any of them can add the next, and it goes on when the first
-  one leaves. A [super-hub](lab/super-hub/README.md) on a computer has one code that always works.
+  one leaves. A [hub](lab/super-hub/README.md) on a computer has one code that always works, wherever the router puts it.
+- The app finds hubs on its network by itself, without any code. Who gets into one is up to its policy: a household, a party, an exhibit and more.
+  In a household, somebody who is in types the number of the new phone.
 - What you do together, you do with one device, with some or with everyone ([protocol
   5.4](docs/protocol.md#54-rooms)).
 - Calls with sound and picture, between two or among everyone, with nothing in between ([protocol
@@ -93,7 +96,7 @@ Limits, for now:
   server, such as your own coturn or one from a provider. The servers that pass on the letters are run by volunteers and companies, for
   everybody. The app knows 13 and needs one.
 - **Whoever has your code gets in**, once, and that can now be from anywhere, as long as it's on your screen. They show up in the list of
-  devices, and can do no more than ask. *Both phones must scan* keeps out those who have only seen it.
+  devices, and can do no more than ask. *Check new devices* keeps out those who have only seen it.
 - **Android 17 and later.** Chrome may only reach other devices once *Nearby devices* is allowed, for Chrome as
   a whole. Until then the app says so on both phones, and has Chrome and Android ask. It's also
   under Settings → Apps → Chrome → Permissions.
@@ -139,13 +142,14 @@ test/unit/             Node tests: codec (with golden vectors from 3.0), QR, pai
 test/e2e/              two browser contexts pairing in headless Chrome
 test/stress/           randomized pairing rounds (npm run test:stress), and impatient fingers (npm run test:fingers)
 lab/v3-codec/          browser experiments behind the codec's design
+src/access/            who gets in, and as what, however they've got connected
 src/group/             groups: links between everyone, and who can do what
-lab/super-hub/         a hub on a computer, joined with a permanent code
+lab/super-hub/         a hub on a computer: a permanent code, found by itself, with a policy for who gets in
 lab/knock/             replying through the ports of connectivity checks
 lab/network/           two phones on simulated networks: guest Wi-Fi, mobile data, Android's permission, a relay
 lab/relay/             a small TURN server, for tests and to try the relay at home
 lab/mail/              a stand-in for the servers that pass letters on, and a look at the real ones
-lab/rediscovery/       finding the hub again after DHCP moves it: stand-in hub, search, phone page
+lab/rediscovery/       another way to find a hub again, by searching its network: stand-in hub, search, phone page
 docs/                  protocol, design, roadmap, prior art
 ```
 
@@ -215,7 +219,7 @@ runs a stand-in hub for phone tests (see [its README](lab/rediscovery/README.md)
 - [Roadmap](docs/roadmap.md): what comes next and what "done" means for it
 - [Prior art](docs/prior-art.md): serverless-webrtc, QWBP, libp2p WebRTC Direct, Matter
 - [Codec lab](lab/v3-codec/README.md): measurements and browser-behaviour experiments
-- [Super-hub lab](lab/super-hub/README.md): a computer as a member that is always there
+- [Super-hub lab](lab/super-hub/README.md): a computer as a member that is always there, and who gets into it
 - [Knock lab](lab/knock/README.md): replying without a second scan
 - [Mail lab](lab/mail/README.md): the public servers that pass letters on, and how quickly two devices find each other through them
 - [Rediscovery lab](lab/rediscovery/README.md): how fast a phone finds the hub after its address changes

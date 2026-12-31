@@ -1,7 +1,7 @@
 # Finding the hub again (rediscovery lab)
 
 How fast can a phone find the hub after DHCP has given the hub a new address, using nothing but
-WebRTC? The design is in [docs/design.md](../../docs/design.md#finding-the-hub-again); this folder
+WebRTC? The design is in [docs/design.md](../../docs/design.md#finding-a-hub-and-finding-it-again); this folder
 holds the measurements and the means to repeat them on real phones.
 
 The hub listens on a fixed UDP port with ICE credentials derived from its fingerprint (as

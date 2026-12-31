@@ -235,6 +235,33 @@ test('an iPhone that came by a link is asked for the camera once the other phone
   await a.context.close();
 });
 
+test('a browser that sees no network says so, and goes on as soon as there is one', async () => {
+  // As on a phone that shares its hotspot with its mobile data off: Chrome looks for addresses, and there's none.
+  const a = await openApp(browser, server.url, { as: page => page.evaluateOnNewDocument(() => {
+    const all = [], Real = RTCPeerConnection, { get } = Object.getOwnPropertyDescriptor(Real.prototype, 'localDescription'), listen = Real.prototype.addEventListener;
+    window.network = false;
+    window.joinWifi = () => { network = true; for (const pc of all) if (pc.signalingState !== 'closed') pc.dispatchEvent(new RTCPeerConnectionIceEvent('icecandidate', { candidate: new RTCIceCandidate({ candidate: 'candidate:1 1 udp 1 192.168.1.9 9 typ host', sdpMid: '0' }) })); };
+    window.RTCPeerConnection = new Proxy(Real, { construct(it, args, as) { const pc = Reflect.construct(it, args, as); all.push(pc); return pc; } });
+    Object.defineProperty(Real.prototype, 'localDescription', { get() { const d = get.call(this); return d && !network ? { type: d.type, sdp: d.sdp.replace(/a=candidate.*\r\n/g, '') } : d; } });
+    Real.prototype.addEventListener = function (type, fn, ...rest) { return listen.call(this, type, type === 'icecandidate' ? e => { if (network) fn(e); } : fn, ...rest); };
+  }) });
+  await a.page.waitForFunction(() => document.querySelector('#status').textContent === 'This browser doesn\'t see any network', { timeout: 12000 });
+  assert.match(await a.page.$eval('#hint', el => el.textContent), /shares its own as a hotspot, turn on its mobile data/);
+  await shot(a, 'no-network');
+  // The same if it has scanned someone.
+  const b = await openApp(browser, server.url);
+  await a.page.evaluate(c => pair2peer.accept(c), await b.page.evaluate(() => [...pair2peer.code]));
+  await a.page.waitForFunction(() => pair2peer.phase === 'answered' && /^This browser doesn't see any network\. Join a Wi-Fi/.test(document.querySelector('#status').textContent), { timeout: 12000 });
+  await b.context.close();
+  await a.page.reload({ waitUntil: 'load' });
+  await a.page.waitForFunction(() => document.querySelector('#status').textContent === 'This browser doesn\'t see any network', { timeout: 12000 });
+  await a.page.evaluate(() => joinWifi());
+  await a.page.waitForFunction(() => document.querySelector('#status').textContent === 'Scan this code with the other phone', { timeout: 5000 });
+  assert.doesNotMatch(await a.page.$eval('#hint', el => el.textContent), /hotspot/);
+  assert.deepEqual(a.errors, []);
+  await a.context.close();
+});
+
 for (const [name, phone, title, step] of [
   ['someone who won\'t allow it now can go on, and hears it again when nothing gets through', { keeps: true }, 'Android is blocking Chrome', /The other phone may need the same/],
   ['if this phone may, and the other one answers, the browser there may not', { there: '192.168.77.105' }, 'The other phone blocks its browser', /open Settings → Apps → the browser with pair2peer → Permissions → Nearby devices.*Local Network/],

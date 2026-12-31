@@ -44,6 +44,27 @@ export function newConnection(config) {
   }
 }
 
+const TIMES = 8, AGAIN_MS = 150;
+/**
+ * Resolves to what `use(connection)` does with a new one of these, and tries that with another one if it doesn't work. While Chrome is busy opening many, as it is
+ * just after the page has opened, it may say of a new one that it has no certificate, even if we've given it one. `stop()`: whether nobody wants it any more. Then
+ * no other one is opened. Closing those that `use` has got is up to whoever calls this.
+ */
+export async function withNew(config, use, stop = () => false) {
+  for (let i = 1; ; i++) {
+    let pc = null;
+    try {
+      if (stop()) throw new Error('Nobody wants it any more');
+      pc = newConnection(config);
+      return await use(pc);
+    } catch (err) {
+      pc?.close();
+      if (i === TIMES || stop()) throw err;
+      await new Promise(r => setTimeout(r, AGAIN_MS));
+    }
+  }
+}
+
 /** Resolves to whether there's room for `count` more, after making some if need be. */
 export async function roomFor(count, most = MOST) {
   if (remaining + count <= most || !isChrome()) return true;

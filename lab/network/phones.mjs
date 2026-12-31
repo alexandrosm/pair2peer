@@ -81,6 +81,8 @@ for n in ap cell; do for chain in INPUT FORWARD; do ip netns exec $n ip6tables -
   const elsewhere = n => `ip -n ${n} route del 192.168.1.0/24 dev wlan0; ip -n ${n} route replace default dev rmnet0; ip -n ${n} route add 192.168.1.0/24 dev rmnet0`;
   const lossy = p => ['pa', 'pb'].map(n => `ip netns exec ${n} iptables -A INPUT -i wlan0 -m statistic --mode random --probability ${p} -j DROP`).join('; ');
   const v6 = 'for n in pa pb; do ip netns exec $n sysctl -qw net.ipv6.conf.all.disable_ipv6=0; done; ip -n pa addr add fd00::20/64 dev wlan0 nodad; ip -n pb addr add fd00::31/64 dev wlan0 nodad; ip -n pa addr add 2001:db8::20/64 dev wlan0 nodad; ip -n pb addr add 2001:db8::31/64 dev wlan0 nodad';
+  // A phone that shares its hotspot: it can reach the other one, but its browser doesn't know of that network. (Chrome ignores interfaces called vmnet.)
+  const shares = (n, i, guest) => `ip -n ${n} link set wlan0 down; ip -n ${n} link set wlan0 name vmnet0; ip -n ${n} link set vmnet0 up; ip -n ${n} addr replace 192.168.1.${i}/24 dev vmnet0; ip -n ${guest} route replace default via 192.168.1.${i}`;
   const SCENARIOS = {
     'plain Wi-Fi': {},
     'Wi-Fi that loses 20%': { net: lossy(0.2) },
@@ -116,6 +118,12 @@ for n in ap cell; do for chain in INPUT FORWARD; do ip netns exec $n ip6tables -
     'mobile data on, and Android keeps Chrome off the network': { net: `${mobile('pa', '21.255.18.240')}; ${mobile('pb', '33.113.186.186')}; ${offline('pa')}; ${offline('pb')}` },
     'mobile data on, strays, and Android keeps Chrome off the network': { net: `${mobile('pa', '21.255.18.240', true)}; ${mobile('pb', '33.113.186.186', true)}; ${offline('pa')}; ${offline('pb')}` },
     'Wi-Fi without internet, so both send everything over mobile data': { via: 'cellular', net: `${mobile('pa', '21.255.18.240')}; ${mobile('pb', '33.113.186.186')}; ${elsewhere('pa')}; ${elsewhere('pb')}` },
+    'hotspot of the phone that shows, mobile data off': { net: shares('pa', 20, 'pb') },
+    'hotspot of the phone that scans, mobile data off': { net: shares('pb', 31, 'pa') },
+    'hotspot of the phone that shows': { net: `${mobile('pa', '10.44.1.2')}; ${shares('pa', 20, 'pb')}` },
+    'hotspot of the phone that scans': { net: `${mobile('pb', '10.91.7.2')}; ${shares('pb', 31, 'pa')}` },
+    'hotspot of the phone that shows, opened by link': { link: true, net: `${mobile('pa', '10.44.1.2')}; ${shares('pa', 20, 'pb')}` },
+    'hotspot of the phone that scans, opened by link': { link: true, net: `${mobile('pb', '10.91.7.2')}; ${shares('pb', 31, 'pa')}` },
     'different networks': { net: 'ip -n pb addr flush dev wlan0; ip -n pb addr add 192.168.50.31/24 dev wlan0' },
     // `relay`: which of the phones have one in their settings.
     'relay, not needed': { relay: ['pa'] },
@@ -244,8 +252,11 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
       if (s.link) for (const end = Date.now() + SWAP; Date.now() < end && !done; await sleep(50)) done = await up();
       for (let i = 0; i < SCANS && !done; i++) {
         const [eye, screen] = i % 2 ? [a, b] : [b, a];
+        // One that has connected a moment before the other has no code just then.
+        const code = await screen.waitForFunction(() => pair2peer.code && Array.from(pair2peer.code), { timeout: 10000, polling: 50 }).then(h => h.jsonValue());
+        if (done = await up()) break;
         const kind = await screen.evaluate(() => document.querySelector('#qr-card').dataset.kind);
-        const result = await eye.evaluate(c => Promise.race([pair2peer.accept(c), new Promise(r => setTimeout(() => r('no answer'), 4000))]), await screen.evaluate(() => Array.from(pair2peer.code)));
+        const result = await eye.evaluate(c => Promise.race([pair2peer.accept(c), new Promise(r => setTimeout(() => r('no answer'), 4000))]), code);
         story.push(`${i % 2 ? 'A' : 'B'} scans ${kind === 'offer' ? 'a code' : 'a reply'}: ${result}`);
         for (const end = Date.now() + SWAP; Date.now() < end && !done; await sleep(50)) done = await up();
       }

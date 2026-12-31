@@ -10,7 +10,11 @@ const WIFI_ONLY = ({ ours, theirs }) => (mobileDataOn([...ours, ...theirs]) ? 'T
 const NEARBY = (browser = 'Chrome') => `Settings → Apps → ${browser} → Permissions → Nearby devices, and choose Allow.${browser === 'Chrome' ? '' : ' If there\'s no such setting, open pair2peer in Chrome instead.'}`;
 // Chrome doesn't ask again what someone has answered for this page. It shows a message instead.
 const HOW_TO_ALLOW = ({ browser }, permission) => (['granted', 'denied'].includes(permission) ? `${browser} asks at the top of the screen: tap Continue there, then choose Allow.` : `Two questions follow, one from ${browser} and one from Android. Choose Allow both times.`);
-const HOTSPOT = 'Still nothing? Try another Wi-Fi, or turn on one phone\'s hotspot and join it with the other.';
+// The phone that shares a hotspot isn't on that network as far as its browser can tell: Android has the browser only see networks that lead to the internet.
+// So it takes another one, and that's mobile data.
+const HOTSPOT = 'Still nothing? Try another Wi-Fi, or one phone\'s hotspot: turn that on together with its mobile data, and join it with the other phone.';
+/** The browser doesn't see any network that this device is on. */
+export const NO_NETWORK = { title: 'This browser doesn\'t see any network', text: 'Join a Wi-Fi. If this phone shares its own as a hotspot, turn on its mobile data, too.' };
 /** For those who don't have one. */
 export const RELAY = 'Or enter a relay in Settings. Then they connect all the same, and find out together what\'s in the way.';
 
@@ -33,7 +37,7 @@ export const TROUBLE = {
     if (kept) return { title: `Android is blocking ${browser}`, text: `Nothing got through, because Android keeps ${browser} off your Wi-Fi until you allow it. ${HOW_TO_ALLOW(device, permission)}`, allow: 'Continue',
       steps: ['The other phone may need the same.'] };
     return { title: `Android may be blocking ${browser}`, text: `Both codes were read, but nothing got through. Since Android 17, ${browser} can only reach devices on your Wi-Fi if you allow it.`,
-      steps: [`On this phone, open ${NEARBY(browser)}`, 'Do the same on the other phone, then try again.', `Already allowed? ${WIFI_ONLY(found)}`, 'Still nothing? The Wi-Fi may be keeping the phones apart, as guest networks do. Try another one, or one phone\'s hotspot.'] };
+      steps: [`On this phone, open ${NEARBY(browser)}`, 'Do the same on the other phone, then try again.', `Already allowed? ${WIFI_ONLY(found)}`, 'Still nothing? The Wi-Fi may be keeping the phones apart, as guest networks do. Try another one, or one phone\'s hotspot with its mobile data on.'] };
   },
   // Before the camera is on, Safari doesn't let the page tell where this phone is.
   camera: () => ({ title: 'The other phone doesn\'t react yet', text: 'This browser hides your phone from it until the page may use the camera. Turn it on, and pair2peer tries again.', allow: 'Turn on the camera', steps: [] }),
@@ -78,7 +82,7 @@ const WAYS = {
     steps: [there(name, guided, CAMERA, `On ${here(name)}, go back to the first screen and tap “${CAMERA}”.`)], allow: !name && { label: CAMERA, expect: 'Allow it when the browser asks. The picture goes nowhere.', what: 'camera' } }),
 };
 const ELSEWHERE = 'Not in the same place? Many networks let nobody in from outside. Then there\'s no direct way.';
-const OWN_WIFI = 'No Wi-Fi around? Turn on one phone\'s hotspot and join it with the other.';
+const OWN_WIFI = 'No Wi-Fi around? Turn on one phone\'s hotspot, leave its mobile data on, and join it with the other.';
 const BETWEEN = {
   networks: ({ ours, theirs, via, name }) => {
     const [a, b] = [ours, theirs].map(netOf), told = a && b && a !== b, [we, they] = via.map(v => v === 'cellular');
