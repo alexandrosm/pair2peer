@@ -31,6 +31,7 @@ async function open(as = phone(), where = browser) {
 }
 
 async function connect(a, b) {
+  await waitFor(a, () => pair2peer.phase === 'offering' && pair2peer.code?.length > 0);       // after a goodbye the next one takes a moment
   await b.page.evaluate(code => pair2peer.accept(code), await a.page.evaluate(() => Array.from(pair2peer.code)));
   for (const d of [a, b]) await waitFor(d, () => pair2peer.connected && pair2peer.members[0].has.length > 0, null, 20000);
   // The app lets a question stand for a moment before a tap counts, so nobody allows something by accident.
