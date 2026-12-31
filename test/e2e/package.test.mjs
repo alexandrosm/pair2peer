@@ -1,5 +1,5 @@
 // The package (lib/, docs/package.md) as another app uses it: the example page, and pages with nothing on them but the package.
-import test, { after, before } from 'node:test';
+import test, { after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { startMail } from '../../lab/mail/server.mjs';
@@ -8,15 +8,26 @@ import { scanToText } from '../../src/codec/link.js';
 import { QRReader } from '../../src/qr/reader.js';
 import { cutOff, launchBrowser, outThere, sleep, startServer } from './helpers.mjs';
 
-let server, browser;
+let server, browser, log = [], t0 = 0, pages = 0;
 before(async () => { server = await startServer(undefined, { pages: { 'blank/': '<!DOCTYPE html><title>A page</title>' } }); browser = await launchBrowser(); });
+beforeEach(() => { [log, t0, pages] = [[], Date.now(), 0]; });
 after(async () => { await browser?.close(); await server?.close(); });
 
-const until = (page, fn, arg = null, ms = 8000) => page.waitForFunction(fn, { polling: 50, timeout: ms }, arg);
+/** What the pages log is kept, by the letter of the page. */
+const note = text => log.push(`${((Date.now() - t0) / 1000).toFixed(1).padStart(5)} ${text}`);
+async function newPage(context) {
+  const page = await (context ?? await browser.createBrowserContext()).newPage(), name = String.fromCharCode(65 + pages++);
+  page.on('console', m => note(`${name}: ${m.text()}`));
+  return page;
+}
+/** If it doesn't come to that, the log says what has: some things only happen on machines that nobody can look at. */
+const until = (page, fn, arg = null, ms = 8000) => page.waitForFunction(fn, { polling: 50, timeout: ms }, arg).catch(async err => {
+  throw new Error(`${err.message} for ${fn}\n${await browser.version()}\n${log.join('\n')}`);
+});
 
 /** A device with a page that has only the package on it. `options`: for new Pair2Peer. They can hold functions, as this runs there. It remembers all that happens. */
 async function device(options = () => ({}), { context = null, at = '', as = null, start = true } = {}) {
-  const page = await (context ?? await browser.createBrowserContext()).newPage(), errors = [];
+  const page = await newPage(context), errors = [];
   if (as) await as(page);
   page.on('pageerror', err => errors.push(String(err)));
   await page.goto(`${server.url}blank/${at}`);
@@ -107,6 +118,7 @@ test('package: devices that know each other connect by themselves, until somebod
   await sleep(1500);
   assert.deepEqual(await back.run(() => [p.connected, p.parted]), [false, ['Kitchen']], 'they leave each other alone');
   await back.run(() => p.reconnect());
+  note(`And back. Expecting whom, and where are they: ${JSON.stringify(await Promise.all([a, back].map(d => d.run(() => [p.expected, p.session?.addresses]))))}`);
   await Promise.all([connected(a), connected(back)]);
   assert.deepEqual(await back.run(() => p.parted), []);
 
@@ -287,7 +299,7 @@ test('package: over the internet: one scan, only a relay in between, and it take
 let reader;
 /** The example page, and what is in its panel. `root` is where that is. */
 async function example(at = '', { as = null, context = null } = {}) {
-  const page = await (context ?? await browser.createBrowserContext()).newPage(), errors = [];
+  const page = await newPage(context), errors = [];
   if (as) await as(page);
   page.on('pageerror', err => errors.push(String(err)));
   await page.setViewport({ width: 390, height: 844 });
