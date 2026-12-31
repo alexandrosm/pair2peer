@@ -39,7 +39,8 @@ async function device(options = () => ({}), { context = null, at = '', as = null
 const codeOf = d => d.run(() => p.code.text);
 /** `b` scans what `a` shows. */
 const scan = async (b, a) => b.run(text => p.scan(text), await codeOf(a));
-const connected = d => d.until(() => p.devices.length > 0);
+// (Without a scan it may take a second call, on a machine that is busy, and that one comes after eight seconds.)
+const connected = d => d.until(() => p.devices.length > 0, null, 20000);
 
 test('package: a few lines, one scan, and there is a line between two devices', async () => {
   const [a, b] = await Promise.all(['Kitchen', 'Hall'].map(name => device(`() => ({ app: 'Test', name: '${name}', version: '1.2', about: { color: 'red' } })`)));
