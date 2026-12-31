@@ -252,8 +252,11 @@ ip netns exec ap sysctl -qw net.ipv4.ip_forward=1; ip netns exec ap iptables -t 
       if (s.link) for (const end = Date.now() + SWAP; Date.now() < end && !done; await sleep(50)) done = await up();
       for (let i = 0; i < SCANS && !done; i++) {
         const [eye, screen] = i % 2 ? [a, b] : [b, a];
+        // One that has connected a moment before the other has no code just then.
+        const code = await screen.waitForFunction(() => pair2peer.code && Array.from(pair2peer.code), { timeout: 10000, polling: 50 }).then(h => h.jsonValue());
+        if (done = await up()) break;
         const kind = await screen.evaluate(() => document.querySelector('#qr-card').dataset.kind);
-        const result = await eye.evaluate(c => Promise.race([pair2peer.accept(c), new Promise(r => setTimeout(() => r('no answer'), 4000))]), await screen.evaluate(() => Array.from(pair2peer.code)));
+        const result = await eye.evaluate(c => Promise.race([pair2peer.accept(c), new Promise(r => setTimeout(() => r('no answer'), 4000))]), code);
         story.push(`${i % 2 ? 'A' : 'B'} scans ${kind === 'offer' ? 'a code' : 'a reply'}: ${result}`);
         for (const end = Date.now() + SWAP; Date.now() < end && !done; await sleep(50)) done = await up();
       }
