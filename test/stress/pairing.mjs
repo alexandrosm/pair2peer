@@ -36,8 +36,8 @@ function seenBy(dev) {
 
 try {
   for (let round = 1; round <= ROUNDS; round++) {
-    const a = Object.assign(await openApp(browser, server.url, { as: AS, bothScan: BOTH }), { history: [] });
-    const b = Object.assign(await openApp(browser, server.url, { as: AS, bothScan: BOTH }), { history: [] });
+    const a = Object.assign(await openApp(browser, server.url, { as: AS, twoScans: BOTH }), { history: [] });
+    const b = Object.assign(await openApp(browser, server.url, { as: AS, twoScans: BOTH }), { history: [] });
     const reloadAt = Math.random() < RELOAD_CHANCE ? 50 + Math.random() * 600 : Infinity;
     const who = Math.random() < 0.5 ? a : b;
     const t0 = Date.now();

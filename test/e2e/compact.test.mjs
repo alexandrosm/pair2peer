@@ -95,7 +95,7 @@ test('a phone whose clock is wrong connects all the same', async () => {
 });
 
 test('where both have to scan, nobody would have answered yet: so it goes on showing its reply, whatever the age of the code', async () => {
-  const a = await openApp(browser, server.url, { as: clock(-3 * 60) }), old = await code(a), b = await openApp(browser, server.url, { bothScan: true });
+  const a = await openApp(browser, server.url, { as: clock(-3 * 60) }), old = await code(a), b = await openApp(browser, server.url, { twoScans: true });
   assert.equal(await accept(b, old), 'answered');
   await sleep(4500);
   assert.doesNotMatch(await b.page.$eval('#status', el => el.textContent), /old/, 'that one is there');
@@ -103,7 +103,7 @@ test('where both have to scan, nobody would have answered yet: so it goes on sho
   await both(a, b);
   await close(a, b);
 
-  const c = await openApp(browser, server.url, { bothScan: true });
+  const c = await openApp(browser, server.url, { twoScans: true });
   assert.equal(await accept(c, old), 'answered');
   await until(c, () => /more than 2 hours old\. If it's only a picture, ask/.test(document.querySelector('#status').textContent), null, 7000);
   assert.deepEqual(await c.page.evaluate(() => [pair2peer.phase, document.querySelector('#qr-card').dataset.kind]), ['answered', 'answer']);

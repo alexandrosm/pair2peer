@@ -4,7 +4,7 @@
 // which permissions apply, and which camera and feedback features it has.
 //
 // Everything runs on the device: connections to itself, and checks sent to ports on its own address
-// that nothing listens on. Only a few packets to addresses where nobody is, and the optional hub search, go
+// that nothing listens on. Only a few packets to addresses where nobody is, a question to hubs, and the optional hub search go
 // out to the local network. And it asks the servers on the internet that pairing may take, unless that is switched off.
 
 import { VERSION, COMMIT } from '../build-info.js';
@@ -12,6 +12,7 @@ import { runSelfTest } from './selftest.js';
 import { PairingSession, makeCertificate, waitForGathering } from '../pairing/session.js';
 import { canDerive } from '../pairing/identity.js';
 import { goesQuiet } from '../pairing/knock.js';
+import { findNearby } from '../pairing/nearby.js';
 import { counted, roomFor } from '../pairing/room.js';
 import { deriveCreds, bytesToFp, parseSDP } from '../codec/sdp-codec-v3.js';
 import { describeFlags } from '../flags.js';
@@ -366,6 +367,9 @@ export async function runReport({ flags = new Set(), missed = [], relay = null, 
     const [routerThere, otherThere] = kept ? [] : await Promise.all([router, other].map(a => (a ? answers(a) : null)));
     if (typeof routerThere === 'boolean') add('info', `The router, ${router}`, routerThere ? 'answers' : 'doesn\'t answer, which some don\'t');
     if (typeof otherThere === 'boolean') add('info', `The one that didn't connect, ${other}`, otherThere ? 'answers now. If pair2peer still can\'t reach it, its browser is blocked there' : 'doesn\'t answer: it\'s off, on another Wi-Fi, or the Wi-Fi keeps the two apart');
+    const since = performance.now(), found = [];
+    await findNearby({ gathered: waitForGathering, onFound: hub => found.push(`${hub.name || 'one without a name'} after ${Math.round(performance.now() - since)} ms`) }).catch(err => found.push(errName(err)));
+    add(found.length ? 'ok' : 'info', 'Hubs on it', found.join(', ') || 'none answers');
     if (kept !== false && needsNearbyDevices(device)) add('info', 'To allow it', `Settings → Apps → ${device.browser} → Permissions → Nearby devices`);
   });
 

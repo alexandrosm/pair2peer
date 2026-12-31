@@ -1,18 +1,19 @@
-// The app runs over private connections, and over one through a relay only if someone on both sides says so.
+// The app runs over private connections, and over one through a relay only if someone on both sides says so. And only once nobody has to
+// make sure any more who the other one is.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Gate } from '../../src/group/gate.js';
+import { Gate } from '../../src/access/gate.js';
 
 /** Two devices and what they send each other, which arrives when `rest()` has come back. */
-function two({ relayed = null, asks = [true, true], yes = [new Set(), new Set()] } = {}) {
+function two({ relayed = null, asks = [true, true], yes = [new Set(), new Set()], as = ['member', 'member'] } = {}) {
   const all = [0, 1].map(i => {
-    const group = Object.assign(new EventTarget(), { links: [], sent: [], send(msg) { this.sent.push(msg); queueMicrotask(() => { if (all[1 - i].link.gate) all[1 - i].gate.receive(all[1 - i].link, msg); }); } });
-    const ways = new EventTarget(), gate = new Gate({ group, ways, yes: yes[i] }), link = { id: 'ab'[1 - i], known: false, way: { relayed } }, events = [];
-    for (const type of ['open', 'shut', 'change']) gate.addEventListener(type, ({ detail }) => { assert.equal(detail.link, link); events.push(type); });
+    const group = Object.assign(new EventTarget(), { links: [], sent: [], send(msg) { this.sent.push(msg); queueMicrotask(() => { const { gate, link } = all[1 - i]; if (link.gate) gate[msg.type === 'door' ? 'receiveDoor' : 'receive'](link, msg); }); }, setApart(link, is) { link.apart = is; } });
+    const ways = new EventTarget(), gate = new Gate({ group, ways, yes: yes[i], ours: new Uint8Array(32).fill(i) }), link = { id: 'ab'[1 - i], fp: new Uint8Array(32).fill(1 - i), known: false, way: { relayed } }, events = [];
+    for (const type of ['open', 'shut', 'change', 'door']) gate.addEventListener(type, ({ detail }) => { assert.equal(detail.link, link); events.push(type); });
     return {
       group, gate, link, events,
       tell(type) { group.dispatchEvent(new CustomEvent(type, { detail: { link } })); },
-      join() { group.links = [link]; this.tell('join'); link.known = true; link.asks = asks[1 - i]; this.tell('state'); },
+      join() { group.links = [link]; gate.admit(link, as[i]); link.known = true; link.asks = asks[1 - i]; this.tell('state'); },
       set relayed(is) { link.way.relayed = is; ways.dispatchEvent(new CustomEvent('change', { detail: { link } })); },
     };
   });
@@ -113,4 +114,57 @@ test('gate: a device that has left counts no more', () => {
   a.group.links = [];
   a.relayed = true;
   assert.deepEqual([a.gate.open, a.gate.shut, a.events], [[], [], ['open']]);
+});
+
+test('gate: someone who has to wait at the door gets in by the number, and until then nobody uses anything', async () => {
+  const all = two({ relayed: false, as: ['ask', 'member'] }), [a, b] = all;
+  assert.equal(a.group.sent[0].type, 'door', 'that comes before anything else');
+  await rest();
+  assert.deepEqual([open(all), a.gate.shut, b.gate.shut, a.link.apart, b.link.apart], [[0, 0], [a.link], [b.link], true, true]);
+  assert.deepEqual([a.gate.holds(a.link, 1), b.gate.holds(b.link, 1)], [true, true]);
+  const { asks } = a.link.gate, { shows } = b.link.gate;
+  assert.match(shows.number, /^\d{4}$/);
+  assert.deepEqual([asks.number, a.link.gate.as, a.events.at(-1), b.events.at(-1)], [shows.number, null, 'door', 'door']);
+  assert.ok(asks.enter(shows.number));
+  asks.letIn('member');
+  assert.deepEqual([open(all), a.link.gate.as, a.link.apart], [[1, 0], 'member', false]);
+  await rest();
+  assert.deepEqual([open(all), b.link.apart, b.events.at(-1)], [[1, 1], false, 'open']);
+  assert.deepEqual([a.gate.release(a.link), a.gate.shut.length], [[1], 0]);
+});
+
+test('gate: turned away, it stays shut', async () => {
+  const all = two({ relayed: false, as: ['ask', 'member'] }), [a, b] = all;
+  await rest();
+  a.link.gate.asks.turnAway('no');
+  await rest();
+  assert.deepEqual([open(all), b.link.gate.shows.outcome, b.link.gate.shows.why], [[0, 0], false, 'no']);
+  // Some don't even ask.
+  const [c, d] = two({ relayed: false });
+  d.gate.receiveDoor(d.link, { type: 'door', in: false, why: 'closed' });
+  assert.deepEqual([d.link.gate.shows.why, open([c, d])[1]], ['closed', 0]);
+});
+
+test('gate: if each wants to be sure about the other one, it takes both numbers', async () => {
+  const all = two({ relayed: false, as: ['ask', 'ask'] });
+  await rest();
+  const numbers = all.map(d => d.link.gate.asks.number);
+  assert.deepEqual(all.map(d => d.link.gate.shows.number), [numbers[1], numbers[0]]);
+  all[0].link.gate.asks.letIn('member');
+  await rest();
+  assert.deepEqual(open(all), [0, 0]);
+  all[1].link.gate.asks.letIn('member');
+  await rest();
+  assert.deepEqual(open(all), [1, 1]);
+});
+
+test('gate: in, but not private: the second question comes after the first', async () => {
+  const all = two({ relayed: true, as: ['ask', 'member'] });
+  await rest();
+  all[0].link.gate.asks.letIn('guest');
+  await rest();
+  assert.deepEqual([open(all), all.map(d => d.gate.shut.length), all[0].link.gate.as], [[0, 0], [1, 1], 'guest']);
+  for (const d of all) d.gate.use(d.link);
+  await rest();
+  assert.deepEqual(open(all), [1, 1]);
 });

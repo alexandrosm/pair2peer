@@ -95,7 +95,7 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
 
       await t.test('with two scans required on either side, the second scan is needed and works', async () => {
         for (const [qa, qb] of [[true, false], [false, true]]) {
-          const [a, b] = [await open('', { bothScan: qa }), await open('', { bothScan: qb })];
+          const [a, b] = [await open('', { twoScans: qa }), await open('', { twoScans: qb })];
           await accept(b, await code(a));
           await sleep(1500);
           assert.equal(await a.page.evaluate(() => pair2peer.connected), false);
@@ -137,25 +137,6 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
     } finally { await browser.close(); }
   });
 }
-
-test('“Both phones must scan” is a setting, off by default and kept', async () => {
-  const browser = await launchBrowser();
-  try {
-    const [a, b] = [await openApp(browser, server.url), await openApp(browser, server.url)];
-    assert.equal(await a.page.$eval('#both-scan', el => el.checked), false);
-    const before = await code(a);
-    await a.page.evaluate(() => document.getElementById('both-scan').click());
-    await a.page.waitForFunction(old => pair2peer.phase === 'offering' && String(Array.from(pair2peer.code)) !== old, { timeout: 5000 }, String(before));
-    await a.page.reload({ waitUntil: 'load' });
-    await a.page.waitForFunction(() => window.pair2peer?.phase === 'offering', { timeout: 15000 });
-    assert.equal(await a.page.$eval('#both-scan', el => el.checked), true);
-    await accept(b, await code(a));
-    await sleep(1500);
-    assert.equal(await a.page.evaluate(() => pair2peer.connected), false);
-    await accept(a, await code(b));
-    await Promise.all([connected(a), connected(b)]);
-  } finally { await browser.close(); }
-});
 
 test('an iPhone that is slow to open sockets doesn\'t knock, and its code says where it is', async () => {
   const browser = await launchBrowser();

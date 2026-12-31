@@ -129,19 +129,6 @@ test('who has been forgotten is a stranger', async () => {
   await close(a, b);
 });
 
-test('they are left alone where both phones must scan', async () => {
-  const [a, b] = [await open(), await open()];
-  await pair(a, b);
-  await a.page.evaluate(() => { const s = JSON.parse(localStorage['pair2peer.settings'] ?? '{}'); localStorage['pair2peer.settings'] = JSON.stringify({ ...s, bothScan: true }); });
-  await leave(a);
-  await back(a);
-  await offering(a);
-  assert.doesNotMatch(await hint(a), /by itself/);
-  await sleep(5000);
-  assert.deepEqual([await isConnected(a), await isConnected(b)], [false, false]);
-  await close(a, b);
-});
-
 test('in a group, opening the app is enough to join again, and everyone is linked', async () => {
   const devs = [];
   for (let i = 0; i < 3; i++) devs.push(await open());

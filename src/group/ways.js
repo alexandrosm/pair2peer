@@ -1,6 +1,6 @@
 // Which way our links go: directly, as a rule. If one goes through a relay, the two look for a direct way as well, again
 // and again, and move there once there is one (goDirect in group.js). Meanwhile they tell each other what they see. From both
-// together it's clear what's in the way, which neither could tell alone. (What such a link is good for until then: gate.js.)
+// together it's clear what's in the way, which neither could tell alone. (What such a link is good for until then: ../access/gate.js.)
 //
 // Messages: way { relay }   does this device see a relay in between? The other one may see nothing but an address that it doesn't know
 //           way { ask }     look for a direct way now, it's up to you

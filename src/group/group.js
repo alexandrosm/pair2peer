@@ -12,6 +12,9 @@
 // Members vouch for those they introduce: a code that arrives through a member must carry the
 // fingerprint the member named, but it is that member's word that this device belongs here.
 //
+// A link may be `apart`: it's still at the door (../access/gate.js), or it's a guest who is here for this device only. Then nobody
+// hears of it, and it hears of nobody.
+//
 // The class doesn't know about browsers. A link is { fp, channel, close() } plus what we learn about
 // it; `connect` makes sessions for new links, and a hub that only introduces others leaves it out.
 //
@@ -100,7 +103,7 @@ export class Group extends EventTarget {
    */
   add({ fp, channel, close, pc = null, session = null, early = [], via = null, byCode = false }) {
     const id = toHex(fp);
-    const link = { id, fp, channel, close, pc, session, via, byCode, name: 'Device', hub: false, can: [], has: [], code: null, members: [], known: false };
+    const link = { id, fp, channel, close, pc, session, via, byCode, name: 'Device', hub: false, can: [], has: [], code: null, members: [], known: false, apart: false };
     const old = this.#links.get(id);
     this.#links.set(id, link);        // first, so that closing the old one isn't taken for leaving
     old?.close();
@@ -142,6 +145,15 @@ export class Group extends EventTarget {
     Object.assign(link, facts, { known: true });
     this.#emit('state', { link });
     this.tell();
+  }
+
+  /** Does it belong with the others from now on, or doesn't it any more? */
+  setApart(link, is) {
+    if (link.apart === is) return;
+    link.apart = is;
+    if (this.#links.get(link.id) !== link) return;
+    this.tell();
+    this.#reconcile();
   }
 
   /** `bye`: did they leave on purpose? */
@@ -225,8 +237,9 @@ export class Group extends EventTarget {
     if (!this.#enabled || this.#closed) return;
     // Not before they've said hello: whether someone is a hub decides how to reach it. And there are some that can't be
     // introduced to anyone (`joins`).
-    const about = this.links.filter(l => l.known && l.joins !== false).map(l => ({ fp: l.id, name: l.name, ...(l.hub && l.code && { hub: true, code: codeToText(l.code) }), ...(isFar(l) && { far: true }) }));
-    for (const link of this.links) this.send({ type: 'members', members: about.filter(m => m.fp !== link.id) }, [link]);
+    const together = this.links.filter(l => !l.apart);
+    const about = together.filter(l => l.known && l.joins !== false).map(l => ({ fp: l.id, name: l.name, ...(l.hub && l.code && { hub: true, code: codeToText(l.code) }), ...(isFar(l) && { far: true }) }));
+    for (const link of together) this.send({ type: 'members', members: about.filter(m => m.fp !== link.id) }, [link]);
   }
 
   #receive(link, data) {
@@ -257,7 +270,7 @@ export class Group extends EventTarget {
     const now = Date.now();
     let next = Infinity;
     const heard = new Map();
-    for (const link of this.links) for (const m of link.members) heard.set(m.id, [...heard.get(m.id) ?? [], { link, code: m.code, far: m.far || isFar(link) }]);
+    for (const link of this.links) if (!link.apart) for (const m of link.members) heard.set(m.id, [...heard.get(m.id) ?? [], { link, code: m.code, far: m.far || isFar(link) }]);
     for (const [id, { direct }] of this.#calls) if (!direct && !heard.has(id)) this.#cancel(id);
     for (const [id, from] of heard) {
       if (this.#links.has(id) || this.#calls.has(id) || this.full) continue;
@@ -326,11 +339,12 @@ export class Group extends EventTarget {
 
   async #onSignal(link, { to, from, id: nonce, code, gone, direct }) {
     if (!isId(to) || !isId(from) || typeof nonce !== 'string' || nonce.length > 40) return;
+    if (link.apart && !(direct === true && to === this.id && from === link.id)) return;        // it may only look for a better way to us
     if (to !== this.id) {
       // Pass it on, but only for the one who sent it.
       if (from !== link.id) return;
       const target = this.#links.get(to);
-      if (target) this.send({ type: 'signal', to, from, id: nonce, code, gone }, [target]);
+      if (target && !target.apart) this.send({ type: 'signal', to, from, id: nonce, code, gone }, [target]);
       else this.send({ type: 'signal', to: from, from: to, id: nonce, gone: true }, [link]);
       return;
     }

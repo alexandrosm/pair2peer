@@ -23,5 +23,11 @@ export function mountStore(file, { links, me, send }) {
       fs.writeFileSync(file, JSON.stringify(kept));
     },
     joined: link => rooms.joined(link),
+    /** Somebody was only a guest, so what they've drawn here goes with them. */
+    forget(id) {
+      if (!kept[id]) return;
+      delete kept[id];
+      fs.writeFileSync(file, JSON.stringify(kept));
+    },
   };
 }

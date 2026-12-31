@@ -4,7 +4,10 @@ Where pair2peer is, and the order of the next steps. The why is in [design.md](d
 
 ## Now: a solid pairing app for up to eight devices
 
-- One scan pairs two browsers, on the same network with no servers involved.
+- One scan pairs two browsers, on the same network with no servers involved. A hub needs none: the app finds it
+  ([protocol 1.8](protocol.md#18-the-nameplate-finding-a-hub-without-a-code)).
+- Connecting and getting in are [two parts](design.md#connecting-and-getting-in) that don't know of each other. So there can be a policy for every use: a household,
+  a party, an exhibit, one where every device is checked, and one that lets nobody new in.
 - Where they can't reach each other, and with a link to someone somewhere else, one is enough, too, and nobody has to choose
   anything: they write to each other through public servers and connect over the internet
   ([protocol 1.6](protocol.md#16-by-mail-one-scan-or-one-link-on-any-network)). Two homes mostly need no relay for that.
@@ -35,32 +38,18 @@ Done when an iPhone and an Android phone pair with a single scan, reconnect afte
 scanning, receive a signed 1 MB bundle, relay it to each other, and all of it works with the
 router's internet connection unplugged.
 
-1. **Hub peer.** A first version in JavaScript is in [lab/super-hub](../lab/super-hub/README.md): a
-   permanent code, one scan, and it keeps the shared drawing. Still to do, there or in Go with Pion: an ICE-lite listener that a browser can connect to from QR data
-   alone: the hub's code carries its fingerprint and address, the browser's checks reach the hub as
-   peer-reflexive, so no second code is needed. This is the asymmetric "invite" mode. It keeps its
-   key across restarts, listens on a fixed UDP port and derives its ICE credentials from its
-   fingerprint, so phones can find it again after DHCP moves it. It supports both [security
-   models](design.md#two-security-models). *Verified*: a live code, and approval by typing
-   the new phone's code (never a bare Allow) on the hub's screen or an owner's phone. That code is
-   random per connection and sent by the hub, not the check code, which can be forged when only one
-   side has scanned. Chrome is going to stop pages choosing their own ICE credentials, so the hub
-   should learn the browser's the way libp2p's WebRTC Direct v2 does: the phone puts its own
-   password in the ufrag it writes for the hub, and the hub reads it from the first check.
-   *Printed*, for a headless hub: a sticker that never expires, carrying a link secret the phone
-   proves it knows, with the hub's policy (open with a notice to owners by default, ask, or closed)
-   deciding what a scan grants. Printed devices are members only; ownership comes from the owner
-   card printed at setup or from an owner's check in person. The hub's key is backed up, since the
-   stickers depend on it.
+1. **Hub peer.** A version in JavaScript is in [lab/super-hub](../lab/super-hub/README.md): a
+   permanent code that survives a new address, found without a code, a [policy](design.md#connecting-and-getting-in) for who gets in, members who let
+   others in by a number, guests, and it keeps the shared drawing. Still to do: *owners*, who can change the policy, throw someone out and see who has joined, all from
+   their phone. Ownership comes from the owner
+   card printed at setup or from another owner, never from the sticker. The hub's key is backed up, since the
+   stickers depend on it. Then the hub hands out the app itself, for phones without internet, and passes on projects (7). Whether it's better rewritten
+   in Go with Pion, with an ICE-lite listener, is open.
 2. **The iPhone test.** A home-screen web app on iOS connecting to that hub. Everything else depends
    on the answer. Run the rediscovery phone page from `lab/rediscovery` there too.
-3. **Finding the hub again.** The phone side of [the search](design.md#finding-the-hub-again):
-   last-known address first, then the rest of the /24 over 32 connections with the hub's candidates
-   ranked below the phone's own, then the phone's own /24 if it differs (so a printed code survives a
-   new router), accepted only once DTLS verifies the fingerprint. Then the NFC
-   sticker: a link holding a v3 code that opens the app and starts the search. Measured in Chrome
-   (about a second for a whole /24); measure Safari before relying on it. LocalSend's HTTP subnet
-   scan is the native precedent.
+3. **Finding the hub again.** Done with [nameplates](design.md#finding-a-hub-and-finding-it-again), in all three browser engines on imitated networks. To do: real phones and routers,
+   above all Safari on an iPhone, which may have the one way or the other, and Firefox for Android. Where a network doesn't pass on multicast, the search of its /24 is what's left. Then the NFC
+   sticker: the hub's link, written by the app in Chrome on Android.
 4. **Local network permission.** Detect a pending or denied "local network" permission
    (`navigator.permissions.query({ name: 'local-network' })`) and explain it, before Chrome turns
    that prompt on for WebRTC; until then pairing would stall without an error.

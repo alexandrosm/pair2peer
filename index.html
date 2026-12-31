@@ -54,6 +54,8 @@
         <p id="hint" class="hint" hidden></p>
         <button id="again" type="button" class="secondary" hidden></button>
       </div>
+      <!-- Hubs that have been found without a code (src/pairing/nameplate.js). -->
+      <div id="nearby" class="devices" role="group" aria-label="On this network" hidden></div>
 
       <div class="their-half">
         <div class="camera" id="camera-wrap">
@@ -87,8 +89,7 @@
       <p class="fine">Checks what this browser can do and adds what happened when you tried to pair. If another phone is connected, its report comes along once someone allows it there. If they can't connect, tap “Show as codes” on that one, and point this one's camera at it. Nothing is sent anywhere else unless you share it. It includes the phones' addresses on your Wi-Fi.</p>
       <p id="report-status" class="status" role="status" aria-live="polite" data-tone="info">Starting…</p>
       <progress id="report-progress" max="1" value="0" aria-label="Test progress"></progress>
-      <p id="report-wait" class="fine" hidden></p>
-      <ul id="report-others" class="peers" role="status" hidden></ul>
+      <!-- What comes and goes is below the buttons, so that these stay where they are. -->
       <div class="row wrap">
         <button id="report-copy" type="button">Copy report</button>
         <button id="report-share" type="button" class="secondary" hidden>Share</button>
@@ -97,6 +98,8 @@
         <button id="report-again" type="button" class="secondary" disabled>Run again</button>
         <button id="report-back" type="button" class="secondary">Back</button>
       </div>
+      <p id="report-wait" class="fine" hidden></p>
+      <ul id="report-others" class="peers" role="status" hidden></ul>
       <details id="report-hub" class="panel">
         <summary>Hub search (optional)</summary>
         <p class="fine">With <span class="mono">npm run lab:hub</span> running on a computer on this Wi-Fi, enter the address it prints to time a real search for it.</p>
@@ -149,10 +152,10 @@
       <button id="refresh-details" type="button" class="secondary">Refresh</button>
     </details>
     <label class="toggle">
-      <input type="checkbox" id="both-scan">
-      <span>Both phones must scan</span>
+      <input type="checkbox" id="check-new">
+      <span>Check new devices</span>
     </label>
-    <p class="fine">Normally one scan connects two phones. With this on, whoever scans your code gets in only after you scan theirs too. Useful where strangers might see your screen. A link that you send still works by itself.</p>
+    <p class="fine">Normally whoever scans your code is connected. With this on, their device shows a number first, and you type it in here. So nobody gets in who has only seen your screen, or got hold of your link.</p>
     <label class="toggle">
       <input type="checkbox" id="internet">
       <span>Use the internet where it helps</span>
@@ -225,6 +228,15 @@
     <button id="trouble-allow" type="button" class="wide" hidden>Allow the local network</button>
     <button id="trouble-again" type="button" class="wide">Try again</button>
     <button id="trouble-test" type="button" class="secondary wide">Test this phone</button>
+  </dialog>
+
+  <!-- Someone waits to be let in, here or at a hub we're in: is it the one they mean (src/apps/door.js)? -->
+  <dialog id="door" class="sheet door" aria-labelledby="door-title">
+    <h2 id="door-title" tabindex="-1" autofocus></h2>
+    <p id="door-text"></p>
+    <form id="door-form"><input id="door-number" type="text" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="The number on the other device"></form>
+    <p id="door-wrong" class="notice" role="status" hidden></p>
+    <button id="door-no" type="button" class="secondary wide"></button>
   </dialog>
 
   <!-- The other phone wants to use a part of this one. -->

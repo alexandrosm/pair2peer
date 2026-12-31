@@ -11,7 +11,7 @@ import path from 'node:path';
 import { disconnect, enter, hears, leaveRoom, phone, startServer, launchBrowser, openApp, sleep, BROWSERS, DIST } from './helpers.mjs';
 
 const PAIRS = [['chrome', 'chrome'], ['iphone', 'chrome'], ['iphone', 'iphone'], ['strict', 'strict'], ['strict', 'chrome']];
-const openPair = ([x, y], bothScan = true) => Promise.all([x, y].map(b => openApp(browser, server.url, { as: BROWSERS[b], bothScan })));
+const openPair = ([x, y], twoScans = true) => Promise.all([x, y].map(b => openApp(browser, server.url, { as: BROWSERS[b], twoScans })));
 
 let server;
 let browser;
@@ -166,9 +166,9 @@ test('two devices pair face to face, chat, draw, disconnect and pair again', asy
   await b.context.close();
 });
 
-for (const pair of PAIRS) for (const bothScan of [true, false]) test(`pairing recovers when the other device reloads halfway through (${pair}, ${bothScan ? 'two scans' : 'one scan'})`, async () => {
+for (const pair of PAIRS) for (const twoScans of [true, false]) test(`pairing recovers when the other device reloads halfway through (${pair}, ${twoScans ? 'two scans' : 'one scan'})`, async () => {
   for (let round = 0; round < 3; round++) {
-    const [a, b] = await openPair(pair, bothScan);
+    const [a, b] = await openPair(pair, twoScans);
     // one exchange: one of them has now answered (or is waiting for an answer)
     const [sa, sb] = await Promise.all([state(a), state(b)]);
     await Promise.all([a.page.evaluate(c => pair2peer.accept(c), sb.code), b.page.evaluate(c => pair2peer.accept(c), sa.code)]);
@@ -182,9 +182,9 @@ for (const pair of PAIRS) for (const bothScan of [true, false]) test(`pairing re
   }
 });
 
-for (const pair of PAIRS) for (const bothScan of [true, false]) test(`pairing recovers when a phone reloads after replying, before its reply is scanned (${pair}, ${bothScan ? 'two scans' : 'one scan'})`, async () => {
+for (const pair of PAIRS) for (const twoScans of [true, false]) test(`pairing recovers when a phone reloads after replying, before its reply is scanned (${pair}, ${twoScans ? 'two scans' : 'one scan'})`, async () => {
   for (let round = 0; round < 3; round++) {
-    const [a, b] = await openPair(pair, bothScan);
+    const [a, b] = await openPair(pair, twoScans);
     await b.page.evaluate(c => pair2peer.accept(c), (await state(a)).code);
     await sleep(150);   // its connectivity checks reach the other phone first
     await b.page.reload({ waitUntil: 'load' });
@@ -252,8 +252,8 @@ test('the second scan can come much later', async () => {
 test('pairing by copy and paste, without cameras and without internet', async () => {
   // (With puppeteer's own way to be offline, nothing gets to the other phone either.)
   const as = page => page.evaluateOnNewDocument(() => Object.defineProperty(Navigator.prototype, 'onLine', { get: () => false }));
-  const a = await openApp(browser, server.url, { bothScan: true, as });
-  const b = await openApp(browser, server.url, { bothScan: true, as });
+  const a = await openApp(browser, server.url, { twoScans: true, as });
+  const b = await openApp(browser, server.url, { twoScans: true, as });
   for (const dev of [a, b]) {
     await dev.page.click('#cant-scan');
     assert.match(await dev.page.$eval('#no-link-text', el => el.textContent), /isn't online/);

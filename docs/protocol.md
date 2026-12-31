@@ -94,8 +94,8 @@ those of `npm run serve` or of a hub on this network, so the app brings hashes o
 
 ### 1.2 Remembered devices: one scan in total
 
-Since 3.8 this matters only where 1.3 isn't used: with *Both phones must scan* on, a device you
-already know still gets in with one scan. Without that setting it often needs none (1.4).
+Since 3.8 this matters only where 1.3 can't be used, as in some browsers: a device you
+already know still connects with one scan. Often it needs none (1.4).
 
 Devices keep their certificate in IndexedDB. `hello` says so (`keeps: true`), and each then stores
 the other's fingerprint, up to 12 of them.
@@ -114,7 +114,7 @@ notice the scan.
 
 ### 1.3 One scan between strangers
 
-The default since 3.8, unless *Both phones must scan* is on at either end. The device that scans shows its reply as always, and also
+The default since 3.8. The device that scans shows its reply as always, and also
 *knocks*: it sends the same reply over the network, before the other side can be connected to.
 
 A device that shows an offer also opens three *doors*: connections of their own, with the same ICE
@@ -168,8 +168,9 @@ takes a picture one size larger (2.7), and remembered devices (1.2) need the sec
 **What it means for security.** The one who scans knows whom it is talking to: the fingerprint is in
 the code. The one showing the code knows only that the other side has read it, so anyone who can see
 the screen, or a photo of it, and is on the network can get in, until someone else does. Each code
-admits one device. Comparing the check code settles any doubt, and *Both phones must scan* restores
-the older rule, where a photo of one code gets nobody in.
+is good for one device. Comparing the check code settles any doubt. Whether having read the code is enough to get in is a question of its own, and up to the policy
+([design](design.md#connecting-and-getting-in)): with *Check new devices* on, a photo of a code gets nobody in, because whoever comes has to show
+a number as well (5.2). (From 3.8 to 4.10 there was *Both phones must scan* instead, which kept devices from knocking.)
 
 **Doors.** In the code a door is another host candidate with the address of an earlier one: the first
 time an address comes up is the offer, the second door 1, and so on. That costs 37 bits each on
@@ -281,11 +282,12 @@ reply's ufrag and password (each with its length), the SHA-256 of its certificat
 connect from, and an HMAC-SHA-256 over `pair2peer whisper`, the hub's fingerprint and all that, keyed
 with the password from the code. The hub answers 403, which ends the TURN side. One request, any
 browser, no changed credentials; and DTLS checks the certificate as usual, so no proof is needed later.
+The password also tells the hub which of its codes the phone goes by: the one that is printed on it, or its card, which anyone can have (1.8).
 
 ### 1.4 Meeting again: no scan
 
 Since 3.14, two devices that have paired connect by themselves when both have the app open where they
-met. (Not with *Both phones must scan* on, or without *Remember devices I pair with*.) A
+met. (Not without *Remember devices I pair with*.) A
 fingerprint is all it takes to recognise the other one, and both have that. What they lack is where the
 other one is now. At home its address rarely changes, but its port is new every time.
 
@@ -361,7 +363,7 @@ connection is in 1.6. This is about what it takes to connect through a relay or 
 [`src/net/relay.js`](../src/net/relay.js), and [lab/relay](../lab/relay/README.md) has a small server to try it with.
 
 **What it's for.** Since 4.9 the app is for direct connections only, on the same network or over the internet: these are private. Through a
-relay two devices find out what's in the way, and do nothing else ([`src/group/gate.js`](../src/group/gate.js)). Neither sends anything for
+relay two devices find out what's in the way, and do nothing else ([`src/access/gate.js`](../src/access/gate.js)). Neither sends anything for
 the app, and what arrives for it waits, 200 messages at most. The app opens when the connection is a direct one, or when someone on *both* wants
 to use the relay all the same: each device says so with `way { use: true }`, and can take it back with `use: false`. That goes for this
 connection, also after an interruption, but not for one that comes after a direct one. As long as something goes through a relay
@@ -520,6 +522,46 @@ from anywhere: see *Proximity* in 6.
 3.4 had a separate mode in which each phone wrote the other's answer from its offer. It took the
 same two scans, and needed its own credentials, DTLS role, timeouts and fallback. The rule above
 replaced it.
+
+### 1.8 The nameplate: finding a hub without a code
+
+Since 4.11 ([`src/pairing/nameplate.js`](../src/pairing/nameplate.js), [`nearby.js`](../src/pairing/nearby.js), and the hub's side in
+[lab/super-hub](../lab/super-hub/README.md)). A page can't look around in a network. But it may call another device, and what it calls can also be
+"whoever is listening here":
+
+- an address that every hub listens at, 239.255.42.99, port 4435. Addresses like this one (multicast) stay within a network. Chrome and WebKit call it.
+- a name that every hub answers to over mDNS, `c21c0c48-67b5-4505-9e29-8e28195396f5.local`. Browsers look up only names of the kind that they give
+  themselves to hide their address, a UUID. Chrome and Firefox do.
+
+The phone takes both for the addresses of one device, whose certificate it knows: all nameplates have the same, and its key is published. It goes by the ICE ufrag
+`hub0` and the password `pair2peerNameplateForAll`.
+
+*The call.* The hub has to know how to reach the phone. The phone says that in the name by which it calls the hub, on a second connection: every
+ICE check has it. That is a ufrag of up to 256 characters: `p2n1`, and in base64
+
+| | |
+|---|---|
+| 1 byte | 1: only hubs that I know. 0: any |
+| 1 byte, and 6 for each | hubs that I know, 5 at most. These answer even if they hide from strangers |
+| 1 byte, and 6 for each | hubs that I've heard of already, 5 at most. These don't answer |
+| the rest | the reply, as in a whisper (1.3): ufrag, password, SHA-256 of the certificate, ports |
+| 16 bytes | the start of HMAC-SHA-256 over all that, with the password above: only to tell a call from anything else |
+
+A hub is named by the first 6 bytes of SHA-256(`pair2peer nameplate`, the phone's fingerprint, the hub's fingerprint). The phone's certificate is one for this
+call only. So who listens in learns that somebody has the app open here, but neither who, nor which hubs they know.
+
+*The answer.* The hub connects to the phone, sends `{"type":"nameplate", name, code, found}` and closes. `code` is its *card*: a code like the one that is printed on it, with its current address
+and with a password that follows from its fingerprint, the first 18 bytes of SHA-256(`pair2peer card`, fingerprint) in base64. `found` says what its policy means for a stranger: `guest`, `ask` or
+`no`. The phone calls again until nobody else answers, for 1.2 s each time. (Where only the name works, one of several hubs answers.)
+
+With the card it's as if the hub's code had been scanned (1.3), and what comes next is up to the hub's policy. In Chrome, Firefox and WebKit, on an imitated home
+network, a hub is on the screen 1.1 to 1.7 s after the page has been opened (WebKit: 2.7 s), and a tap connects within half a second.
+
+**Moved hubs.** If a hub doesn't answer within 0.4 s at the address in its code, the phone asks for that hub (`only`) and tries again at the address on its card, with the password
+from the code. So a printed code stays good when the router gives the hub another address: 0.7 to 0.9 s with the page, 1.3 to 2.4 s in WebKit.
+
+**What it means for security.** Anybody could put up a nameplate, and say that they are any hub. It's a hint where to go, like every name in a local network. A hub that the
+phone has a code of, or has met, is recognised by its fingerprint. For one that it has only found, the number at the door (5.2) shows both sides at once that nobody is in between.
 
 ## 2. Code format v3
 
@@ -722,12 +764,15 @@ JSON object with a string `type`:
 | | `place: { at, ports }` | where it can be called next time (1.4) |
 | | `relay` | does it have a relay in its settings? Then nobody needs to offer it one |
 | | `asks: true` | it uses a relay for the app only if someone on both wants that (1.5); missing before 4.9 |
+| | `door: true` | it can show a number at the door (5.2); missing before 4.11 |
+| | `as: "guest"` | from a hub: you're only a guest here |
 | | `rolls: true` | a Chrome that can't choose its connections' names any more (1.3, *Rolling names*) |
 | | `kind: "browser"` or `"hub"`, `can`, `code` | what it can do; a hub's code |
 | | `has` | the parts others can ask to use (5.3); missing from versions before 3.17 |
 | | `apps` | what one can do with it in a room (5.4); missing before 4.0, which have `parts`, `chat` and `draw` |
 | `bye` | `closing`, `only` | goodbye; `closing: true` if only the page is closing, `only: true` if it's for you alone: then neither calls the other when a third one mentions it |
 | `meet`, `knock-proof` | | about how they connected (1.4, 1.3) |
+| `door` | `promise`, `mine`, `value`, `in`, … | somebody has to make sure who this is, before anything else (5.2) |
 | `members`, `signal` | `members: [{ fp, name, hub, code, far }]`, … | how a group forms (`src/group/group.js`) |
 | `moved` | | the last message over this connection; the rest comes over a direct one (1.5) |
 | `way` | `relay`, `ask`, `saw`, `use`, `back` | about a connection through a relay (1.5): is there one; look for a direct way now; what this device saw when there was none; someone here wants to use the relay; a code to come back with |
@@ -748,7 +793,10 @@ A message that is not a JSON object with a `type` is treated as `chat` text, whi
 by the sender and dropped by the receiver; a canvas `state-sync` that wouldn't fit keeps the newest
 strokes.
 
-### 5.2 Check code
+A hub counts a connection from the first message on it, and then drops any other one to the same device. So a phone
+that has got there in two ways at once says `hello` only on the one that it keeps, and closes the other.
+
+### 5.2 Check code, and the number at the door
 
 Both screens show a six-character code once connected:
 
@@ -761,6 +809,32 @@ code   = first 30 bits of digest as 6 characters of 0123456789ABCDEFGHJKMNPQRSTV
 Each device computes it from its own fingerprint and the one in the code it scanned. Because DTLS
 only completes if the certificates match those fingerprints, equal codes confirm that the two
 devices in your hands are the two ends of the connection.
+
+**The number at the door.** Where the policy wants somebody to make sure of a device before it gets in ([design](design.md#connecting-and-getting-in)), the one that has come shows four digits, and
+somebody where it wants to go types them in ([`src/access/door.js`](../src/access/door.js), [`number.js`](../src/access/number.js)). These messages come right after the channel has
+opened, before the `hello` of the one that asks. A is the one that asks, B the one that has come:
+
+| | `door` | |
+|---|---|---|
+| A → B | `promise` | wait. SHA-256(`pair2peer number`, 1, *a*) in base64, with *a* 16 random bytes |
+| B → A | `mine` | *b*, 16 random bytes. Only the first one counts |
+| A → B | `value` | *a*. B checks that it's what A has promised |
+| A → B | `asked: n` | from a hub: so many people have been asked. 0: nobody is there |
+| A → B | `in: "member"` or `"guest"` | you're in |
+| A → B | `in: false`, `why` | you aren't. `no`: somebody said so. `number`: three wrong ones. `closed`: nobody new gets in here |
+
+```
+number = first 6 bytes of SHA-256("pair2peer number", 2, fpA, fpB, a, b), big-endian, mod 10000, as 4 digits
+```
+
+It doesn't matter what the two know about each other. Somebody in between has another certificate towards each side, so the two get different numbers, and can't do anything
+about that: whoever says its value first doesn't know the other one's yet, and has promised its own. One attempt in 10,000 gets lucky, and each takes a person who types in a number. This is how
+short authentication strings work in ZRTP ([RFC 6189](https://www.rfc-editor.org/rfc/rfc6189), 4.4.1.1). The number itself is never sent.
+
+A hub has nobody who could type anything in, so it asks its members: `door { who, name }` goes to everyone who is in and can show such a question. The answer is `door { who, number }` or
+`door { who, no: true }`. If the number was wrong the hub says how many tries are `left`, and once it's settled, or the one at the door has left, `gone: true`. Whoever is first lets them in.
+
+As long as someone is at the door, neither side uses the connection for anything else, and nobody in the group hears of them. What arrives for the app meanwhile waits.
 
 ### 5.3 Using each other's parts
 
@@ -944,8 +1018,8 @@ admit members.
   has room for still counts. And whoever sees a code no longer learns the whole SHA-256, by which devices find each other again (see *Meeting again*).
 - **Proximity.** A QR code can be photographed and shown somewhere else. Since 4.8 the copy is good there, too, for as long as the
   code is on screen and 20 seconds longer: whoever has it can get in by mail (1.6). A link that was sent is good for a week, for one
-  device. Everyone who gets in shows up in the list of devices, and can do no more than ask. *Both phones must scan* keeps out those
-  who have only seen the screen, and with *Use the internet where it helps* off a copy is only usable from the same network. (A relay
+  device. Everyone who gets in shows up in the list of devices, and can do no more than ask. *Check new devices* keeps out those
+  who have only seen the screen, or have a link that wasn't meant for them (5.2), and with *Use the internet where it helps* off a copy is only usable from the same network. (A relay
   in a code, 1.5, lets nobody in with a single scan either: doors are at home, and an offer without them doesn't listen for knocks
   while it can be reached from outside.) FIDO's cross-device sign-in adds a Bluetooth proximity check for
   this reason; pair2peer relies on people seeing who has joined, and on the check code.
@@ -957,13 +1031,16 @@ admit members.
   way before someone on both devices has agreed to it, and shows a red margin as long as it does. The relay's name and password stay on
   the device where they were entered, unless someone there offers them to a connected device and someone here accepts. With *Use the
   internet where it helps* off the browser contacts nothing but the other device, and a relay if one has been entered.
+- **What others on the network hear.** While a device shows its code it asks every few seconds, then less and less often, which hubs are here (1.8). From that anyone there
+  can tell that somebody has the app open, but not who. A hub answers with its name and its fingerprint unless its policy is `closed`.
 - **Not covered yet.** Someone who photographs both screens
   learns fingerprints and ICE credentials, but cannot complete DTLS without the private keys, which
   never leave the browser.
 
 - **The check code** is a 30-bit hash of both fingerprints. It confirms a pairing in which both
   devices scanned each other. It must not be the only thing that authenticates a device: with one
-  side unscanned, a certificate giving the same code can be found in about 2^30 tries.
+  side unscanned, a certificate giving the same code can be found in about 2^30 tries. The number at the door is for that. It's shorter, but nobody can
+  look for a certificate to go with it, because it also follows from random values that come later.
 
 - **Lending parts** (5.3) takes a tap on the device that lends, for every part and every connection. Being called (5.8) takes
   one, too. In the app nothing else starts a camera or a microphone for someone else. The question names the other device as that one calls itself,
