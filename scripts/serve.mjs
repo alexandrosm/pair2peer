@@ -42,7 +42,9 @@ const files = new Map();
 for (const f of fs.readdirSync(dist, { recursive: true, withFileTypes: true })) {
   if (!f.isFile() || f.name === 'sw.js') continue;   // no service worker: the page is always this one
   const full = path.join(f.parentPath, f.name);
-  files.set(`/${path.relative(dist, full).split(path.sep).join('/')}`, { body: fs.readFileSync(full), type: TYPES[path.extname(f.name)] ?? 'application/octet-stream' });
+  const at = `/${path.relative(dist, full).split(path.sep).join('/')}`, file = { body: fs.readFileSync(full), type: TYPES[path.extname(f.name)] ?? 'application/octet-stream' };
+  files.set(at, file);
+  if (f.name === 'index.html') files.set(at.slice(0, -f.name.length), file);
 }
 const page = files.get('/index.html');
 page.body = Buffer.from(page.body.toString().replace('<head>', `<head>\n  <meta name="pair2peer-lan" content="${address}:${port}">`));

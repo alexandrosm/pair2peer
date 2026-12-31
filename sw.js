@@ -30,7 +30,8 @@ self.addEventListener('fetch', event => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const navigation = request.mode === 'navigate';
-    const hit = await cache.match(request, { ignoreSearch: navigation }) || (navigation && await cache.match('./'));
-    return hit || fetch(request);
+    const hit = await cache.match(request, { ignoreSearch: navigation });
+    // There are other pages here as well, such as example/. They aren't kept, so without a network it's the app instead.
+    return hit || fetch(request).catch(async err => (navigation && await cache.match('./')) || Promise.reject(err));
   })());
 });

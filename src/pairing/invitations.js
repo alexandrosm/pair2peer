@@ -8,7 +8,7 @@
 import { decode, encodeInfo } from '../codec/sdp-codec-v3.js';
 import { freshCreds } from './knock.js';
 
-const KEY = 'pair2peer.invitations', LATE_KEY = 'pair2peer.expected';
+const KEY = 'invitations', LATE_KEY = 'expected';
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const MOST = 5;                  // the newest ones count
 const LATE_MS = 20000;
@@ -25,11 +25,11 @@ export class Invitations {
   #store;
   #tab;
 
-  /** `store`: where to keep them, such as localStorage. Without one they are gone with the page. `tab`: likewise for the other two. */
+  /** `store`: where to keep them (../storage.js). Without one they are gone with the page. `tab`: likewise for the other two. */
   constructor(store = null, tab = null) {
     this.#store = store;
     this.#tab = tab;
-    const saved = (where, key) => { try { return JSON.parse(where?.getItem(key) ?? '[]').filter(i => typeof i?.secret === 'string'); } catch { return []; } };
+    const saved = (where, key) => { const list = where?.read(key); return Array.isArray(list) ? list.filter(i => typeof i?.secret === 'string') : []; };
     this.#list = saved(store, KEY);
     this.#late = saved(tab, LATE_KEY);
   }
@@ -82,10 +82,10 @@ export class Invitations {
 
   #keepLate(list) {
     this.#late = list.filter(i => i.until > Date.now());
-    try { this.#tab?.setItem(LATE_KEY, JSON.stringify(this.#late)); } catch { /* this page only */ }
+    this.#tab?.write(LATE_KEY, this.#late);
   }
   #save(list) {
     this.#list = list;
-    try { this.#store?.setItem(KEY, JSON.stringify(list)); } catch { /* this page only */ }
+    this.#store?.write(KEY, list);
   }
 }

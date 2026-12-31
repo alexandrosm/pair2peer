@@ -81,7 +81,7 @@ export class Scanner {
     // Computers often don't say which way their camera faces, and it's hardly ever away from the screen.
     const actual = stream.getVideoTracks()[0]?.getSettings?.().facingMode;
     this.#front = actual ? actual === 'user' : facing === 'user' || matchMedia('(pointer: fine)').matches;
-    this.#video.classList.toggle('mirrored', this.#front);
+    this.#video.style.transform = this.#front ? 'scaleX(-1)' : '';       // as in a mirror
     await this.#video.play().catch(() => {});
     try {
       this.#reader = await reader;

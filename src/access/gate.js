@@ -51,12 +51,14 @@ export class Gate extends EventTarget {
   static waits = ({ gate, way }) => !!(gate?.ours && !gate.open && way?.relayed);
 
   /**
-   * Someone has just connected, and the policy says 'member', 'guest' or 'ask'. Call this before anything else is said to them, or they might
-   * take it that they're in.
+   * Someone has just connected, and the policy says 'member', 'guest' or 'ask'. Or 'wait', if it takes a while to say so: then it's up to
+   * `link.gate.asks`. Call this before anything else is said to them, or they might take it that they're in. `apart`: guests are here for us, not for
+   * each other.
    */
-  admit(link, as) {
-    link.gate = { open: false, ours: this.#yes.has(link.id), theirs: false, told: false, waiting: [], as: as === 'ask' ? null : as, asks: null, shows: null };
-    if (as === 'ask') link.gate.asks = this.#door(link, true);
+  admit(link, as, { apart = false } = {}) {
+    const waits = as === 'ask' || as === 'wait';
+    link.gate = { open: false, ours: this.#yes.has(link.id), theirs: false, told: false, waiting: [], as: waits ? null : as, apart, asks: null, shows: null };
+    if (waits) link.gate.asks = this.#door(link, true, as === 'wait');
     this.#settle(link);
   }
 
@@ -95,9 +97,9 @@ export class Gate extends EventTarget {
   /** What has been waiting. */
   release(link) { return link.gate.waiting.splice(0); }
 
-  #door(link, asks) {
+  #door(link, asks, wait = false) {
     return new Door({
-      asks, ours: this.#ours, theirs: link.fp, send: msg => this.#group.send(msg, [link]),
+      asks, wait, ours: this.#ours, theirs: link.fp, send: msg => this.#group.send(msg, [link]),
       changed: () => {
         if (!this.#group.links.includes(link)) return;
         if (asks && link.gate.asks.outcome) link.gate.as = link.gate.asks.outcome;
@@ -110,7 +112,7 @@ export class Gate extends EventTarget {
   #settle(link, changed = false) {
     const { gate, way } = link, relayed = way?.relayed ?? null;
     if (!gate || !this.#group.links.includes(link)) return;
-    this.#group.setApart?.(link, Gate.atDoor(link));
+    this.#group.setApart?.(link, Gate.atDoor(link) || (gate.apart && gate.as === 'guest'));
     if (relayed === null) return;
     // It's direct, so there's nothing to agree to. If it doesn't stay that way, someone has to say so again.
     if (!relayed && gate.ours) {

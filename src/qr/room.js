@@ -2,9 +2,13 @@
 
 import { mode } from 'lean-qr';
 import { digitsFor, linkHead } from '../codec/link.js';
-import { MARGIN } from './render.js';
 
 const CAPACITY = { 25: 272, 29: 440, 33: 640, 37: 864, 41: 1088, 45: 1248, 49: 1552, 53: 1856, 57: 2192 };     // modules a side: bits, at level L
+/**
+ * How much white to draw around a code. The standard asks for 4 modules, but readers do as well with 2 (lab/scan), and
+ * then the modules are a tenth bigger in the same space. With none at all hardly any reader finds the code.
+ */
+export const MARGIN = 2;
 export const SMALLEST = 33;      // below that there isn't enough room for what a code has to say
 
 const bitsOf = (text, version) => {

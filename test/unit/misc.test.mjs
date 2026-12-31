@@ -2,10 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { codeToText, textToCode } from '../../src/codec/text.js';
-import { decodeMessage, encodeMessage } from '../../src/net/protocol.js';
+import { MAX_MESSAGE_BYTES, dataOf, decodeMessage, encodeMessage, messageOf, sizeOf } from '../../src/net/protocol.js';
 import { classifyAddress, describePath, dtlsVersionName, formatEndpoint } from '../../src/net/diagnostics.js';
-import { iceServersFor } from '../../src/net/relay.js';
-import { PUBLIC_STUN } from '../../src/settings.js';
+import { PUBLIC_STUN, iceServersFor } from '../../src/net/relay.js';
 import { isOlder } from '../../src/build-info.js';
 
 test('code text round trips with or without the prefix and stray whitespace', () => {
@@ -25,8 +24,23 @@ test('messages: JSON with a type, plain text as chat, junk ignored', () => {
   assert.deepEqual(decodeMessage(encodeMessage({ type: 'chat', text: 'hi' })), { type: 'chat', text: 'hi' });
   assert.deepEqual(decodeMessage('hello from 3.0'), { type: 'chat', text: 'hello from 3.0' });
   assert.deepEqual(decodeMessage('{"no":"type"}'), { type: 'chat', text: '{"no":"type"}' });
-  assert.equal(decodeMessage(new ArrayBuffer(4)), null);
+  assert.equal(decodeMessage(new Blob(['x'])), null);
   assert.equal(decodeMessage('x'.repeat(300 * 1024)), null);
+});
+
+test('messages: what an app sends arrives as it was, and never as one of ours', () => {
+  const over = data => dataOf(decodeMessage(encodeMessage(messageOf(data))));
+  for (const data of ['hello', '', 0, null, true, [1, 'a'], {}, { text: 'hi' }, { type: 7 }, { type: 'chat', text: 'hi' }, { type: 'bye', data: 1 }, { type: 'app', data: { type: 'app' } }]) assert.deepEqual(over(data), data);
+  assert.equal(over(undefined), undefined);
+  // An object with a type of its own needs nothing around it, unless it could be taken for one about the connection.
+  assert.deepEqual(messageOf({ type: 'move', to: 'e4' }), { type: 'move', to: 'e4' });
+  for (const type of ['hello', 'bye', 'members', 'signal', 'moved', 'way', 'door', 'app']) assert.equal(messageOf({ type }).type, 'app');
+  // Bytes.
+  const bytes = Uint8Array.of(1, 2, 3), wire = encodeMessage(messageOf(bytes));
+  assert.equal(wire, bytes, 'nothing is done to them');
+  assert.deepEqual(dataOf(decodeMessage(wire.buffer)), bytes);
+  assert.equal(decodeMessage(new ArrayBuffer(MAX_MESSAGE_BYTES + 1)), null);
+  assert.deepEqual([bytes, { type: 'x' }, 'é'].map(data => sizeOf(messageOf(data))), [3, 12, 26]);
 });
 
 test('address classification', () => {
