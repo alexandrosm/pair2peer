@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { POLICIES, policyOf } from '../../src/access/policy.js';
 import { People } from '../../lab/super-hub/people.mjs';
 
@@ -40,4 +41,22 @@ test('people: who has been in stays known, until somebody throws them out', t =>
   assert.equal(policyOf(people.policy).code, 'guest');
   fs.writeFileSync(path.join(state, 'new', 'people.json'), '{');
   assert.deepEqual([people.known(a), people.known(b)], ['no', 'no']);
+});
+
+test('the hub installs on its own: whatever it needs is in its own package.json', () => {
+  const file = name => fileURLToPath(new URL(`../../${name}`, import.meta.url)), its = file('lab/super-hub/'), todo = [file('lab/super-hub/hub.mjs')], seen = new Set(todo), packages = new Set();
+  for (const at of todo) {
+    for (const [, name] of fs.readFileSync(at, 'utf8').matchAll(/^(?:import|export)\s(?:[^'";]*\sfrom\s+)?'([^']+)'/gm)) {
+      if (name.startsWith('node:')) continue;
+      if (name.startsWith('.')) {
+        const next = path.resolve(path.dirname(at), name);
+        if (!seen.has(next)) { seen.add(next); todo.push(next); }
+      } else {
+        assert.ok(at.startsWith(its), `${at} needs ${name}, and wouldn't find it there`);
+        packages.add(name);
+      }
+    }
+  }
+  assert.ok(seen.size > 15, 'it has looked at all of it');
+  assert.deepEqual([...packages].sort(), Object.keys(JSON.parse(fs.readFileSync(path.join(its, 'package.json'), 'utf8')).dependencies).sort());
 });
