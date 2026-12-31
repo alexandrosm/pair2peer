@@ -1,29 +1,19 @@
 // The package (lib/, docs/package.md) as another app uses it: the example page, and pages with nothing on them but the package.
-import test, { after, before, beforeEach } from 'node:test';
+import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { startMail } from '../../lab/mail/server.mjs';
 import { startRelay } from '../../lab/relay/turn.mjs';
 import { scanToText } from '../../src/codec/link.js';
 import { QRReader } from '../../src/qr/reader.js';
-import { cutOff, launchBrowser, outThere, sleep, startServer } from './helpers.mjs';
+import { cutOff, follow, launchBrowser, note, outThere, sleep, startServer } from './helpers.mjs';
 
-let server, browser, log = [], t0 = 0, pages = 0;
+let server, browser;
 before(async () => { server = await startServer(undefined, { pages: { 'blank/': '<!DOCTYPE html><title>A page</title>' } }); browser = await launchBrowser(); });
-beforeEach(() => { [log, t0, pages] = [[], Date.now(), 0]; });
 after(async () => { await browser?.close(); await server?.close(); });
 
-/** What the pages log is kept, by the letter of the page. */
-const note = text => log.push(`${((Date.now() - t0) / 1000).toFixed(1).padStart(5)} ${text}`);
-async function newPage(context) {
-  const page = await (context ?? await browser.createBrowserContext()).newPage(), name = String.fromCharCode(65 + pages++);
-  page.on('console', m => note(`${name}: ${m.text()}`));
-  return page;
-}
-/** If it doesn't come to that, the log says what has: some things only happen on machines that nobody can look at. */
-const until = (page, fn, arg = null, ms = 8000) => page.waitForFunction(fn, { polling: 50, timeout: ms }, arg).catch(async err => {
-  throw new Error(`${err.message} for ${fn}\n${await browser.version()}\n${log.join('\n')}`);
-});
+const newPage = async context => follow(await (context ?? await browser.createBrowserContext()).newPage());
+const until = (page, fn, arg = null, ms = 8000) => page.waitForFunction(fn, { timeout: ms }, arg);
 
 /** A device with a page that has only the package on it. `options`: for new Pair2Peer. They can hold functions, as this runs there. It remembers all that happens. */
 async function device(options = () => ({}), { context = null, at = '', as = null, start = true } = {}) {
