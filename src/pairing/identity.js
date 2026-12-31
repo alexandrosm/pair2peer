@@ -16,6 +16,8 @@ const RENEW_BEFORE = 14 * DAY;     // a new certificate is a new identity: other
 export const MAX_PEERS = 12;       // each one is a guess to try when someone unknown connects
 const MAX_PLACES = 4;              // for each of them: home, work, …
 
+const mayKeep = () => { try { return !!globalThis.isSecureContext && !!globalThis.indexedDB; } catch { return false; } };
+
 function open(name) {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(name, 1);
@@ -66,7 +68,7 @@ export class Identity {
   /** `name`: of the database. Every app has its own (../storage.js). */
   static async load({ keep = true, name = 'pair2peer' } = {}) {
     const id = new Identity();
-    if (keep && globalThis.isSecureContext && globalThis.indexedDB) {
+    if (keep && mayKeep()) {
       try {
         const db = await open(name);
         let [cert, peers] = await transact(db, 'readonly', (s, done) => {

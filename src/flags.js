@@ -15,9 +15,10 @@ export const EXPERIMENTS = {
 };
 
 const KEY = 'pair2peer.flags';
+const shelf = () => { try { return globalThis.localStorage; } catch { return null; } };       // not even looking is allowed if somebody blocks all cookies
 const known = (names, experiments) => [...new Set(names)].filter(n => Object.hasOwn(experiments, n));
 
-export function loadFlags({ search = globalThis.location?.search ?? '', storage = globalThis.localStorage, experiments = EXPERIMENTS } = {}) {
+export function loadFlags({ search = globalThis.location?.search ?? '', storage = shelf(), experiments = EXPERIMENTS } = {}) {
   let names = [];
   try { names = JSON.parse(storage?.getItem(KEY) || '[]'); } catch { names = []; }
   if (!Array.isArray(names)) names = [];
@@ -29,7 +30,7 @@ export function loadFlags({ search = globalThis.location?.search ?? '', storage 
   return new Set(known(names, experiments));
 }
 
-export function saveFlags(flags, { storage = globalThis.localStorage, experiments = EXPERIMENTS } = {}) {
+export function saveFlags(flags, { storage = shelf(), experiments = EXPERIMENTS } = {}) {
   try { storage?.setItem(KEY, JSON.stringify(known([...flags], experiments))); } catch { /* private mode: flags last for this visit */ }
 }
 

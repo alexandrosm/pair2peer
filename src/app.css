@@ -154,8 +154,8 @@ h3 { font-size: 1rem; margin: 10px 0 0; }
 .pair[data-connected]:not([data-door]) .qr-card[data-state="empty"] { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b7f4f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='m8.5 12.3 2.4 2.4 4.6-5'/%3E%3C/svg%3E") center / 42% no-repeat; }
 .pair[data-connected]:has(#camera-off:not([hidden])) .their-half { flex-basis: auto; min-height: 0; display: grid; }
 .pair[data-connected] .camera-off { position: static; padding: 14px 28px; }
-.pair[data-connected][data-no-code] :is(.your-half, .their-half, .cant-scan) { display: none; }
-.pair[data-connected][data-no-code] { background: var(--bg); }
+.pair[data-connected][data-no-code] :is(.your-half, .their-half, .cant-scan), .pair[data-unable] :is(.your-half, .their-half, .cant-scan) { display: none; }
+.pair[data-connected][data-no-code], .pair[data-unable] { background: var(--bg); }
 @media (orientation: landscape) and (max-height: 560px) {
   .pair[data-connected] { grid-template-rows: auto auto 1fr auto; }
   .pair[data-connected] .your-half { grid-area: 1 / 1 / 5 / 2; }

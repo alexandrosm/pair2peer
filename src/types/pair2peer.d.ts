@@ -85,9 +85,9 @@ export interface Code {
  * How it stands with the next device. `starting`: there's a code in a moment. `ready`: scan it. `scanned`: somebody has, and now it's this device's turn. `answered`: this one
  * has scanned another one. If that takes long, it has to be scanned as well. `hub`: likewise, but a hub only has to be in reach. `connecting`. `waiting`: a link has opened
  * this page, and whoever sent it isn't there yet. `alone`: likewise, and this device isn't online. `no-network`: the browser sees none. `full`: there's no room for one
- * more. `off`: it hasn't started, or is paused.
+ * more. `off`: it hasn't started, or is paused. `unable`: this browser has no WebRTC, so it can't connect to anything.
  */
-export type State = 'starting' | 'ready' | 'scanned' | 'answered' | 'hub' | 'connecting' | 'waiting' | 'alone' | 'no-network' | 'full' | 'off';
+export type State = 'starting' | 'ready' | 'scanned' | 'answered' | 'hub' | 'connecting' | 'waiting' | 'alone' | 'no-network' | 'full' | 'off' | 'unable';
 export type ScanResult = 'answered' | 'connecting' | 'duplicate' | 'connected' | 'own-code' | 'stale' | 'invalid' | 'unsupported' | 'restarted' | 'ignored' | 'error' | 'closed';
 
 export interface Hub { id: string; name: string; found: 'ask' | 'guest' }

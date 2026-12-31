@@ -50,10 +50,21 @@ test('package: it can be made without a page around it, as when a server draws o
   assert.equal(p.send('nobody is there'), 0);
 });
 
+test('package: without WebRTC it says that it\'s no use here, and leaves it at that', async () => {
+  const p = new main.Pair2Peer({ app: 'Chess', internet: false }), happened = [];
+  for (const type of ['change', 'news', 'trouble', 'preparing', 'code']) p.on(type, () => happened.push(type));
+  await p.start();
+  assert.deepEqual([p.state, p.code, p.trouble, happened], ['unable', null, null, ['change']]);
+  p.resume();
+  await p.renew();
+  assert.deepEqual([await p.scan('something'), p.invite(), p.state, happened], ['ignored', null, 'unable', ['change']]);
+  p.stop();
+});
+
 test('words: for every state, everything that can happen and every reason, by the name of the app', () => {
   const say = wordsFor({ app: 'Chess' }), kinds = name => [...new RegExp(`${name}[^;]*?'([^;]+);`).exec(types)[0].matchAll(/'([\w-]+)'/g)].map(([, kind]) => kind);
   const states = kinds('export type State ='), news = kinds('kind: (?=\'here)'), troubles = kinds('readonly kind:');
-  assert.deepEqual([states.length, news.length, troubles.length], [11, 13, 10]);
+  assert.deepEqual([states.length, news.length, troubles.length], [12, 13, 10]);
 
   const p = { doors: [], devices: [], connected: false, max: 8, single: false, phase: 'offering' };
   for (const state of states) if (state !== 'off') assert.match(say.state({ ...p, state }).text, /^[A-Z].{8,}/, state);

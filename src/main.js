@@ -214,7 +214,7 @@ const scanNow = () => { if (!useCamera && !screens.depth && canUseCamera()) turn
 let nextNote = null, lastNote = [''];
 /** Change something that the code on screen depends on, so that there's a new one. `note`: what to say about it. */
 function renewCode(note, change = () => p.renew()) {
-  if (!['off', 'full'].includes(p.state)) nextNote = [note, p.connected ? 'info' : 'warn'];
+  if (!['off', 'full', 'unable'].includes(p.state)) nextNote = [note, p.connected ? 'info' : 'warn'];
   change();
 }
 
@@ -305,6 +305,7 @@ function showView() {
   $('view-pair').toggleAttribute('data-connected', p.connected);
   $('view-pair').toggleAttribute('data-door', !!waitsHere() && !p.devices.length);
   $('view-pair').toggleAttribute('data-no-code', ['off', 'full'].includes(p.state));
+  $('view-pair').toggleAttribute('data-unable', p.state === 'unable');
   $('details').hidden = !p.connected;
   p.onScreen = !screens.depth && !first;
 }

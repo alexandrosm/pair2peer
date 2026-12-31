@@ -33,6 +33,8 @@ It's one file of 170 KB (63 KB compressed) with no dependencies. The [demo](http
 
 Open that page on two devices and scan one with the other. The page has to be the same address on both, since the code is a link to it.
 
+**Trying it on one computer:** tap *Send a link* in one tab, and open it in another. That takes the option `remember: false`. Without it, two tabs of one browser are the same device.
+
 **Get it** in one of these ways:
 
 - Copy the files you need next to your page: [`pair2peer.js`](https://alexandrosm.github.io/pair2peer/lib/pair2peer.js) and, if you want them,
@@ -155,6 +157,8 @@ have the details.
 - **The same `app` on both.** Others hear that this isn't for them. Two apps at the same web address don't get in each other's way either: each has its own memory.
 - **Safari forgets.** After seven days of use without a visit it deletes what a page has kept, the devices it knows included, unless the page is on the Home Screen.
 - **Browsers.** Tested with Chrome, Firefox and WebKit, Safari's engine. Meeting again without a scan takes Chrome on one side. More in the [README](../README.md#what-works-today).
+- **Where people have shut things off.** With all cookies blocked it works as well, but remembers nobody. Without WebRTC, as on an iPhone in Lockdown Mode, nothing can connect: then `p.state` is
+  `unable`, and `say.state(p)` says what to do about it.
 - **Android 17** keeps Chrome off the Wi-Fi until somebody allows *Nearby devices*. That's a `trouble`, and `trouble.allow()` asks for it.
 - **It may still change.** There's no version 1 of the package yet, and it isn't on npm. What devices say to each other stays compatible.
 - **It has no license yet**, so all rights are reserved for now.

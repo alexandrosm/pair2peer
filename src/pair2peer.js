@@ -93,6 +93,7 @@ export class Pair2Peer extends Emitter {
   #known = null;                 // the same, once we know
   #ends = [];                    // what to undo when it's over
   #paused = true;                // before start(), too
+  #unable = false;               // this browser has no WebRTC
 
   #pairing = false;              // there is a code, or will be in a moment
   #session = null;               // its pairing. Once it connects, it belongs to the group
@@ -207,9 +208,10 @@ export class Pair2Peer extends Emitter {
    * How it stands with the next device. `starting`: there's a code in a moment. `ready`: scan it. `scanned`: somebody has, and now it's our turn to scan. `answered`: we
    * have scanned somebody's. If it takes long, they have to scan ours. `hub`: likewise, but that needs nothing except to be in reach. `connecting`. `waiting`: we've come with a
    * link, and whoever sent it isn't there yet. `alone`: likewise, and we aren't online. `no-network`: the browser sees none. `full`: there's no room for one more. `off`: before
-   * start(), or somebody has paused it.
+   * start(), or somebody has paused it. `unable`: this browser has no WebRTC, so there will never be a code.
    */
   get state() {
+    if (this.#unable) return 'unable';
     if (this.#paused) return 'off';
     if (!this.#pairing) return 'full';
     if (!this.#session) return 'starting';
@@ -336,6 +338,8 @@ export class Pair2Peer extends Emitter {
    * brought us here, we connect to whoever it's from. Resolves once there is a code.
    */
   async start() {
+    this.#unable = !globalThis.RTCPeerConnection;
+    if (this.#unable) return this.#tell();
     this.load();
     if (!this.#ends.length) this.#listen();
     this.#paused = false;
@@ -365,7 +369,7 @@ export class Pair2Peer extends Emitter {
     this.#tell();
   }
   resume() {
-    if (!this.#paused) return;
+    if (!this.#paused || this.#unable) return;
     this.#paused = false;
     this.#tend();
     this.#wayBack.goOn();

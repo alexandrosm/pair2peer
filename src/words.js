@@ -19,6 +19,9 @@ const age = minutes => {
 };
 const NEWER = app => `That code comes from a newer version of ${app}. Reload this page to update.`;
 
+// On an iPhone all browsers are Safari inside, so it's no use to try another one.
+const isApple = ({ userAgent = '', maxTouchPoints = 0 } = globalThis.navigator ?? {}) => /iPhone|iPad/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
+
 // By p.state. `us`: the name of the app.
 const STATE = {
   starting: () => 'Preparing your code…',
@@ -32,6 +35,8 @@ const STATE = {
   alone: () => 'This device isn\'t online. The link works as soon as it is',
   full: ({ max, single, devices }) => (single ? 'This browser can only connect to one device at a time.' : max > 2 ? `That's everyone there's room for: ${max} devices.`
     : devices.length ? `Connected to the ${devices[0].name}` : ''),
+  unable: () => (isApple() ? 'This browser can\'t connect to other devices, probably because of Lockdown Mode. Safari can turn that off for this page alone (page menu → Website Settings), which takes away some protection.'
+    : 'This browser can\'t connect to other devices. Open this page in Chrome, Firefox or Safari.'),
 };
 const TURN = ['scanned', 'answered', 'hub'];
 
@@ -73,7 +78,7 @@ export function wordsFor({ app: us = 'this app', settings = false } = {}) {
       const { state, connected, max, single, devices } = p, waits = p.doors.find(d => d.asks && d.device);
       if (waits) return words(`${waits.name} is waiting. What number does it show?`, 'turn');
       if (state === 'no-network') return words(p.phase === 'offering' ? NO_NETWORK.title : `${NO_NETWORK.title}. ${NO_NETWORK.text}`, 'warn');
-      return words(STATE[state]?.({ connected, camera, facing, max, single, devices, us }) ?? '', TURN.includes(state) ? 'turn' : 'info');
+      return words(STATE[state]?.({ connected, camera, facing, max, single, devices, us }) ?? '', TURN.includes(state) ? 'turn' : state === 'unable' ? 'warn' : 'info');
     },
 
     /** What has just happened, as { text, tone, ms }. */

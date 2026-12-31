@@ -166,7 +166,7 @@ export function mountPanel(p, where, { link = true } = {}) {
     }
 
     // Whatever these are about comes first.
-    const free = !all.length, wanted = free && !['full', 'off', 'waiting', 'alone'].includes(state), code = wanted && open;
+    const free = !all.length, wanted = free && !['full', 'off', 'waiting', 'alone', 'unable'].includes(state), code = wanted && open;
     const { text, tone } = news ?? (elsewhere ? { text: 'You opened this link before, and it goes on in that tab. You can close this one.', tone: 'info' } : connected && !open ? { text: '', tone: 'info' } : say.state(p, { camera: canScan, facing: !!camera?.running && camera.front }));
     if (status.textContent !== text) status.textContent = text;
     status.dataset.tone = tone;

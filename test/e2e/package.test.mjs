@@ -74,6 +74,17 @@ async function pair(a, b) {
 }
 const named = (name, more = '') => `() => ({ app: 'Test', name: '${name}', ${more} })`;
 
+test('package: two tabs of one browser are the same device, unless it remembers nobody', async () => {
+  const a = await device(named('One')), b = await device(named('Two'), { context: a.context });
+  assert.equal(await scan(b, a), 'own-code');
+  await b.run(() => p.stop());
+  await a.run(() => p.stop());
+  const [c, d] = [await device(named('One', 'remember: false'), { context: a.context }), await device(named('Two', 'remember: false'), { context: a.context })];
+  assert.equal(await scan(d, c), 'answered');
+  await Promise.all([connected(c), connected(d)]);
+  await a.close();
+});
+
 test('package: devices that know each other connect by themselves, until somebody says goodbye, and the app at the same address next door has its own', async () => {
   const [a, b] = await Promise.all(['Kitchen', 'Hall'].map(name => device(named(name))));
   await pair(a, b);
