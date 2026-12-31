@@ -165,7 +165,7 @@ test('addresses that turn up later follow, together, and also if they get there 
 
 // ---------- links ----------
 
-const store = () => { const all = {}; return { all, getItem: k => all[k] ?? null, setItem: (k, v) => { all[k] = v; } }; };
+const store = () => { const all = {}; return { all, read: k => JSON.parse(all[k] ?? 'null'), write(k, v) { all[k] = JSON.stringify(v); } }; };
 
 test('an invitation says who sent it and how to write to them, and nothing else, and fits into a short link', () => {
   const invitations = new Invitations(), code = invitations.make(fp(1)), info = decode(code), link = invitationToLink(code, 'https://alexandrosm.github.io/pair2peer/');
@@ -195,14 +195,14 @@ test('invitations: good for one device, for a week, and after the app has been c
   assert.equal(later.list.length, 4);
   later.clear();
   assert.deepEqual(new Invitations(kept).list, []);
-  assert.deepEqual(new Invitations({ getItem: () => 'nonsense' }).list, []);
+  assert.deepEqual(new Invitations({ read: () => 'nonsense' }).list, []);
 });
 
 test('a device that may lose us gets a code to come back with: for this one only, the same every time, as long as this page is there', t => {
   t.mock.timers.enable({ apis: ['Date'], now: 1e12 });
   const kept = store(), tab = store(), invitations = new Invitations(kept, tab), code = invitations.expect(fp(2), fp(1)), { pwd: secret, fp: whose } = decode(code);
   assert.deepEqual([isInvitation(decode(code)), whose, invitations.admits(secret, fp(2)), invitations.admits(secret, fp(3))], [true, fp(1), true, false]);
-  assert.deepEqual([kept.all, Object.keys(tab.all)], [{}, ['pair2peer.expected']], 'not in other tabs');
+  assert.deepEqual([kept.all, Object.keys(tab.all)], [{}, ['expected']], 'not in other tabs');
   t.mock.timers.tick(3 * 3600 * 1000);
   // The page is loaded again, and they are connected again. Whoever hasn't heard of that yet has the code from before.
   const later = new Invitations(kept, tab), third = decode(later.expect(fp(3), fp(1))).pwd;

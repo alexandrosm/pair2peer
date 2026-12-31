@@ -7,7 +7,8 @@ import { codeToLink, linkToCode, scanToCode } from '../../src/codec/link.js';
 import { codeToText, textToCode } from '../../src/codec/text.js';
 import { deskOf, fits, splitDoors, wantsNames } from '../../src/pairing/knock.js';
 import { modulesFor, roomIn, roomsFor } from '../../src/qr/room.js';
-import { MARGIN, makeQR } from '../../src/qr/render.js';
+import { makeQR } from '../../src/qr/render.js';
+import { MARGIN } from '../../src/qr/room.js';
 
 const HOME = 'https://alexandrosm.github.io/pair2peer/';
 const rnd = n => new Uint8Array(randomBytes(n)), port = () => 1024 + Math.floor(Math.random() * 64000);

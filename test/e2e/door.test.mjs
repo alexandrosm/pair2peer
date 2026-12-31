@@ -40,7 +40,9 @@ test('a new device shows a number, and gets in once somebody has typed that in',
   await a.page.evaluate(() => pair2peer.send('hello there'));
   await hears(b, 'hello there');
   assert.deepEqual([a.errors, b.errors], [[], []]);
-  // From now on they know each other. Nobody asks again.
+  // From now on they know each other. Nobody asks again. (It takes a moment to write that down.)
+  await Promise.all([a, b].map(d => until(d, () => pair2peer.peers.length === 1)));
+  await sleep(300);
   await Promise.all([a, b].map(d => d.page.goto('about:blank')));
   await sleep(500);
   await Promise.all([a, b].map(d => d.page.goto(server.url, { waitUntil: 'load' })));

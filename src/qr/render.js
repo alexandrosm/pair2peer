@@ -6,6 +6,7 @@
 // helps if a lamp is reflected in the screen, but it takes the room of 16 to 22 bytes. See lab/scan.)
 
 import { generate, mode, correction } from 'lean-qr';
+import { MARGIN } from './room.js';
 
 export function makeQR(content) {
   return generate(typeof content === 'string' ? content : mode.bytes(content), { minCorrectionLevel: correction.L, maxCorrectionLevel: correction.H });
@@ -15,12 +16,6 @@ export const qrVersion = qr => (qr.size - 17) / 4;
 
 const BLACK = [0, 0, 0, 255];
 const WHITE = [255, 255, 255, 255];
-
-/**
- * How much white to draw around a code. The standard asks for 4 modules, but readers do as well with 2 (lab/scan), and
- * then the modules are a tenth bigger in the same space. With none at all hardly any reader finds the code.
- */
-export const MARGIN = 2;
 
 /** Draw `content` (bytes, or a link) into `canvas` at one pixel per module. Scale it up with CSS (`image-rendering: pixelated`). */
 export function renderQR(canvas, content) {

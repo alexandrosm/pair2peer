@@ -252,7 +252,7 @@ export class PairingSession extends EventTarget {
 
   /**
    * `knownPeers`: fingerprints of the devices we remember, whose replies needn't be scanned. `friends`:
-   * those of them to connect to without any scan, as { fp, places, name }. `names`: someone may scan our
+   * those of them to connect to without any scan, as { fp, places, name, quiet } (meet.js). `names`: someone may scan our
    * code with the Chrome that stops pages choosing ICE credentials (names.js). In Chrome: be that one. `iceServers`:
    * see ../net/relay.js. A code is shown before they have answered, and again after that, unless `patient`.
    * `mail`: see ../net/mail.js, or null: then only the two devices take part. `afar`: () => the `iceServers` for connections that are set up by

@@ -9,7 +9,6 @@ import { makeCertificate } from './session.js';
 import { sameBytes } from './bytes.js';
 import { hexToBytes, parseSDP } from '../codec/sdp-codec-v3.js';
 
-const DB = 'pair2peer';
 const STORE = 'identity';
 const DAY = 24 * 60 * 60 * 1000;
 const LIFETIME = 365 * DAY;        // the most browsers allow
@@ -17,9 +16,11 @@ const RENEW_BEFORE = 14 * DAY;     // a new certificate is a new identity: other
 export const MAX_PEERS = 12;       // each one is a guess to try when someone unknown connects
 const MAX_PLACES = 4;              // for each of them: home, work, …
 
-function open() {
+const mayKeep = () => { try { return !!globalThis.isSecureContext && !!globalThis.indexedDB; } catch { return false; } };
+
+function open(name) {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
+    const req = indexedDB.open(name, 1);
     req.onupgradeneeded = () => req.result.createObjectStore(STORE);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -64,11 +65,12 @@ export class Identity {
   /** True if this certificate will still be here next time, so others may remember it. */
   get kept() { return this.#db !== null; }
 
-  static async load({ keep = true } = {}) {
+  /** `name`: of the database. Every app has its own (../storage.js). */
+  static async load({ keep = true, name = 'pair2peer' } = {}) {
     const id = new Identity();
-    if (keep && globalThis.isSecureContext && globalThis.indexedDB) {
+    if (keep && mayKeep()) {
       try {
-        const db = await open();
+        const db = await open(name);
         let [cert, peers] = await transact(db, 'readonly', (s, done) => {
           const c = s.get('certificate');
           const p = s.get('peers');

@@ -17,11 +17,14 @@ const TYPES = {
   '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.map': 'application/json', '.txt': 'text/plain',
 };
 
-export async function startServer(dir = DIST) {
+/** `pages`: others that it has, by their path, as HTML. */
+export async function startServer(dir = DIST, { pages = {} } = {}) {
   if (!fs.existsSync(path.join(dir, 'index.html'))) throw new Error(`${dir} has no index.html; run npm run build first`);
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (!url.pathname.startsWith(BASE_PATH)) { res.writeHead(404).end(); return; }
+    const page = pages[url.pathname.slice(BASE_PATH.length)];
+    if (page) return void res.writeHead(200, { 'Content-Type': TYPES['.html'] }).end(page);
     let file = path.join(dir, decodeURIComponent(url.pathname.slice(BASE_PATH.length)) || 'index.html');
     if (!file.startsWith(dir)) { res.writeHead(403).end(); return; }
     if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
@@ -60,7 +63,9 @@ export async function launchBrowser(extra = [], { keepIn = true, names = [], exe
   const browser = await puppeteer.launch({
     executablePath,
     args: ['--headless=new', '--no-sandbox', ...(keepIn ? ['--no-proxy-server'] : []), ...(rules.length ? [`--host-resolver-rules=${rules.join(', ')}`] : []),
-      '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', ...extra],
+      '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required',
+      // From 162 on it says that it has a mouse, and the app would take every phone for a computer.
+      '--blink-settings=primaryPointerType=1,availablePointerTypes=1,primaryHoverType=1,availableHoverTypes=1', ...extra],
   });
   if (!keepIn) return browser;
   const guard = where => {
@@ -73,14 +78,31 @@ export async function launchBrowser(extra = [], { keepIn = true, names = [], exe
   return guard(browser);
 }
 
+// What the pages have logged, by the letter of the page.
+const trail = [], began = Date.now(), MOST_LINES = 120;
+let pages = 0;
+export function note(text) {
+  trail.push(`${((Date.now() - began) / 1000).toFixed(1).padStart(6)} ${text}`);
+  if (trail.length > MOST_LINES) trail.shift();
+}
+/** If this page waits for something in vain, the error says what has happened until then: some things only happen on machines that nobody can look at. */
+export function follow(page) {
+  const name = String.fromCharCode(65 + pages++ % 26), wait = page.waitForFunction.bind(page);
+  note(`${name}: a new page`);
+  page.on('console', m => { if (!/^WebSocket connection to|^Mail: .* no answer$/.test(m.text())) note(`${name}: ${m.text()}`); });
+  // Look every 50 ms, and not when the browser draws: it hardly does that for a page that nobody looks at.
+  page.waitForFunction = (fn, options = {}, ...args) => wait(fn, { polling: 50, ...options }, ...args).catch(err => {
+    err.message += ` for ${fn} on ${name}\n${trail.join('\n')}`;
+    throw err;
+  });
+  return page;
+}
+
 // Opens the app in a fresh browser context (separate storage, like a second device). Records
 // every request the page makes and every console error.
 export async function openApp(browser, url, { context: existing = null, as = null, twoScans = false, viewport = { width: 390, height: 844, deviceScaleFactor: 2 } } = {}) {
   const context = existing ?? await browser.createBrowserContext();
-  const page = await context.newPage();
-  // Look every 50 ms, and not when the browser draws: it hardly does that for a page that nobody looks at.
-  const wait = page.waitForFunction.bind(page);
-  page.waitForFunction = (fn, options = {}, ...args) => wait(fn, { polling: 50, ...options }, ...args);
+  const page = follow(await context.newPage());
   await page.setViewport(viewport);
   if (as) await as(page);
   // As in a browser where one scan isn't enough.

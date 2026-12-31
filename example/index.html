@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shared note</title>
+<style>
+  :root { color-scheme: light dark; font: 17px/1.45 system-ui, sans-serif; }
+  body { max-width: 34rem; margin: 0 auto; padding: 24px 20px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 12px; }
+  textarea { width: 100%; min-height: 9rem; box-sizing: border-box; padding: 12px; font: inherit; color: inherit; background: transparent; border: 1px solid #888; border-radius: 10px; }
+  #connect { margin-top: 28px; }
+</style>
+</head>
+<body>
+<h1>Shared note</h1>
+<textarea id="note" aria-label="The note" placeholder="Write something. It appears on every device that is connected."></textarea>
+<div id="connect"></div>
+
+<script type="module">
+  import { Pair2Peer } from '../lib/pair2peer.js';
+  import { mountPanel } from '../lib/panel.js';
+
+  // `careful`: somebody here has to type in a number before a new device gets in. There are others, see docs/package.md.
+  const p = new Pair2Peer({ app: 'Shared note', policy: 'careful' });
+  mountPanel(p, document.querySelector('#connect'));
+
+  const note = document.querySelector('#note');
+  let changed = 0;                       // when. The latest change counts
+
+  note.addEventListener('input', () => {
+    changed = Math.max(Date.now(), changed + 1);       // later than any we know of, even if the other one's clock is ahead
+    p.send({ text: note.value, changed });
+  });
+  p.on('device', device => device.send({ text: note.value, changed }));
+  p.on('message', ({ data }) => {
+    if (typeof data?.text !== 'string' || !(data.changed > changed)) return;
+    note.value = data.text;
+    changed = data.changed;
+  });
+
+  p.start();
+</script>
+</body>
+</html>

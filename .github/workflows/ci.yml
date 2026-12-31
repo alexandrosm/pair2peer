@@ -34,7 +34,7 @@ jobs:
         run: npm run test:unit
 
       - name: End-to-end tests (headless Chrome)
-        run: node scripts/build.mjs && node --test --test-concurrency=1 --test-shard=${{ matrix.share }}/5 "test/e2e/*.test.mjs"
+        run: $CHROME_PATH --version && node scripts/build.mjs && node --test --test-concurrency=1 --test-shard=${{ matrix.share }}/5 "test/e2e/*.test.mjs"
         env:
           CHROME_PATH: /usr/bin/google-chrome   # preinstalled on GitHub's Ubuntu runners
 

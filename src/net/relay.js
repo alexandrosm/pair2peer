@@ -12,8 +12,10 @@
 //   Both use the same relay. Then it's the relay's own address, and we name that.
 
 import { candidateLine, ipv6ToBig, parseSDP } from '../codec/sdp-codec-v3.js';
-import { PUBLIC_STUN } from '../settings.js';
 import { classifyAddress } from './diagnostics.js';
+
+// Tells a device its address on the internet, for connections that go there. It sees that address and nothing else.
+export const PUBLIC_STUN = Object.freeze([{ urls: 'stun:stun.l.google.com:19302' }]);
 
 const MOST = 4;                  // addresses of one relay. Browsers advise against more
 const URL_LIKE = /\bturns?:(?:\/\/)?[a-z\d.-]+(?::\d{1,5})?(?:\?transport=(?:udp|tcp))?/gi;

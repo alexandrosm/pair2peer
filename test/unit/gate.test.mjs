@@ -168,3 +168,19 @@ test('gate: in, but not private: the second question comes after the first', asy
   await rest();
   assert.deepEqual(open(all), [1, 1]);
 });
+
+test('gate: guests are apart from each other, if the policy wants that', () => {
+  const setup = (as, options) => {
+    const group = Object.assign(new EventTarget(), { links: [], send() {}, setApart(link, is) { link.apart = is; } }), link = { id: 'b', fp: new Uint8Array(32), way: { relayed: false }, known: true };
+    const gate = new Gate({ group, ways: new EventTarget(), ours: new Uint8Array(32) });
+    group.links = [link];
+    gate.admit(link, as, options);
+    return link;
+  };
+  assert.deepEqual([setup('guest', { apart: true }), setup('guest'), setup('member', { apart: true })].map(l => [l.gate.open, l.apart]), [[true, true], [true, false], [true, false]]);
+  // Whoever waits is on their own in any case, and what comes of it decides.
+  const waits = setup('wait', { apart: true });
+  assert.deepEqual([waits.gate.open, waits.apart, waits.gate.as], [false, true, null]);
+  waits.gate.asks.letIn('member');
+  assert.deepEqual([waits.gate.open, waits.apart, waits.gate.as], [true, false, 'member']);
+});

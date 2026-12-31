@@ -2,7 +2,8 @@
 
 A small program that joins pair2peer groups as a member with abilities no web page can have
 ([design](../../docs/design.md#phones-as-hubs)): one code that always works, phones that find it without one, and a drawing that is
-still there when everyone has left. Phones need nothing for it but the app.
+still there when everyone has left. Phones need nothing for it but the app. Any other app that uses [the package](../../docs/package.md) can use the hub as well:
+it finds it in the same way, and there each device meets only those with the same app.
 
 ```sh
 cd lab/super-hub && npm install && node hub.mjs --name Spark

@@ -8,11 +8,7 @@ const DEFAULTS = Object.freeze({
   policy: 'home',        // who gets in (access/policy.js). 'careful': those who come to us show a number first
   quick: true,           // off: whoever scans us can't answer by itself, as in some browsers, and has to be scanned as well. For tests: nobody sets this by hand
   remember: true,        // keep our identity and the devices we pair with (pairing/identity.js)
-  meetsRolls: false,     // has met a Chrome that can't choose names any more (pairing/names.js). Nobody sets this by hand
 });
-
-// Tells a device its address on the internet, for connections that go there. It sees that address and nothing else.
-export const PUBLIC_STUN = Object.freeze([{ urls: 'stun:stun.l.google.com:19302' }]);
 
 export function loadSettings() {
   try {

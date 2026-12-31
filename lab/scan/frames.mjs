@@ -5,7 +5,8 @@
 // with its margin), and a rear camera that sees 67 degrees along the long side of its picture.
 
 import { generate } from 'lean-qr';
-import { MARGIN, makeQR } from '../../src/qr/render.js';
+import { makeQR } from '../../src/qr/render.js';
+import { MARGIN } from '../../src/qr/room.js';
 
 export const CODE_CM = 5.9;
 const HALF_FOV = 67 / 2 * Math.PI / 180;

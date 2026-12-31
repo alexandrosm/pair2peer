@@ -1,13 +1,11 @@
-// Someone waits to be let in (../access/door.js): the question on the device that they've come to, and on theirs the number that answers it.
+// Someone waits to be let in (../access/at-door.js): the question on the device that they've come to, and on theirs the number that answers it.
 
 import { DIGITS } from '../access/number.js';
-import { Gate } from '../access/gate.js';
 import { button, el } from './dom.js';
-
-const LEFT = ['', 'One try left.', 'Two tries left.'];
+import { say } from './say.js';
 
 /** What to say about it next to its name. */
-export const doorOf = ({ gate, hub }) => (gate.asks && !gate.asks.outcome ? 'Waiting here. What number does it show?' : hub ? 'Waiting to be let in' : 'Waiting for someone there to let us in');
+export const doorOf = ({ door, hub }) => (door.asks ? 'Waiting here. What number does it show?' : hub ? 'Waiting to be let in' : 'Waiting for someone there to let us in');
 
 /**
  * Asks whoever holds this device for the number on another one. `sheet`: the dialog in index.html. One question at a time: others wait until that one
@@ -48,12 +46,12 @@ export function mountDoor(sheet) {
       if (at < 0) queue.push(question); else queue[at] = question;
       if (!now || at === 0) show();
     },
-    /** That wasn't it. */
-    wrong(key, left) {
+    /** That wasn't it. `text`: what to say about that. */
+    wrong(key, text) {
       if (now?.key !== key) return;
       input.value = '';
       input.focus();
-      $('wrong').textContent = `That's not the number. ${LEFT[left] ?? ''}`;
+      $('wrong').textContent = text;
       $('wrong').hidden = false;
     },
     /** It's settled. */
@@ -72,18 +70,16 @@ export function doorView({ link, onDisconnect }) {
   const node = el('div', { className: 'gate door' }, el('div', { className: 'gate-news', 'aria-live': 'polite' }, title, number, about),
     el('div', { className: 'gate-foot' }, button('Cancel', onDisconnect, { id: 'gate-disconnect', className: 'wide secondary' })));
   function draw() {
-    // Only a hub asks others, since there's nobody holding it.
-    const { shows } = link.gate, named = link.hello || link.name !== 'Device', hub = shows?.asked != null, alone = shows?.asked === 0;
-    title.textContent = alone ? `Nobody is there who could let you in${named ? ` to ${link.name}` : ''}` : 'Show them this number';
-    number.textContent = shows?.number ?? '';
-    number.setAttribute('aria-label', `The number is ${[...shows?.number ?? ''].join(' ')}`);
-    number.hidden = !shows?.number || alone;
-    about.textContent = alone ? `It goes on as soon as somebody is.${link.session?.shown.found ? ' If there\'s a code on it, you can also scan that.' : ''}`
-      : hub ? `Someone who's connected to ${named ? link.name : 'it'} types it in, and you're in, too.` : `Somebody types it in on the ${named ? link.name : 'other device'}, and you're connected.`;
+    const door = link.atDoor, words = say.door(door), shown = door.number ?? '';
+    title.textContent = words.title;
+    number.textContent = shown;
+    number.setAttribute('aria-label', `The number is ${[...shown].join(' ')}`);
+    number.hidden = !shown || door.asked === 0;
+    about.textContent = words.text;
   }
   draw();
   return { link, node, draw, kind: 'door' };
 }
 
 /** Is it us who have to wait? */
-export const weWait = link => Gate.atDoor(link) && !(link.gate.asks && !link.gate.asks.outcome);
+export const weWait = ({ door }) => !!door && !door.asks;

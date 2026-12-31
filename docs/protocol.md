@@ -340,7 +340,8 @@ the larger fingerprint takes the first channel that opens and sends `{"type":"me
 apart. The other one takes the channel on which it gets that.
 
 **Leaving.** `bye` says whether it was on purpose. After *Disconnect* the device where it was pressed
-neither calls nor answers the other one until someone taps *Reconnect* or the app is opened anew.
+neither calls nor answers the other one until someone taps *Reconnect* or the app is opened anew. The other
+one answers, but it doesn't call either, unless it can't be called itself.
 After anything else they find each other again. While a link is interrupted, the device that is left
 lets that one, and only that one, back in; in a group, everyone it knows, as long as there is room.
 
@@ -348,7 +349,8 @@ lets that one, and only that one, back in; in a group, everyone it knows, as lon
 it by itself, under the same rule: only from the address it had there.
 
 **Limits.** Chrome lets a page have 500 connections, and closed ones count until its memory is tidied up.
-So the page counts them, and drops a big buffer when it gets tight, which makes V8 tidy up. All of this
+So the page counts them, and drops a big buffer when it gets tight, which makes V8 tidy up. How big depends on
+the version (64 MB in Chrome 159, 128 in 162), so if one does nothing, the next one is bigger. All of this
 ends when Chrome stops pages choosing credentials; then it takes one scan again.
 
 Measured between two Chromes on one computer, from the code on screen to connected: 0.3 to 1.3 s when
@@ -755,27 +757,37 @@ candidates only), but the fuller template has been the one exercised against rea
 ### 5.1 Data channel messages
 
 One reliable, ordered data channel (created by the offerer, label `pair2peer`). Each message is a
-JSON object with a string `type`:
+JSON object with a string `type`, or bytes. These are about the connection itself:
 
 | type | fields | |
 |---|---|---|
-| `hello` | `app: "pair2peer"`, `version`, `device` | both sides, on open |
+| `hello` | `app`, `version`, `device` | both sides, on open. What they run: only two that say the same `app` go on, the others say goodbye. The demo is `pair2peer`. For a hub it doesn't matter |
 | | `keeps` | it will have the same certificate next time, so it can be remembered |
 | | `place: { at, ports }` | where it can be called next time (1.4) |
 | | `relay` | does it have a relay in its settings? Then nobody needs to offer it one |
 | | `asks: true` | it uses a relay for the app only if someone on both wants that (1.5); missing before 4.9 |
 | | `door: true` | it can show a number at the door (5.2); missing before 4.11 |
-| | `as: "guest"` | from a hub: you're only a guest here |
+| | `as: "guest"` | you're only a guest here |
 | | `rolls: true` | a Chrome that can't choose its connections' names any more (1.3, *Rolling names*) |
 | | `kind: "browser"` or `"hub"`, `can`, `code` | what it can do; a hub's code |
-| | `has` | the parts others can ask to use (5.3); missing from versions before 3.17 |
-| | `apps` | what one can do with it in a room (5.4); missing before 4.0, which have `parts`, `chat` and `draw` |
+| | anything else | what the app says about this device |
 | `bye` | `closing`, `only` | goodbye; `closing: true` if only the page is closing, `only: true` if it's for you alone: then neither calls the other when a third one mentions it |
 | `meet`, `knock-proof` | | about how they connected (1.4, 1.3) |
 | `door` | `promise`, `mine`, `value`, `in`, … | somebody has to make sure who this is, before anything else (5.2) |
 | `members`, `signal` | `members: [{ fp, name, hub, code, far }]`, … | how a group forms (`src/group/group.js`) |
 | `moved` | | the last message over this connection; the rest comes over a direct one (1.5) |
 | `way` | `relay`, `ask`, `saw`, `use`, `back` | about a connection through a relay (1.5): is there one; look for a direct way now; what this device saw when there was none; someone here wants to use the relay; a code to come back with |
+| `app` | `data` | something from the app |
+
+Everything else belongs to the app, and arrives there as it was sent: bytes, and objects that have a `type` of their own, as long as it isn't one of these. Whatever else an app sends goes inside an `app` message. That list
+won't get any longer, since by then an app might have a message of the same name. What's new goes inside one of these.
+
+The demo's own messages:
+
+| type | fields | |
+|---|---|---|
+| `hello` | `has` | the parts others can ask to use (5.3); missing from versions before 3.17 |
+| | `apps` | what one can do with it in a room (5.4); missing before 4.0, which have `parts`, `chat` and `draw` |
 | `relay`, `has-relay` | `relay: { urls, username, credential }` | someone offers their relay to this device; it has one now |
 | `room` | `id`, `members` | some of us have a room now (5.4) |
 | `files`, `file-…` | `id`, … | files for others (5.7) |
@@ -788,8 +800,8 @@ JSON object with a string `type`:
 | `request-state` | | what is on the drawing? Asked by whoever has nothing there, of each device that joins the room |
 | `state-sync` | `state: { canvas: { strokes } }` | reply to `request-state`; ignored if there is something by now |
 
-A message that is not a JSON object with a `type` is treated as `chat` text, which is how pair2peer
-3.0 sent chat. Unknown types are ignored. Messages over 256 KiB (measured in UTF-8 bytes) are refused
+Text that is not a JSON object with a `type` is treated as `chat`, which is how pair2peer
+3.0 sent chat. Unknown types are ignored. Messages over 256 KiB (measured in bytes) are refused
 by the sender and dropped by the receiver; a canvas `state-sync` that wouldn't fit keeps the newest
 strokes.
 
@@ -816,6 +828,7 @@ opened, before the `hello` of the one that asks. A is the one that asks, B the o
 
 | | `door` | |
 |---|---|---|
+| A → B | `wait: true` | wait, an app is thinking about it. There may be a number later on. Since 4.12 |
 | A → B | `promise` | wait. SHA-256(`pair2peer number`, 1, *a*) in base64, with *a* 16 random bytes |
 | B → A | `mine` | *b*, 16 random bytes. Only the first one counts |
 | A → B | `value` | *a*. B checks that it's what A has promised |
@@ -834,7 +847,8 @@ short authentication strings work in ZRTP ([RFC 6189](https://www.rfc-editor.org
 A hub has nobody who could type anything in, so it asks its members: `door { who, name }` goes to everyone who is in and can show such a question. The answer is `door { who, number }` or
 `door { who, no: true }`. If the number was wrong the hub says how many tries are `left`, and once it's settled, or the one at the door has left, `gone: true`. Whoever is first lets them in.
 
-As long as someone is at the door, neither side uses the connection for anything else, and nobody in the group hears of them. What arrives for the app meanwhile waits.
+As long as someone is at the door, neither side uses the connection for anything else, and nobody in the group hears of them. What arrives for the app meanwhile waits. Any `door` message at all means that there is one, so an older
+version waits, too, when it gets one that it doesn't know.
 
 ### 5.3 Using each other's parts
 

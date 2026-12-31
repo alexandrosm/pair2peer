@@ -2,16 +2,25 @@
   "name": "pair2peer",
   "version": "0.0.0",
   "private": true,
-  "description": "Pair two devices on the same network by scanning each other's QR codes, then talk over an encrypted WebRTC channel. No servers, accounts or certificate authorities.",
+  "description": "Connect devices from a web page with one scan, and decide who gets in. An encrypted line straight from one to the other, on the same network without any server.",
   "homepage": "https://alexandrosm.github.io/pair2peer/",
   "repository": "github:alexandrosm/pair2peer",
   "type": "module",
   "engines": {
     "node": ">=22"
   },
+  "exports": {
+    ".": { "types": "./lib/pair2peer.d.ts", "default": "./lib/pair2peer.js" },
+    "./panel": { "types": "./lib/panel.d.ts", "default": "./lib/panel.js" },
+    "./qr": { "types": "./lib/qr.d.ts", "default": "./lib/qr.js" },
+    "./words": { "types": "./lib/words.d.ts", "default": "./lib/words.js" }
+  },
+  "files": ["lib", "docs/package.md"],
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "node scripts/build.mjs",
+    "build:lib": "node scripts/build-lib.mjs",
+    "prepare": "node scripts/build-lib.mjs",
     "serve": "node scripts/serve.mjs",
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "node --test \"test/unit/*.test.mjs\"",
@@ -29,12 +38,10 @@
     "lab:relay": "node lab/relay/turn.mjs",
     "icons": "node scripts/make-icons.mjs"
   },
-  "dependencies": {
-    "@noble/secp256k1": "^3.3.0",
-    "lean-qr": "^2.7.4"
-  },
   "devDependencies": {
+    "@noble/secp256k1": "^3.3.0",
     "esbuild": "^0.28.2",
+    "lean-qr": "^2.7.4",
     "puppeteer-core": "^25.19.0"
   }
 }

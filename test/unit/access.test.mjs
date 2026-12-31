@@ -123,3 +123,39 @@ test('door: nonsense changes nothing', () => {
   for (const door of [asks, shows]) for (const msg of [{}, { mine: 3 }, { mine: '!' }, { promise: '%%' }, { value: 'AAAA' }, { in: 'owner' }, { in: true }, { asked: 'x' }]) door.receive({ type: 'door', ...msg });
   assert.deepEqual([asks.number, shows.number, asks.outcome, shows.outcome], [...before, null, null]);
 });
+
+test('door: an app takes its time, and says yes, no, or that it takes a number', () => {
+  const make = () => {
+    const doors = [], said = [[], []];
+    for (const i of [0, 1]) doors.push(new Door({ asks: i === 0, wait: true, ours: fp(i + 1), theirs: fp(2 - i), send(msg) { said[i].push(msg); } }));
+    const flow = () => { for (let more = true; more;) { more = false; for (const i of [0, 1]) for (const msg of said[i].splice(0)) { more = true; doors[1 - i].receive(msg); } } };
+    return { asks: doors[0], shows: doors[1], said, flow };
+  };
+  const yes = make();
+  assert.deepEqual(yes.said, [[{ type: 'door', wait: true }], []], 'they hear at once that they have to wait');
+  yes.flow();
+  assert.deepEqual([yes.shows.waits, yes.shows.number, yes.shows.outcome, yes.asks.number], [true, null, null, null], 'and there is no number to show');
+  yes.asks.letIn('guest');
+  yes.flow();
+  assert.deepEqual([yes.asks.outcome, yes.shows.outcome, yes.asks.checked], ['guest', 'guest', false]);
+
+  const no = make();
+  no.flow();
+  no.asks.turnAway();
+  no.flow();
+  assert.deepEqual([no.shows.outcome, no.shows.why], [false, 'no']);
+  no.asks.ask();
+  assert.deepEqual(no.said, [[], []], 'that was it');
+
+  const number = make();
+  number.flow();
+  number.asks.receive({ type: 'door', mine: btoa('x'.repeat(16)) });
+  assert.equal(number.asks.number, null, 'nobody has asked for one yet');
+  number.asks.ask();
+  number.asks.ask();
+  number.flow();
+  assert.match(number.shows.number, /^\d{4}$/);
+  assert.deepEqual([number.asks.number, number.shows.waits], [number.shows.number, false]);
+  assert.deepEqual([number.asks.enter('12345'), number.asks.checked], [false, false]);
+  assert.deepEqual([number.asks.enter(number.shows.number), number.asks.checked], [true, true]);
+});

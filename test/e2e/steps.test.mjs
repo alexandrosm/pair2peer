@@ -112,6 +112,36 @@ test('over plain http the second phone still pairs, with two scans too, and is n
   await close(a, b);
 });
 
+test('where somebody has blocked all cookies two phones pair as well, and nobody is remembered', async () => {
+  // Not even looking at any of these is allowed then: the first four in Chrome, the last one in Firefox.
+  const as = page => page.evaluateOnNewDocument(() => {
+    const denied = () => { throw new DOMException('Access is denied for this document.', 'SecurityError'); };
+    for (const name of ['localStorage', 'sessionStorage', 'indexedDB', 'caches']) Object.defineProperty(window, name, { get: denied });
+    window.BroadcastChannel = class { constructor() { denied(); } };
+  });
+  const a = await openApp(browser, server.url, { as }), b = await openApp(browser, server.url + await link(a), { as });
+  await Promise.all([connected(a), connected(b)]);
+  await sleep(300);
+  assert.deepEqual(await Promise.all([a, b].map(d => d.page.evaluate(() => pair2peer.peers))), [[], []]);
+  assert.deepEqual([...a.errors, ...b.errors], []);
+  await close(a, b);
+});
+
+test('a browser that can\'t connect to anything says so, and what to do about it', async () => {
+  for (const [mode, what] of [['chrome', /Open this page in Chrome, Firefox or Safari/], ['iphone', /Lockdown Mode.*page menu/]]) {
+    const context = await browser.createBrowserContext(), page = await context.newPage(), errors = [];
+    page.on('pageerror', err => errors.push(String(err)));
+    await BROWSERS[mode]?.(page);
+    await page.evaluateOnNewDocument(() => { delete window.RTCPeerConnection; });
+    await page.goto(server.url);
+    await page.waitForFunction(() => document.querySelector('#status').dataset.tone === 'warn', { timeout: 5000 });
+    assert.match(await page.$eval('#status', el => el.textContent), what);
+    assert.deepEqual(await page.$$eval('.your-half, .their-half, #cant-scan', all => all.map(el => el.checkVisibility())), [false, false, false], 'nothing that is no use');
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+});
+
 test('remembered devices reconnect with one scan in total, by link', async () => {
   const [a, b] = await pairAndRemember();
   const hash = await link(a);

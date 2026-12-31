@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Builds the app into dist/: a content-hashed JS bundle and stylesheet, the static files, and a
 // service worker that precaches exactly that set, so the app starts with no network after one visit.
+// Next to it, and not part of that set: the package for other apps (lib/) and an example of one that uses it.
 //
 // VERSION (set by CI from GitVersion) and GITHUB_SHA end up in the app's footer. RELAY: see "A relay for everyone" in the
 // README. OUT: another folder.
@@ -9,7 +10,8 @@ import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { root, esbuildOptions, buildInfo } from './build-config.mjs';
+import { root, esbuildOptions, buildInfo, licenses } from './build-config.mjs';
+import { buildLib } from './build-lib.mjs';
 import { cleanRelay, hostOf, readRelay } from '../src/net/relay.js';
 
 const out = path.resolve(process.env.OUT ?? path.join(root, 'dist'));
@@ -45,17 +47,10 @@ await fs.copyFile(path.join(root, 'manifest.json'), path.join(out, 'manifest.jso
 await fs.cp(path.join(root, 'icons'), path.join(out, 'icons'), { recursive: true });
 const icons = (await fs.readdir(path.join(out, 'icons'))).filter(f => /\.(png|svg)$/.test(f)).map(f => `icons/${f}`);
 
-// licenses of the bundled libraries
-const licenses = [];
-for (const name of ['lean-qr', '@noble/secp256k1']) {
-  const dir = path.join(root, 'node_modules', name);
-  const { version, license } = JSON.parse(await fs.readFile(path.join(dir, 'package.json'), 'utf8'));
-  licenses.push(`${name} ${version} (${license})\n\n${(await fs.readFile(path.join(dir, 'LICENSE'), 'utf8')).trim()}\n`);
-}
-const zxing = path.join(root, 'src/qr/zxing');
-const zxingVersion = /ZXING_VERSION_STR "([^"]+)"/.exec(await fs.readFile(path.join(zxing, 'Version.h'), 'utf8'))[1];
-licenses.push(`zxing-cpp ${zxingVersion} (Apache-2.0)\n\n${(await fs.readFile(path.join(zxing, 'LICENSE'), 'utf8')).trim()}\n`);
-await fs.writeFile(path.join(out, 'third-party-licenses.txt'), `pair2peer bundles these libraries:\n\n${licenses.join('\n\n---\n\n')}`);
+await fs.writeFile(path.join(out, 'third-party-licenses.txt'), await licenses());
+
+const lib = await buildLib(path.join(out, 'lib'));
+await fs.cp(path.join(root, 'example'), path.join(out, 'example'), { recursive: true });
 
 // service worker: precache list + a build id that changes whenever any precached byte changes
 const assets = ['index.html', js, css, 'manifest.json', ...icons];
@@ -76,3 +71,4 @@ const size = async f => (await fs.stat(path.join(out, f))).size;
 console.log(`Built pair2peer ${info.version} (${info.commit}) into ${path.relative(process.cwd(), out) || '.'}/, build ${buildId}${relay ? `, with ${relay === 'none' ? 'no relay' : hostOf(readRelay(relay))} for everyone` : ''}`);
 console.log(`  ${js}  ${((await size(js)) / 1024).toFixed(1)} KiB`);
 console.log(`  ${css}  ${((await size(css)) / 1024).toFixed(1)} KiB`);
+for (const [name, size] of lib) if (name.endsWith('.js')) console.log(`  lib/${name}  ${(size / 1024).toFixed(1)} KiB`);

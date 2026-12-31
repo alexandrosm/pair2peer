@@ -25,7 +25,8 @@
 // moved {}: the last one over this connection, the rest comes over the new one
 // bye { closing, only }: goodbye, on purpose or only because the page is closing; to you only, or to everyone
 //
-// Events: join { link }, leave { link, reason, bye }, state { link }, message { link, msg }, moved { link },
+// Events: join { link, again, old }: if `again`, it takes the place of `old`, another one to the same device,
+// leave { link, reason, bye }, state { link }, message { link, msg }, moved { link },
 // looking { link, session }: we're looking for a direct way,
 // missed { link, session, reason }: there was none. Look at `session` right then, before it's closed
 
@@ -43,6 +44,8 @@ const RETRY_MS = 1500;             // doubled every time
 const MAX_TRIES = 5;
 const LEFT_MS = 4000;              // someone said goodbye: others may list them a little longer
 const BYE_MS = 150;                // for our goodbye to get out before the connection closes
+/** Why somebody left, if we've said goodbye to them. */
+export const LET_GO = 'you disconnected';
 const HELLO_MS = 1000;             // tell others about someone who hasn't said who they are
 const MAX_LISTED = 32;
 
@@ -71,6 +74,8 @@ export class Group extends EventTarget {
   #left = new Map();       // id -> until when to ignore others mentioning it. Infinity: until one scans the other again
   #connect;
   #enabled;
+  #max;
+  #make;
   #timer = null;
   #closed = false;
 
@@ -81,19 +86,23 @@ export class Group extends EventTarget {
    * @param {Iterable<string>} [o.without]  ids of those we don't want to be introduced to
    * @param {(o: { knock: boolean, direct: boolean, far: boolean }) => PairingSession} [o.connect]  `direct`: without a relay.
    *   `far`: to someone who may be somewhere else
+   * @param {number} [o.max]      how many there may be, with us
+   * @param {(facts: object) => object} [o.make]  what a link is made from these facts, if it's to be more than that
    */
-  constructor({ fp, enabled = true, without = [], connect = null }) {
+  constructor({ fp, enabled = true, without = [], connect = null, max = MAX_MEMBERS, make = facts => facts }) {
     super();
     this.id = toHex(fp);
     for (const id of without) this.#left.set(id, Infinity);
     this.#enabled = enabled;
     this.#connect = connect;
+    this.#max = max;
+    this.#make = make;
   }
 
   get enabled() { return this.#enabled; }
   get links() { return [...this.#links.values()]; }
   get size() { return this.#links.size; }
-  get full() { return this.size >= MAX_MEMBERS - 1; }
+  get full() { return this.size >= this.#max - 1; }
   /** A hub among us whose code can be shown instead of our own. */
   get hub() { return this.links.find(l => l.hub && l.code) ?? null; }
 
@@ -103,15 +112,16 @@ export class Group extends EventTarget {
    */
   add({ fp, channel, close, pc = null, session = null, early = [], via = null, byCode = false }) {
     const id = toHex(fp);
-    const link = { id, fp, channel, close, pc, session, via, byCode, name: 'Device', hub: false, can: [], has: [], code: null, members: [], known: false, apart: false };
+    const link = this.#make({ id, fp, channel, close, pc, session, via, byCode, name: 'Device', hub: false, can: [], has: [], code: null, members: [], known: false, apart: false });
     const old = this.#links.get(id);
+    channel.binaryType = 'arraybuffer';
     this.#links.set(id, link);        // first, so that closing the old one isn't taken for leaving
     old?.close();
     this.#cancel(id, session);
     this.#tries.delete(id);
     this.#left.delete(id);
     channel.addEventListener('message', e => this.#receive(link, e.data));
-    this.#emit('join', { link, again: !!old });
+    this.#emit('join', { link, again: !!old, old });
     this.tell();
     setTimeout(() => { if (!link.known) this.describe(link, {}); }, HELLO_MS);
     queueMicrotask(() => early.forEach(data => this.#receive(link, data)));
@@ -174,7 +184,7 @@ export class Group extends EventTarget {
     this.#left.set(link.id, Infinity);
     const { close } = link;
     link.close = () => setTimeout(close, BYE_MS);
-    this.remove(link, 'you disconnected');
+    this.remove(link, LET_GO);
   }
 
   send(msg, to = this.links) {
@@ -223,6 +233,7 @@ export class Group extends EventTarget {
     };
     const timer = setTimeout(arrive, MOVING_MS);
     link.arrive = arrive;
+    channel.binaryType = 'arraybuffer';
     channel.addEventListener('message', e => { if (here) this.#receive(link, e.data); else waiting.push(e.data); });
     old.channel.addEventListener('close', arrive);
     this.send({ type: 'moved' }, [link]);

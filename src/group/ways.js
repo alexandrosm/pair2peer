@@ -107,7 +107,7 @@ export class Ways extends EventTarget {
 
   #emit(link) { this.dispatchEvent(new CustomEvent('change', { detail: { link } })); }
   // One of the two looks for it, or they'd be in each other's way. The other one only asks when someone there wants it.
-  // (Before 4.3 it wouldn't know how to. `relay` is null then, see main.js.)
+  // (Before 4.3 it wouldn't know how to. `relay` is null then, see ../pair2peer.js.)
   #mine(link) { return this.#group.id > link.id || link.relay === null; }
 
   // `moved`: to a connection that was made without any relay on either side.

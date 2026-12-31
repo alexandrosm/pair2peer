@@ -41,21 +41,26 @@ it never completes DTLS, so these numbers are for finding the hub, not for using
 - **Connection limit.** Chrome refuses more than about 500 `RTCPeerConnection`s per page, and
   closed ones count until garbage-collected. One search of 64 is fine; Safari's limit is untested.
 
-## Local Network Access (Chrome 153)
+## Local Network Access
 
-Chrome asks before a public site reaches LAN addresses. For WebRTC this is prototyped behind
-`--enable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebRTC` and off by default in
-Chrome 153. Measured with a page served over HTTPS from a non-private address, the hub on a private
-one:
+Chrome asks before a page from the internet reaches addresses at home. It has the same for WebRTC, off by default in Chrome 159 (stable) and 162 (canary), December 2026. In July 2026 Chromium got a
+way for sites to put it off for a while (`LocalNetworkAccessForWebRTCOptOut`), which suggests that it's coming. To try it:
 
-| Setting | Result |
+```bash
+google-chrome --enable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebRTC \
+  --ip-address-space-overrides=127.0.0.1:8000=public    # and serve the page at port 8000: it then counts as one from the internet
+```
+
+The other device needs an address that is private to Chrome, too. 192.0.2.x, which test networks like to use, is public.
+
+| With it on | Result |
 |---|---|
-| defaults | connected in 4 ms; `navigator.permissions.query({ name: 'local-network' })` is `prompt` |
-| WebRTC check forced on | the LAN candidate is held back: no checks sent, ICE stays `new`, no error |
-| forced on, permission granted (CDP `Browser.setPermission`) | connected in 4 ms; a full search of 253 addresses takes the same 0.53 s |
+| nobody has answered, or somebody has said no | the page's own calls to addresses at home are held back: nothing is sent, ICE stays `new`, and there's no error. `navigator.permissions.query({ name: 'local-network' })` says `prompt` or `denied` |
+| somebody has allowed it (CDP `Browser.setPermission`) | as before, 4 ms; a search of 253 addresses takes the same 0.53 s |
+| not allowed, and the other device is our [hub](../super-hub/README.md) | connects all the same, because the hub calls the phone: found by itself in 1.5 s and connected 0.3 s later, or 1.0 to 1.2 s after scanning its code, instead of 0.5 s |
+| not allowed, two phones without a hub | they don't connect. The app says that the browser is blocking this |
 
-A page served from the LAN itself (as the stand-in hub serves the phone page) isn't affected:
-local to local is not gated.
+A page that a computer at home serves (as the stand-in hub serves the phone page) isn't affected: from home to home is free.
 
 ## Running
 

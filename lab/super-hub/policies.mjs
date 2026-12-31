@@ -21,14 +21,17 @@ let hub, failed = 0;
 const start = async (options = {}) => { hub = await startHub({ state, port: 4434, app: server.url, name: 'Spark', log: process.env.V ? console.log : () => {}, ...options }); };
 const stop = async () => { hub.close(); await sleep(400); };
 
-const open = async (context = null, hash = '') => {
-  if (which === 'chrome') return openApp(browser, server.url + hash, { context });
-  const ctx = context ?? await browser.newContext({ viewport: { width: 390, height: 844 } }), page = await ctx.newPage(), errors = [];
-  // With the camera on, Safari shows real addresses. This one has no camera, so put them in, or two of them don't find each other.
+// With the camera on, Safari shows real addresses. This one has no camera, so put them in, or two of them don't find each other.
+const honest = async page => {
   if (which === 'webkit') await page.addInitScript(ip => {
     const { get } = Object.getOwnPropertyDescriptor(RTCPeerConnection.prototype, 'localDescription');
     Object.defineProperty(RTCPeerConnection.prototype, 'localDescription', { get() { const d = get.call(this); return d && { type: d.type, sdp: d.sdp.replace(/[\w-]+\.local/g, ip) }; } });
   }, ADDRESS);
+};
+const open = async (context = null, hash = '') => {
+  if (which === 'chrome') return openApp(browser, server.url + hash, { context });
+  const ctx = context ?? await browser.newContext({ viewport: { width: 390, height: 844 } }), page = await ctx.newPage(), errors = [];
+  await honest(page);
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto(server.url + hash);
   await page.waitForFunction(() => window.pair2peer?.code?.length > 0 || window.pair2peer?.connected || ['answered', 'connecting'].includes(window.pair2peer?.phase), null, { timeout: 20000 });
@@ -122,6 +125,34 @@ await check('party: anyone who finds it is in as a guest, sees the others, and i
   assert.notEqual(await ask(b, () => pair2peer.link), hub.link, 'a guest can\'t pass on the code');
   assert.deepEqual(await ask(b, () => pair2peer.peers.length), 0, 'and doesn\'t come back by itself');
   await close(a, b);
+});
+
+// The example of the package (docs/package.md). Its screen is in a shadow root.
+await check('another app: it finds the hub as well, and there only its own kind', async () => {
+  await start();
+  hub.people.policy = 'party';
+  const note = async () => {
+    const context = which === 'chrome' ? await browser.createBrowserContext() : await browser.newContext(), page = await context.newPage(), errors = [];
+    await honest(page);
+    page.on('pageerror', e => errors.push(String(e)));
+    await page.goto(`${server.url}example/`);
+    await page.evaluate(() => { window.press = text => { const button = [...document.querySelector('#connect').shadowRoot.querySelectorAll('button')].find(b => b.textContent === text && b.checkVisibility()); button?.click(); return !!button; };
+      window.who = () => [...document.querySelectorAll('#connect')].flatMap(e => [...e.shadowRoot.querySelectorAll('.who span')]).map(e => e.textContent); });
+    return { context, page, errors };
+  };
+  const demo = await open();
+  await scan(demo);
+  await isIn(demo);
+  const [a, b] = [await note(), await note()];
+  for (const d of [a, b]) await until(d, () => press('Join Spark'), null, 15000);
+  await Promise.all([a, b].map(d => until(d, () => who().length === 2 && who().includes('Spark'), null, 15000)));
+  await a.page.click('#note');
+  await a.page.keyboard.type('Milk');
+  await until(b, () => document.querySelector('#note').value === 'Milk');
+  await sleep(1500);
+  assert.deepEqual([hub.group.size, await ask(demo, () => pair2peer.members.length), await ask(a, () => who().length), await ask(b, () => who().length)], [3, 1, 2, 2]);
+  assert.deepEqual([a, b, demo].flatMap(d => d.errors).filter(e => !/WebSocket|404/.test(e)), []);
+  await close(demo, a, b);
 });
 
 await check('exhibit: everyone is on their own, and what they leave behind goes with them', async () => {
