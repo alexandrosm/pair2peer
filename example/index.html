@@ -26,10 +26,10 @@
   mountPanel(p, document.querySelector('#connect'));
 
   const note = document.querySelector('#note');
-  let changed = 0;                       // when. The latest one counts
+  let changed = 0;                       // when. The latest change counts
 
   note.addEventListener('input', () => {
-    changed = Date.now();
+    changed = Math.max(Date.now(), changed + 1);       // later than any we know of, even if the other one's clock is ahead
     p.send({ text: note.value, changed });
   });
   p.on('device', device => device.send({ text: note.value, changed }));

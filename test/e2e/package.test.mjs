@@ -344,6 +344,7 @@ test('package: the example, from the camera of another phone to a note on both',
 
   await a.page.type('#note', 'Milk');
   await b.until(() => document.querySelector('#note').value === 'Milk');
+  await b.run(() => { const { now } = Date; Date.now = () => now() - 3600e3; });        // not every clock is right
   await b.page.type('#note', ' and bread');
   await a.until(() => document.querySelector('#note').value === 'Milk and bread');
 
