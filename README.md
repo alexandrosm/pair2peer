@@ -91,7 +91,7 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
 - Connected devices can use each other's parts, from a screen that shows what the other one has. Whoever
   holds that one is asked first, for each part or for everything at once, sees what is in use and can stop it
   ([protocol 5.3](docs/protocol.md#53-using-each-others-parts)).
-- Devices that have paired connect again without a scan, about a second after the app is open on both.
+- Devices that have paired connect again without a scan, about a second after the app is open on both, and at once if one of them has had it open all along.
 - Ready for a change that Chrome plans: pages will no longer choose their connection's name and password. One scan goes on
   working, and to Firefox it takes [another way](lab/names/README.md) that turns itself on when it's needed.
 - *Settings → Relay* takes a relay of your own (a TURN server), and only one of the two needs it. It's good for the same things as the free

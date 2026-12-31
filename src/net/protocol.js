@@ -7,7 +7,8 @@
 //                kind: 'browser' or 'hub'; can: its abilities (group/capabilities.js); code: a hub's
 //                And whatever else the app wants others to know about this device
 //   members, signal, moved, bye   how a group forms (group/group.js)
-//   way          which way it goes, and what's in the way of a better one (group/ways.js, access/gate.js, pairing/way-back.js)
+//   way          which way it goes, and what's in the way of a better one (group/ways.js, access/gate.js, pairing/way-back.js),
+//                and where the sender can be called from now on, if the line breaks (pairing/meet.js)
 //   door         who gets in (access/door.js)
 //   meet, knock-proof      before any of that (pairing/)
 //   app          { data }: what an app sends, unless it's an object with a type of its own

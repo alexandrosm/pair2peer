@@ -17,11 +17,17 @@ const bitsOf = (text, version) => {
   return n;
 };
 
+// Finding the shortest way to write a link takes a slow phone 40 ms the first time. So do that once for all sizes that write it in the same way, which are those up to 53 modules, and count the rest:
+// three digits more take 10 bits more.
+const digits = n => 10 * Math.floor(n / 3) + [0, 4, 7][n % 3], SOME = 30;
+const known = new Map();
 /** The bytes of a code that fit into `modules` modules a side, in a link to the app at `base`. */
 export function roomIn(modules, base) {
-  const version = (modules - 17) / 4, head = linkHead(base), fits = bytes => bitsOf(head + '9'.repeat(digitsFor(bytes)), version) <= CAPACITY[modules];
-  let bytes = Math.max(0, Math.floor((CAPACITY[modules] - bitsOf(head, version)) / 8));
-  while (bytes > 0 && !fits(bytes)) bytes--;
+  const version = (modules - 17) / 4, key = `${version > 9} ${base}`;
+  if (!known.has(key)) known.set(key, bitsOf(linkHead(base) + '9'.repeat(SOME), version) - digits(SOME));
+  const left = CAPACITY[modules] - known.get(key);
+  let bytes = Math.max(0, Math.ceil(left / 8));
+  while (bytes > 0 && digits(digitsFor(bytes)) > left) bytes--;
   return bytes;
 }
 

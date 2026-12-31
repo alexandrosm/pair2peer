@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomInt } from './numbers.mjs';
 import { chooseCalls } from '../../src/pairing/calls.js';
-import { deskId, deskOf, splitDoors, theirAnswer, vector } from '../../src/pairing/knock.js';
+import { deskId, deskOf, splitDoors, vector } from '../../src/pairing/knock.js';
 import { Roller, nameOf, portOf, wordFor, wordOf } from '../../src/pairing/names.js';
+import { theirAnswer } from '../../src/pairing/ports.js';
 import { decode, encodeInfo, offerId, parseSDP } from '../../src/codec/sdp-codec-v3.js';
 
 const host = (port, addr = '192.168.1.20') => ({ kind: 'host', addr, port });

@@ -153,7 +153,7 @@ test('a call goes through the relay, and then directly without a gap', async () 
   await b.page.click('#ringing-yes');
   for (const d of [a, b]) await until(d, () => { const v = document.querySelector('.call-tile:not(.mine):not([data-dark]) video'); return v?.videoWidth > 0 && v.currentTime > 0.5; });
   // How the connections with sound and picture get there, those that are still open.
-  const paths = d => d.page.evaluate(() => Promise.all(pcs.filter(pc => pc.signalingState !== 'closed' && pc.getTransceivers().length).map(async pc => {
+  const paths = d => d.page.evaluate(() => Promise.all(pcs.filter(pc => pc.signalingState !== 'closed' && pc.getTransceivers().some(t => /send|recv/.test(t.currentDirection))).map(async pc => {
     const all = [...(await pc.getStats()).values()], pair = all.find(s => s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded');
     return [pair?.localCandidateId, pair?.remoteCandidateId].map(id => all.find(s => s.id === id)?.candidateType).includes('relay') ? 'relay' : pair ? 'direct' : 'none';
   })));

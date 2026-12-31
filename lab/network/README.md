@@ -54,16 +54,19 @@ also refuses to connect, at once, and that's how the app tells. In the scenarios
 How phones that have met before find each other again, without a scan
 ([protocol 1.4](../../docs/protocol.md#14-meeting-again-no-scan)). `AGAIN=20` closes the app on one of
 them, waits, and opens it again, twenty times. `KILL=12` kills its browser instead, without a goodbye.
-Counted from the code on its screen, Chrome 159, December 2026:
+Counted from the code on its screen, Chrome 159, December 2026. The other phone has the app open all the time, and since 4.13 it
+has told where it can be called:
 
-| | connected | median | slowest |
-|---|---|---|---|
-| plain Wi-Fi | 20 of 20 | 1.1 s | 1.9 s |
-| mobile data on as well | 20 of 20 | 1.1 s | 2.6 s |
-| Wi-Fi that loses 20% | 20 of 20 | 1.8 s | 6.1 s |
-| killed and started again | 12 of 12 | 4.9 s | 5.7 s |
+| | connected | median | slowest | up to 4.12 |
+|---|---|---|---|---|
+| plain Wi-Fi | 10 of 10 | 0.03 s | 0.03 s | 0.5 to 1.1 s |
+| mobile data on as well | 10 of 10 | 0.03 s | 0.03 s | 1.1 to 1.3 s |
+| Wi-Fi that loses 20% | 10 of 10 | 1.3 s | 3.3 s | 1.8 s |
+| killed and started again | 12 of 12 | 1.3 s | 1.4 s | 5 to 33 s |
+| the same on a Wi-Fi that loses 20% | 8 of 8 | 1.4 s | 2.3 s | |
 
-After a kill it takes the other phone about 5 s to notice that its link is dead. Then it calls.
+After a kill it takes the other phone's browser 5 s or more to notice that its link is dead. Up to 4.12 it turned away all calls until then, and half of the time the one that had been killed
+had given up by that time. Now a call makes it ask whether the others still react ([protocol 1.4](../../docs/protocol.md#14-meeting-again-no-scan)).
 
 `CAMERA=1` has each phone watch the other one's camera, which goes over a second connection
 ([protocol 5.3](../../docs/protocol.md#53-using-each-others-parts)). From *Allow* to the first picture, December 2026:

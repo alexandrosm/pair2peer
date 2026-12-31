@@ -25,29 +25,15 @@
 //   Firefox, because an audio section takes two sockets until someone has agreed that one is enough. Both
 //   answer, but the name can only spell the port of one, so Chrome would go to the wrong door every other time.
 
-import { bytesToFp, parseSDP, withIceCreds } from '../codec/sdp-codec-v3.js';
+import { parseSDP, withIceCreds } from '../codec/sdp-codec-v3.js';
 import { AT_HOME } from '../net/trouble.js';
 import { sameBytes } from './bytes.js';
 import { chooseCalls } from './calls.js';
-import { DOORS, KNOCKER, KnockReader, addressToward, addressesOf, agreedCreds, callersOf, deskOf, encodeKnock, fpLine, iceOf, inParts, isUp, portToward, theirAnswer, vector, withCheck, xorInto } from './knock.js';
+import { DOORS, KnockReader, addressToward, addressesOf, agreedCreds, callersOf, deskOf, encodeKnock, inParts, portToward, vector, withCheck, xorInto } from './knock.js';
+import { KNOCKER, fpLine, iceOf, isUp, nobodysOffer, silence, theirAnswer } from './ports.js';
 import { closeAll, counted, roomFor } from './room.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-// It has audio sections that neither send nor receive, and says nothing of sharing a connection.
-const nobodysOffer = sections => ({ type: 'offer', sdp: ['v=0', 'o=- 1 2 IN IP4 127.0.0.1', 's=-', 't=0 0', ...Array.from({ length: sections }, (_, mid) => [
-  'm=audio 9 UDP/TLS/RTP/SAVPF 0', 'c=IN IP4 0.0.0.0', 'a=ice-ufrag:nobody', 'a=ice-pwd:nobodynobodynobodynobody',
-  `a=fingerprint:sha-256 ${bytesToFp(new Uint8Array(32))}`, 'a=setup:actpass', `a=mid:${mid}`, 'a=inactive', 'a=rtcp-mux', 'a=rtpmap:0 PCMU/8000',
-]).flat(), ''].join('\r\n') });
-
-// With a single codec descriptions are short, and quick to make.
-function silence(transceivers) {
-  const codecs = RTCRtpReceiver.getCapabilities('audio').codecs.filter(c => /pcmu/i.test(c.mimeType)).slice(0, 1);
-  for (const t of transceivers) {
-    t.direction = 'inactive';
-    t.setCodecPreferences?.(codecs);
-  }
-}
 
 const OPEN_MS = 5000;         // sockets take a fraction of that
 

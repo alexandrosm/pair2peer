@@ -30,8 +30,8 @@ import { bytesToFp, parseSDP, withIceCreds } from '../codec/sdp-codec-v3.js';
 import { AT_HOME } from '../net/trouble.js';
 import { sameBytes } from './bytes.js';
 import { chooseCalls } from './calls.js';
-import { SOCKET_UFRAG, breathe, openSocket, portsOf } from './meet.js';
-import { closeAll, counted, roomFor } from './room.js';
+import { KNOCKER, fpLine, iceOf, isUp, nobodysOffer, sectionsOf, theirAnswer } from './ports.js';
+import { closeAll, counted } from './room.js';
 
 const half = (length, parts) => Math.ceil(length / parts);
 const FP = 20;
@@ -42,17 +42,9 @@ export const LONG = CREDS + FP + CHECK;
 export const DOORS = 3;
 const PARTS = 2;                // bits a socket can say with that many
 const SPARE = 12;               // more sockets than bits of a part: no solution once in 4000 times
-/** How many sockets it takes at least to say a message of this length at three doors. */
+/** How many it takes at least to say a message of this length at three doors. */
 export const enough = length => half(length, PARTS) * 8 + 4;
 const TRIES = 4;                // Then as many more help. Likewise if some have no port yet, as on a busy phone
-// Sockets have a connection of their own, so that a device we know can call one and go on from there. Not
-// in Chrome once pages can't choose credentials: nobody can call them then, and it takes more of them, so
-// many share a connection, one for each media section. (Firefox can't have that: at an offer without a
-// door both sides think they lead, and when it loses that argument, the whole connection goes quiet
-// after its first knock.)
-const PER_CONNECTION = 24;
-const BATCH = 5;                // connections to open before letting the page do something else
-
 /**
  * Must sockets wait until there is something to say? In Safari's engine up to 26, connections stop
  * receiving once a dozen or two are opened after them (seen on Linux). So a phone that is only showing
@@ -75,10 +67,6 @@ const toB64 = bytes => btoa(String.fromCharCode(...bytes));
 
 /** Does this browser need a door to hear knocks? Others can list who calls an unanswered offer. */
 export const needsDoor = (nav = navigator) => !/Chrom(e|ium)\/\d/.test(nav.userAgent || '');
-
-// The credentials of every socket that knocks at a door. No secret: Firefox only hears callers whose
-// name it expects, and the sockets are opened before there is a code to agree on anything with.
-export const KNOCKER = { ufrag: SOCKET_UFRAG, pwd: 'pair2peerKnocksAtThisDoor' };
 
 /** What a port stands for. A short message uses only the first SHORT bytes. */
 export async function vector(port) {
@@ -276,116 +264,28 @@ export function knockTargets(info) {
   return doors.length >= DOORS ? doors.slice(0, DOORS) : [doors[0] ?? main];
 }
 
-// What the other side would say, written from our own description: always allowed, unlike changing
-// our own. They start the encryption, so our knocks stay quiet. Only sections in `calls` get
-// addresses to knock at. Doing it all in one go matters: adding addresses one by one makes the browser
-// rebuild the description every time, which froze the page for most of a second. `ufrag` can also be a
-// list, one for each section. `fp`: see fpLine().
-export function theirAnswer(own, { ufrag, pwd, fp }, calls) {
-  const [head, ...sections] = own
-    .replace(/^a=(candidate|end-of-candidates|group:BUNDLE).*\r\n/gm, '')
-    .replace(/^a=ice-pwd:.*$/gm, `a=ice-pwd:${pwd}`)
-    .replace(/^a=fingerprint:.*$/gm, `a=fingerprint:${fp}`).replace(/^a=setup:.*$/gm, 'a=setup:active')
-    .split(/^(?=m=)/m);
-  return head + sections.map((sdp, i) => sdp.replace(/^a=ice-ufrag:.*$/m, `a=ice-ufrag:${[ufrag].flat()[i] ?? ufrag}`) + (calls.get(i) ?? '')).join('');
-}
-
-/** The fingerprint in a code as an SDP says it. */
-export const fpLine = ({ fpAlg, fp }) => `${fpAlg} ${bytesToFp(fp)}`;
-
-export const isUp = state => state === 'connected' || state === 'completed';
-
-/** The ICE transport of a section, if that isn't a data channel. */
-export const iceOf = (pc, section) => pc.getTransceivers().find(t => t.mid === String(section))?.sender.transport?.iceTransport;
-
-/**
- * A set of open sockets, good for knocking once. Opening them takes a while, so do it early. While they
- * wait, a device that knows us may call one of them (meet.js): `onCall` then gets that socket for its own.
- */
+/** Knocks once, from sockets that are open by then. Opening them takes a while, so do it early. */
 export class Knocker {
-  #sockets = [];    // one connection each: { pc, channel, early, listen }
-  #shared = [];     // connections of many sockets
-  #opening = [];
-  #count = 0;
-  #closed = false;
-  #knocked = false;
-  #config;
-  #gathered;
-  #onCall;
-  #named = true;  // do our sockets go by the name that doors expect?
-  #roller;        // or do they need names that spell ports (names.js)?
-  #set = null;    // likewise: a promise
+  #roller;          // do they need names that spell ports (names.js)? Then it has a connection with many of them,
+  #set = null;      // a promise,
+  #count = 0;       // and that's how many there are
   #calling = [];
-  names = null;   // set by the owner, if pages can choose them: ICE credentials devices that know us can call
-  usedFor;        // likewise: the connection whose reply it sends
-  opened;         // likewise: a promise
+  #closed = false;
+  sockets = null;   // set by the owner: those that wait (sockets.js)
+  usedFor;          // likewise: the connection whose reply it sends
+  opened;           // likewise: a promise
 
-  constructor({ certificate = null, gathered, onCall = null, roller = null }) {
-    this.#config = certificate ? { certificates: [certificate] } : {};
-    this.#gathered = gathered;
-    this.#onCall = onCall;
-    this.#roller = roller;
+  constructor({ roller = null } = {}) { this.#roller = roller; }
+
+  /** Have enough sockets for a message of `length` bytes, to be said in `parts`. `hold`: see sockets.js. */
+  async open(length, { parts = PARTS, spare = SPARE, hold } = {}) {
+    // Enough for the longest message at three connections, all under one name.
+    if (this.#roller && !this.#set) this.#set = this.#roller.open(this.#count = half(LONG, PARTS) * 8 + SPARE);
+    await Promise.all([this.#set, this.sockets?.have(half(length, parts) * 8 + spare - this.#count, hold)]);
   }
 
-  /** Have enough sockets for a message of `length` bytes, to be said in `parts`. */
-  async open(length, parts = PARTS, spare = SPARE) {
-    const wanted = half(length, parts) * 8 + spare;
-    if (this.#roller && !this.#set) this.#opening.push(this.#set = this.#openSet(half(LONG, PARTS) * 8 + SPARE));
-    const many = !needsDoor() && (!this.names || !await roomFor(wanted - this.#count));
-    for (let i = 1; !this.#closed && this.#count < wanted; i++) {
-      this.#opening.push(many ? this.#openMany(Math.min(PER_CONNECTION, wanted - this.#count)) : this.#openOne());
-      if (many || i % BATCH === 0) await breathe();
-    }
-    await Promise.all(this.#opening);
-  }
-
-  async #openOne() {
-    this.#count++;
-    const names = this.names ?? KNOCKER;
-    const socket = await openSocket(this.#config, names, this.#gathered);
-    if (this.#closed) return socket.pc.close();
-    if (parseSDP(socket.pc.localDescription.sdp).ufrag !== names.ufrag) this.#named = false;
-    this.#sockets.push(socket);
-    const look = () => {
-      if (socket.pc.iceConnectionState !== 'checking' || this.#knocked || !this.#onCall || !this.#sockets.includes(socket)) return;
-      this.#sockets = this.#sockets.filter(s => s !== socket);
-      this.#count--;
-      this.#onCall(socket);
-    };
-    socket.pc.addEventListener('iceconnectionstatechange', look);
-    look();                      // it could be called as soon as it had a port, and the browser has answered then
-  }
-
-  // Audio sections that neither send nor receive, with a single codec: the cheapest way to many sockets.
-  async #openMany(count) {
-    this.#count += count;
-    const codecs = globalThis.RTCRtpReceiver?.getCapabilities?.('audio')?.codecs.filter(c => /pcmu/i.test(c.mimeType)).slice(0, 1);
-    const pc = counted(new RTCPeerConnection({ bundlePolicy: 'max-compat', ...this.#config }));
-    this.#shared.push(pc);
-    for (let i = 0; i < count; i++) {
-      const transceiver = pc.addTransceiver('audio', { direction: 'inactive' });
-      if (codecs?.length) transceiver.setCodecPreferences?.(codecs);
-    }
-    this.#named = false;
-    await pc.setLocalDescription(await pc.createOffer());
-    await this.#gathered(pc);
-  }
-
-  // Enough for the longest message at three connections, all under one name.
-  async #openSet(count) {
-    this.#count += count;
-    this.#named = false;
-    const pc = await this.#roller.open(count);
-    if (pc) this.#shared.push(pc);
-  }
-
-  /** How many there are, and how many of them have a port by now. */
-  get size() { return this.#count; }
-  get ready() { return this.#sockets.filter(({ pc }) => portsOf(pc).length).length; }
-  /** The ports of those that are open, whatever their address. */
-  get ports() {
-    return this.#sockets.flatMap(({ pc }) => portsOf(pc));
-  }
+  /** How many there are. */
+  get size() { return this.#count + (this.sockets?.size ?? 0); }
 
   /**
    * Send `reply` ({ ufrag, pwd, sha1, sdp }: the connection that sent it knocks too) to the offer
@@ -393,9 +293,8 @@ export class Knocker {
    */
   async knock(info, reply) {
     if (this.#roller && deskOf(info).length) {
-      this.open(LONG, PARTS).catch(() => {});
+      this.open(LONG).catch(() => {});
       await this.#set;
-      this.#knocked = true;
       this.#calling = await this.#roller.knock(info, reply);
       return this.#calling.length;
     }
@@ -407,14 +306,14 @@ export class Knocker {
     const parts = targets.length === DOORS ? PARTS : 1;
     let sockets, main, says = null;
     for (let i = 1, silent = 0; !says && i <= TRIES; i++) {
-      await this.open(message.length, parts, i * SPARE + silent);
-      if (this.#closed || (atDoor && wantsNames(info) && !this.#named)) return 0;
-      this.#knocked = true;   // from here on, whatever happens on them is our own doing
-      const sections = [...this.#sockets.map(s => s.pc), ...this.#shared].flatMap(pc => pc.localDescription.sdp.split(/^m=/m).slice(1).map((sdp, section) => ({ pc, sdp, section })))
+      await this.open(message.length, { parts, spare: i * SPARE + silent });
+      const set = await this.#set, all = [...this.sockets?.list ?? [], ...set ? [{ pc: set }] : []];
+      if (this.#closed || (atDoor && wantsNames(info) && !all.every(s => s.named))) return 0;
+      const sections = all.flatMap(socket => socket.pc.localDescription.sdp.split(/^m=/m).slice(1).map((sdp, section) => ({ socket, pc: socket.pc, sdp, section })))
         .filter(s => !/^\w+ 0 /.test(s.sdp));   // not in use: names.js makes a few more than it needs
       const from = addressToward(sections.map(s => s.sdp), near);
       const portOf = sdp => portToward(sdp, from ? [from] : near);
-      sockets = sections.map(({ pc, sdp, section }) => ({ pc, section, port: portOf(sdp), says: 0 })).filter(d => d.port);
+      sockets = sections.map(({ socket, pc, sdp, section }) => ({ socket, pc, section, port: portOf(sdp), says: 0 })).filter(d => d.port);
       silent = sections.length - sockets.length;
       main = atDoor ? null : portOf(reply.sdp);   // that one doesn't call at a door
       if (!main && !atDoor) return 0;
@@ -422,15 +321,17 @@ export class Knocker {
       if (main) xorInto(text, await vector(main));
       says = chooseCalls(await Promise.all(sockets.map(d => vector(d.port))), inParts(text, parts));
       if (!says) console.log(`${sockets.length} of ${sections.length} sockets have a port, and those can't spell the reply`);
+      // A device that knows us may have called one of them meanwhile.
+      else if (sockets.some(({ socket, pc }, n) => says[n] && pc !== set && !this.sockets.has(socket))) says = null;
     }
     if (!says || this.#closed) return 0;
     const addresses = targets.map(door => door.map(c => `a=candidate:1 1 udp 2130706431 ${c.addr} ${c.port} typ host\r\n`).join(''));
-    const calling = sockets.filter((d, i) => { d.says = says[i]; return d.says; });   // 1, 2 or 3: which door
+    const calling = this.#calling = sockets.filter((d, i) => { d.says = says[i]; return d.says; });   // 1, 2 or 3: which door
+    for (const { socket } of calling) this.sockets?.take(socket);
     const byConnection = calling.reduce((m, d) => m.set(d.pc, (m.get(d.pc) ?? new Map()).set(d.section, addresses[d.says - 1])), new Map());
     await Promise.all([...byConnection].map(([pc, calls]) => pc.setRemoteDescription({
       type: 'answer', sdp: theirAnswer(pc.localDescription.sdp, { ufrag: info.ufrag, pwd: info.pwd, fp: fpLine(info) }, calls),
     })));
-    this.#calling = calling;
     return calling.length + (main ? 1 : 0);
   }
 
@@ -439,22 +340,25 @@ export class Knocker {
     return this.#calling.filter(({ pc, section }) => isUp(iceOf(pc, section)?.state ?? pc.iceConnectionState)).length;
   }
 
+  /** Close those that have been used. The others go on waiting. */
   close() {
     this.#closed = true;
     this.#roller?.close();
-    closeAll([...this.#sockets.map(s => s.pc), ...this.#shared]);
-    this.#sockets = [];
-    this.#shared = [];
+    closeAll(new Set(this.#calling.map(d => d.pc)));
+    this.#set?.then(pc => pc?.close(), () => {});
+    this.#calling = [];
   }
 }
 
 // ---------- doors ----------
 
+const among = (cands, sdp) => parseSDP(sdp).cands.filter(c => c.kind === 'host' && isV4(c.addr) && cands.some(o => o.addr === c.addr));
 /** Where `pc` can be reached, among the addresses in `cands`. */
-export const addressesOf = (pc, cands) => parseSDP(pc.localDescription.sdp).cands.filter(c => c.kind === 'host' && isV4(c.addr) && cands.some(o => o.addr === c.addr));
+export const addressesOf = (pc, cands) => among(cands, pc.localDescription.sdp);
 
+const isCaller = s => s.type === 'remote-candidate' && s.protocol !== 'tcp';
 /** Everyone who has called `pc` so far, as in RTCPeerConnection.getStats(). */
-export const callersOf = async pc => [...(await pc.getStats()).values()].filter(s => s.type === 'remote-candidate' && s.protocol !== 'tcp');
+export const callersOf = async pc => [...(await pc.getStats()).values()].filter(isCaller);
 
 /**
  * Hears knocks for `offer`, a connection with a local description. It uses the same credentials,
@@ -503,10 +407,39 @@ export class Door {
 }
 
 /**
- * Opens the doors of `offer`: three, or one if not all of them open, or none. Resolves to a list.
+ * In Chrome nobody has to keep a door open. So there they are three ports of one connection (ports.js), which has answered an offer from nobody.
+ */
+async function openTogether(offer, gathered) {
+  const pc = counted(new RTCPeerConnection({ bundlePolicy: 'max-compat' })), creds = parseSDP(offer.localDescription.sdp);
+  try {
+    await pc.setRemoteDescription(nobodysOffer(DOORS));
+    await pc.setLocalDescription({ type: 'answer', sdp: withIceCreds((await pc.createAnswer()).sdp, creds) });
+    if (parseSDP(pc.localDescription.sdp).pwd !== creds.pwd) throw new Error('this browser chose its own credentials');
+    await gathered(pc);
+  } catch (err) {
+    pc.close();
+    throw err;
+  }
+  const door = i => sectionsOf(pc.localDescription.sdp)[i].sdp;
+  const look = async () => {
+    const all = [...(await pc.getStats()).values()], ports = Array.from({ length: DOORS }, (_, i) => parseSDP(door(i)).cands.map(c => c.port));
+    const via = new Map(all.filter(s => s.type === 'local-candidate').map(s => [s.transportId, ports.findIndex(list => list.includes(s.port))]).filter(([, i]) => i >= 0));
+    return ports.map((_, i) => all.filter(s => isCaller(s) && via.get(s.transportId) === i));
+  };
+  let looking = null;             // whoever asks asks for all three
+  return Array.from({ length: DOORS }, (_, i) => ({
+    addresses: cands => among(cands, door(i)),
+    callers: async () => (await (looking ??= look().finally(() => { looking = null; })))[i],
+    close: () => pc.close(),
+  }));
+}
+
+/**
+ * Opens the doors of `offer`: three, or one if not all of them open, or none. Resolves to a list of { addresses(cands), callers(), close() }, see Door.
  * There is nothing in between, so that those who knock can tell from the code what we listen for.
  */
 export async function openDoors(offer, gathered) {
+  if (!needsDoor()) return openTogether(offer, gathered).catch(err => { console.warn('The doors stay closed:', err); return []; });
   // Safari's engine up to 26 stopped hearing with three.
   const wanted = goesQuiet() ? 1 : DOORS;
   const doors = Array.from({ length: wanted }, () => new Door());
@@ -572,21 +505,23 @@ export async function ownSha1(certificate) {
 }
 
 async function showAndLook(certificate) {
-  const [a, b] = [0, 1].map(() => counted(new RTCPeerConnection({ certificates: [certificate] })));
+  const make = () => counted(new RTCPeerConnection({ certificates: [certificate] })), a = make();
+  let b = null;
   try {
-    a.onicecandidate = e => e.candidate && b.addIceCandidate(e.candidate).catch(() => {});
-    b.onicecandidate = e => e.candidate && a.addIceCandidate(e.candidate).catch(() => {});
     a.createDataChannel('x');
     await a.setLocalDescription(await a.createOffer());
     // Chrome and Safari list it right away.
     for (const s of (await a.getStats()).values()) if (s.type === 'certificate' && s.base64Certificate) return fromB64(s.base64Certificate);
+    b = make();
+    a.onicecandidate = e => e.candidate && b.addIceCandidate(e.candidate).catch(() => {});
+    b.onicecandidate = e => e.candidate && a.addIceCandidate(e.candidate).catch(() => {});
     await b.setRemoteDescription(a.localDescription);
     await b.setLocalDescription(await b.createAnswer());
     await a.setRemoteDescription(b.localDescription);
     return await peerCertificate(a);
   } finally {
     a.close();
-    b.close();
+    b?.close();
   }
 }
 

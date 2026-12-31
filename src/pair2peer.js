@@ -36,9 +36,10 @@ import { Hubs } from './pairing/hubs.js';
 import { Identity, canDerive, deviceName, nameOfModel } from './pairing/identity.js';
 import { Invitations, isInvitation } from './pairing/invitations.js';
 import { expectsNames, needsDoor, opensLate, ownCertificate, whoIsThere } from './pairing/knock.js';
-import { placeOf } from './pairing/meet.js';
+import { placeOf, reacts, waitingCreds } from './pairing/meet.js';
 import { roomToPair, tidyUp } from './pairing/room.js';
-import { PairingSession, canChoose } from './pairing/session.js';
+import { PairingSession, canChoose, gatherQuickly } from './pairing/session.js';
+import { Sockets } from './pairing/sockets.js';
 import { answerTabs, openElsewhere } from './pairing/tabs.js';
 import { WayBack, isInterrupted } from './pairing/way-back.js';
 import { HUB_UFRAG } from './pairing/whisper.js';
@@ -54,6 +55,7 @@ const TRIES = 5;                 // if it doesn't even start
 const OFFLINE_MS = 6000;         // no word from any server for so long: we aren't online
 const CUT_OFF_MS = 3000;         // no address for so long: the browser sees no network. Safari may take a while to say
 const MAIL_MS = 4000;            // how long to wait for a line to one of the servers, to tell whether there's another way
+const STILL_OPEN = 2;            // ports that others know of. If there are fewer left, we tell them others
 const HEARD_MS = 1000;           // how long to wait for a name before an app decides about its owner
 const DECIDE_MS = 2 * 60000;     // and how long that may take
 
@@ -119,6 +121,8 @@ export class Pair2Peer extends Emitter {
   #hubs;
   #wayBack;
   #doorbell = null;              // for those whose line is interrupted, while there's no code
+  #sockets = null;               // they wait for us to scan somebody, and for devices that we know. They're there for longer than a code (pairing/sockets.js)
+  #lines = new WeakMap();        // a device -> what we note about the line to it (#line). Not on the device itself, because the app may have notes of its own there
   #scanning = true;
   #onScreen = true;
   #lookedInto = false;
@@ -366,6 +370,7 @@ export class Pair2Peer extends Emitter {
     this.#noTrouble();
     if (this.#pairing) this.#endPairing();
     this.#answerDoor();
+    this.#sockets?.rest();
     this.#tell();
   }
   resume() {
@@ -520,11 +525,12 @@ export class Pair2Peer extends Emitter {
     this.#keepVisit(offer);
     // While others are connected, or have just gone, those we know may call at any time.
     const s = this.#session = this.#newSession({
-      knownPeers: () => this.#known.peers.map(p => p.fp), friends: () => this.#friends, knock: this.#o.quick, scanning: this.#scanning || this.connected || !this.#onScreen, faceToFace: this.#o.faceToFace,
+      knownPeers: () => this.#known.peers.map(p => p.fp), friends: () => this.#friends, sockets: this.#waiting, knock: this.#o.quick, scanning: this.#scanning || this.connected || !this.#onScreen, faceToFace: this.#o.faceToFace,
       names: this.#rolls || this.#names || !!this.#kept.good.read('meets-rolls'), mail: this.#mail, afar: () => iceServersFor(this.#settings, true), invitations: this.#invitations,
       more: () => !!this.#known.certificate && (this.#group?.size ?? 0) < this.#o.max - 2, ...(this.#mail && this.#o.quick && { iceServers: [] }),        // by mail the code needs no address from outside
     });
     s.onScreen = this.#onScreen;
+    if (globalThis.document?.hidden) s.rest();
     this.#answerDoor();                  // this one does, so nobody else has to
     this.#follow(s, offer);
     try {
@@ -588,6 +594,8 @@ export class Pair2Peer extends Emitter {
       this.emit('news', { kind: 'retry', reason, failures, both, anywhere: this.anywhere });      // if `both`, there's trouble in a moment
     });
     on('trouble', found => this.#setTrouble(found));
+    on('sockets', () => this.#tellPlaces());
+    on('called', () => this.#lookForSilence());
   }
 
   #endPairing() {
@@ -667,9 +675,42 @@ export class Pair2Peer extends Emitter {
     });
   }
 
+  // Not in Safari, which opens them only when it scans, nor if nobody could know us by them.
+  get #waiting() {
+    const { certificate, fp } = this.connected ? this.#group : this.#known;
+    if (!certificate || !fp || opensLate()) return null;
+    if (this.#sockets?.certificate === certificate) return this.#sockets;
+    this.#sockets?.rest();
+    return this.#sockets = new Sockets({ certificate, names: this.#rolls ? null : waitingCreds(fp), gathered: gatherQuickly });
+  }
+  // Whoever knows a few of our ports finds us at once next time, if we're still there. When somebody has scanned, some of them are gone.
+  #tellPlaces() {
+    const { addresses } = this.#session;
+    if (!this.#sockets?.size || !addresses.length || needsDoor()) return;
+    for (const link of this.links) {
+      const line = this.#line(link);
+      if (link.hub || link.hello?.keeps !== true || link.way?.relayed || (line.told && this.#sockets.left(line.told) >= STILL_OPEN)) continue;
+      line.told = this.#sockets.place(addresses, [], link.fp);
+      this.#group.send({ type: 'way', place: line.told }, [link]);
+    }
+  }
+  // `told`: where it can call us next time. `silent`: it doesn't react. `asked`: we're finding out whether it does.
+  #line(link) {
+    if (!this.#lines.has(link)) this.#lines.set(link, { told: null, silent: false, asked: null });
+    return this.#lines.get(link);
+  }
+
   // Whom to connect to without a scan, and where to look for them. Not those who are here, unless their line is interrupted: they may have started over.
   // `quiet`: that one has said goodbye, so it's the one to call if it wants to come back. (A browser that can't be called has to go on calling itself.)
-  #present(id) { return this.links.some(l => l.id === id && !isInterrupted(l)); }
+  #present(id) { return this.links.some(l => l.id === id && !isInterrupted(l) && !this.#line(l).silent); }
+  // Somebody calls. If that's one of those who are here, it has started over, after a crash, say, or because the system has thrown its page away, and its line is dead. We'd hear of that only seconds later. So see
+  // whether they all react. (Somebody may also have the app open twice. Then the one that is here does.)
+  #lookForSilence() {
+    for (const link of this.links) {
+      const line = this.#line(link);
+      line.asked ??= reacts(link).catch(() => true).then(is => { line.silent = !is; }).finally(() => { line.asked = null; });
+    }
+  }
   get #friends() {
     return this.#known.peers.map(p => ({ ...p, id: toHex(p.fp) })).filter(p => !this.#weLeft.has(p.id) && !this.#present(p.id)).map(p => ({ ...p, quiet: !needsDoor() && this.#leftUs.has(p.id) }));
   }
@@ -687,7 +728,9 @@ export class Pair2Peer extends Emitter {
     this.#doorbell = null;
     if (!wanted) return;
     const here = this.#group;
-    const s = this.#doorbell = this.#newSession({ friends: () => this.#friends.filter(p => here.links.some(l => l.id === p.id)) });
+    const s = this.#doorbell = this.#newSession({ friends: () => this.#friends.filter(p => here.links.some(l => l.id === p.id)), sockets: this.#waiting });
+    if (globalThis.document?.hidden) s.rest();
+    s.addEventListener('called', () => { if (s === this.#doorbell) this.#lookForSilence(); });
     s.addEventListener('open', e => {
       if (s !== this.#doorbell) return;
       this.#doorbell = null;
@@ -817,7 +860,7 @@ export class Pair2Peer extends Emitter {
       // Someone a member introduces, or a hub: no camera involved, so no guessing or getting ready.
       connect: ({ knock, direct, far }) => this.#newSession({ knock: knock && this.#o.quick, scanning: false, patient: true, iceServers: direct ? [] : this.#serversFor(this.links, far) }),
     });
-    g.certificate = this.#known.certificate;
+    Object.assign(g, { certificate: this.#known.certificate, fp: this.#known.fp });       // who we are for them, whatever happens to that
     const on = (what, type, fn) => what.addEventListener(type, e => { if (g === this.#group) fn(e.detail); });
     const ways = this.#ways = new Ways({ group: g, urgent: link => !link.open });      // it comes first, so that link.way is up to date for the others
     on(g, 'join', ({ link, again, old }) => this.#onJoin(link, again, old));
@@ -884,6 +927,7 @@ export class Pair2Peer extends Emitter {
   #onJoin(link, again, old) {
     const { session: s } = link, near = this.#hubs.nameOf(link.id);
     link.sha1 = s.peerSha1;        // its next code may say no more than that of its certificate
+    if (s.place?.open) this.#line(link).told = s.place;
     if (!link.sha1 && link.pc) whoIsThere(link.pc).then(who => { link.sha1 = who?.sha1 ?? null; }, () => {});
     if (old) this.#gone(old, { reason: 'it has connected again', again: true });
     if (near) link.name = near;                          // that's what it said when we found it
@@ -921,11 +965,16 @@ export class Pair2Peer extends Emitter {
   }
 
   #onMessage(link, msg) {
+    this.#line(link).silent = false;
     if (msg instanceof Uint8Array) return this.#deliver(link, msg);
     if (msg.type === 'hello') return this.#onHello(link, msg);
     if (['knock-proof', 'meet'].includes(msg.type)) return;   // about how to connect, and we have
     if (msg.type === 'way') {
       if (typeof msg.back === 'string') this.#wayBack.receive(link, msg.back);
+      if (msg.place && link.hello) {
+        link.hello.place = msg.place;
+        this.#rememberIt(link);
+      }
       this.#gate.receive(link, msg);
       return void this.#ways.receive(link, msg);
     }
@@ -1096,13 +1145,13 @@ export class Pair2Peer extends Emitter {
     on(globalThis.document, 'visibilitychange', () => {
       if (document.hidden) {
         this.#wayBack.keep();
-        for (const s of [this.#doorbell, this.#session]) if (s) s.scanning = false;
+        for (const s of [this.#doorbell, this.#session]) s?.rest();
+        this.#sockets?.rest();
         return;
       }
       this.#lookNow();
       this.lookAgain();                  // they may have allowed something in the settings
-      if (this.#doorbell) this.#doorbell.scanning = true;
-      if (this.#session && (this.#scanning || this.connected)) this.#session.scanning = true;
+      for (const s of [this.#doorbell, this.#session]) s?.goOn();
       if (this.#pairing) this.#hubs.look();
     });
   }
