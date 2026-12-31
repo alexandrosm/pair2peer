@@ -40,5 +40,6 @@ pair2peer connects devices, and decides who gets in. What they do then is up to 
 ## Housekeeping
 
 - Choose a license. The repository has none yet, so nobody else may use it, strictly speaking.
+- Run the end-to-end tests with Chrome's coming versions as well, every month or so. In December 2026 that showed that connecting again would have taken 13 seconds in Chrome 162, months before anyone has it.
 - Move CI from GitVersion 5 to 6 (needs a config rewrite; the current setup works).
 - Delete the lab experiments that stop teaching anything once what they were about is in use or ruled out.

@@ -186,7 +186,7 @@ npm run test:stress  # randomized pairing rounds: scan lag, reloads mid-pairing 
 npm run test:fingers # three phones, tapped at random: whatever happens, nothing is left on (not in CI)
 ```
 
-Set `CHROME_PATH` if Chrome isn't at `/usr/bin/google-chrome`. The app has a debug API in the
+Set `CHROME_PATH` if Chrome isn't at `/usr/bin/google-chrome`, or to see what a coming version will do. The app has a debug API in the
 console (`pair2peer.code`, `pair2peer.accept(bytes)`, `pair2peer.selfTest()`); add `?debug` to the
 URL to open the debug panel with the log and the self-test.
 
