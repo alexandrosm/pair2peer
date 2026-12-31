@@ -1,14 +1,20 @@
 // Room for many connections.
 //
 // Chrome lets a page have 500, and one that is closed counts until the memory is tidied up, which can take minutes. So
-// keep count of them all. When it gets tight, drop something big: that makes it tidy up.
+// keep count of them all. When it gets tight, drop something big: that makes it tidy up. How big it has to be depends on the
+// version and perhaps on the device: 64 MB were enough in Chrome 159, and do nothing in 162. So if one does nothing, the next one is bigger.
 
 const MOST = 350;                // leaves plenty for everything that isn't one of dozens
 const ALL = 470;
-const BIG = 64 * 2 ** 20;        // never written to, so it takes no memory
+const BIG = [128, 256, 512, 1024].map(mb => mb * 2 ** 20);     // never written to, so they take no memory
+const TAKES_MS = 150;            // to tidy up. Some 50 ms on a computer
+const LOOK_MS = 50, LOOKS = 24, ONCE_MORE = 12;
 const isChrome = () => /Chrom(e|ium)\//.test(navigator.userAgent);
 let remaining = 0;
-const collected = new FinalizationRegistry(() => { remaining--; });
+let big = 0;                     // which of those it takes here
+let droppedAt = -Infinity;
+let tidied = true;               // has the last one done anything?
+const collected = new FinalizationRegistry(() => { remaining--; tidied = true; });
 
 /** Count `pc`, for as long as Chrome does. */
 export function counted(pc) {
@@ -28,7 +34,17 @@ export async function closeAll(pcs) {
 /** Have the browser tidy up its memory soon. Returns whether that may help. */
 export function tidyUp() {
   if (!isChrome()) return false;
-  try { return new ArrayBuffer(BIG).byteLength > 0; } catch { return true; /* then wait and see */ }
+  if (!tidied) {
+    if (performance.now() - droppedAt < TAKES_MS) return true;    // it's at it
+    if (big < BIG.length - 1) big++;
+  }
+  tidied = false;
+  droppedAt = performance.now();
+  try { return new ArrayBuffer(BIG[big]).byteLength > 0; } catch {
+    if (big) big--;              // that's more than there is
+    tidied = true;
+    return true;                 // then wait and see
+  }
 }
 
 /**
@@ -67,10 +83,13 @@ export async function withNew(config, use, stop = () => false) {
 
 /** Resolves to whether there's room for `count` more, after making some if need be. */
 export async function roomFor(count, most = MOST) {
-  if (remaining + count <= most || !isChrome()) return true;
-  if (!tidyUp()) return false;
-  for (let i = 0; i < 20 && remaining + count > most; i++) await new Promise(r => setTimeout(r, 50));
-  return remaining + count <= most;
+  const enough = () => remaining + count <= most;
+  if (!isChrome()) return true;
+  for (let i = 0; i < LOOKS && !enough(); i++) {
+    if (i % ONCE_MORE === 0 || !tidied) tidyUp();
+    await new Promise(r => setTimeout(r, LOOK_MS));
+  }
+  return enough();
 }
 
 /** The same for the few that nothing works without. */

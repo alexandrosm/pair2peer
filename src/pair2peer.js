@@ -668,8 +668,11 @@ export class Pair2Peer extends Emitter {
   }
 
   // Whom to connect to without a scan, and where to look for them. Not those who are here, unless their line is interrupted: they may have started over.
+  // `quiet`: that one has said goodbye, so it's the one to call if it wants to come back. (A browser that can't be called has to go on calling itself.)
   #present(id) { return this.links.some(l => l.id === id && !isInterrupted(l)); }
-  get #friends() { return this.#known.peers.map(p => ({ ...p, id: toHex(p.fp) })).filter(p => !this.#weLeft.has(p.id) && !this.#present(p.id)); }
+  get #friends() {
+    return this.#known.peers.map(p => ({ ...p, id: toHex(p.fp) })).filter(p => !this.#weLeft.has(p.id) && !this.#present(p.id)).map(p => ({ ...p, quiet: !needsDoor() && this.#leftUs.has(p.id) }));
+  }
   get #inHub() { return this.links.some(l => l.hub); }
   #callHub() {
     const hub = this.expected.find(p => p.hub);

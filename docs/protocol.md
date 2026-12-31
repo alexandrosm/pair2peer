@@ -340,7 +340,8 @@ the larger fingerprint takes the first channel that opens and sends `{"type":"me
 apart. The other one takes the channel on which it gets that.
 
 **Leaving.** `bye` says whether it was on purpose. After *Disconnect* the device where it was pressed
-neither calls nor answers the other one until someone taps *Reconnect* or the app is opened anew.
+neither calls nor answers the other one until someone taps *Reconnect* or the app is opened anew. The other
+one answers, but it doesn't call either, unless it can't be called itself.
 After anything else they find each other again. While a link is interrupted, the device that is left
 lets that one, and only that one, back in; in a group, everyone it knows, as long as there is room.
 
@@ -348,7 +349,8 @@ lets that one, and only that one, back in; in a group, everyone it knows, as lon
 it by itself, under the same rule: only from the address it had there.
 
 **Limits.** Chrome lets a page have 500 connections, and closed ones count until its memory is tidied up.
-So the page counts them, and drops a big buffer when it gets tight, which makes V8 tidy up. All of this
+So the page counts them, and drops a big buffer when it gets tight, which makes V8 tidy up. How big depends on
+the version (64 MB in Chrome 159, 128 in 162), so if one does nothing, the next one is bigger. All of this
 ends when Chrome stops pages choosing credentials; then it takes one scan again.
 
 Measured between two Chromes on one computer, from the code on screen to connected: 0.3 to 1.3 s when

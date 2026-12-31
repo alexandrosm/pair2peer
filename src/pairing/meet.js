@@ -288,7 +288,7 @@ export class Meeting {
   /**
    * @param {object} o
    * @param {Uint8Array} o.fp     our fingerprint; `certificate` is what it belongs to
-   * @param {() => { fp, places }[]} o.friends   whom to call and to answer
+   * @param {() => { fp, places, quiet }[]} o.friends   whom to call and to answer. `quiet`: only to answer
    * @param {(socket, fp, role) => boolean} o.take   uses this connection from now on, or says no
    */
   constructor({ certificate, fp, friends, take }) {
@@ -315,7 +315,7 @@ export class Meeting {
     this.#looking = true;
     for (const friend of this.#friends()) {
       const place = placeFrom(friend.places, ours);
-      if (!place?.at || this.#closed) continue;
+      if (!place?.at || friend.quiet || this.#closed) continue;
       const t0 = performance.now();
       this.#call = new Call(this.#certificate);
       const socket = await this.#call.to(friend, place, this.#fp, ms, onOut).catch(err => void console.warn('Calling failed:', err));

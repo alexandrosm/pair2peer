@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { callingCreds, openSocket, placeFrom, placeOf, portRange, somePorts, waitingCreds } from '../../src/pairing/meet.js';
 import { roomFor } from '../../src/pairing/room.js';
 
@@ -41,6 +43,29 @@ test('a device is only called where we met it, and next to our own address', () 
   for (const ports of [undefined, null, [1, 60999], [2000, 1024], '1024-2000']) assert.deepEqual(placeOf({ at: ['192.168.1.20'], ports }, ['192.168.1.7']), { from: '192.168.1.7' });
   assert.equal(placeOf(undefined, ['192.168.1.7']), null);
   assert.equal(placeOf(theirs, []), null);
+});
+
+test('if dropping something big does nothing, the next one is bigger, and later ones are as big as it takes', async () => {
+  v8.setFlagsFromString('--expose-gc');
+  const { counted, roomFor, tidyUp } = await import('../../src/pairing/room.js?afresh'), gc = vm.runInNewContext('gc'), { ArrayBuffer: Real } = globalThis, dropped = [];
+  Object.defineProperty(navigator, 'userAgent', { value: 'Chrome/170', configurable: true });
+  const fill = n => { for (let i = 0; i < n; i++) counted({ i }); };
+  try {
+    fill(300);
+    globalThis.ArrayBuffer = class { constructor(bytes) { dropped.push(bytes / 2 ** 20); if (bytes >= 512 * 2 ** 20) setTimeout(() => gc()); this.byteLength = bytes; } };
+    assert.equal(await roomFor(100), true);
+    assert.deepEqual(dropped, [128, 256, 512]);
+    fill(300);
+    assert.equal(await roomFor(100), true);
+    assert.deepEqual(dropped.splice(0), [128, 256, 512, 512]);
+    // One that is more than there is.
+    globalThis.ArrayBuffer = class { constructor(bytes) { dropped.push(bytes / 2 ** 20); if (bytes > 256 * 2 ** 20) throw new RangeError('Array buffer allocation failed'); this.byteLength = bytes; } };
+    for (let i = 0; i < 3; i++) { assert.equal(tidyUp(), true); await new Promise(r => setTimeout(r, 160)); }
+    assert.deepEqual(dropped, [512, 256, 512]);
+  } finally {
+    globalThis.ArrayBuffer = Real;
+    delete navigator.userAgent;
+  }
 });
 
 test('closed connections make room for new ones in time, open ones do not', async () => {

@@ -35,7 +35,8 @@ What we learned:
 - **Firefox needs fresh connections.** It limits its checks to 16 kB a second, and after 3 s most of
   them are repeats. So there each wave replaces the last.
 - **Chrome counts closed connections.** From the 500th on it makes no more until the memory is tidied up,
-  which can take minutes. Dropping a buffer of 64 MB makes it do that at once.
+  which can take minutes. Dropping a buffer of 64 MB makes it do that at once. (That did it until Chrome 159. In 162
+  it takes 128 MB, and with less than that two devices needed 13 seconds to get back to each other after a goodbye.)
 - **Pages can be frozen instead of closed**, connections and all, and then the other side notices nothing.
   So leaving a page says goodbye even if the browser might bring it back.
 
