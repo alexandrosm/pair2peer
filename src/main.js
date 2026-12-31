@@ -488,7 +488,6 @@ p.on('connected', link => {
 p.on('hello', link => {
   // Nothing that others say can be relied on.
   Object.assign(link, { has: cleanParts(link.about.has), apps: cleanApps(link.about.apps) });
-  relaySettings.draw();
   const room = rooms.with(link);
   if (link.via) chat.note(room, `Added by ${link.via.name}`);
   if (link.version !== VERSION && link.version !== 'dev' && VERSION !== 'dev') chat.note(room, `${link.name} runs pair2peer ${link.version}; this one runs ${VERSION}.`);
@@ -501,6 +500,7 @@ p.on('device', link => {
   note(rooms.with(link), link.direct ? link.wasKnown ? 'Connected again' : 'Connected' : 'Connected through a relay, which isn\'t private');
   console.log(`${link.name}: ${link.direct ? 'connected directly' : 'through a relay, as someone wants it that way on both'}`);
   rooms.joined(link);
+  relaySettings.draw();                  // it may be offered to this one
   greet(link);
 });
 
@@ -520,6 +520,7 @@ p.on('left', ({ device: link, still }) => {
 p.on('gone', ({ device: link, reason, bye, back, ours, again }) => {
   uses.drop(link.id);                    // whatever went over that connection
   rooms.tell('left', link);
+  relaySettings.draw();
   if (again) return;
   if (ours && p.links.includes(link)) return void screens.reset();       // we've said goodbye to everyone
   note(rooms.with(link), 'Disconnected');

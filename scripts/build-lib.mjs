@@ -14,7 +14,7 @@ export async function buildLib(out) {
   const { version, commit } = buildInfo();
   await build({
     ...esbuildOptions({ dev: false }), entryPoints: LIB, outdir: out, minify: true, legalComments: 'none',
-    banner: { js: `/* pair2peer ${version} (${commit}), https://github.com/alexandrosm/pair2peer. Its own licenses and those of what is in here: licenses.txt */` },
+    banner: { js: `/* pair2peer ${version} (${commit}), https://github.com/alexandrosm/pair2peer. The licenses of the libraries in here: licenses.txt */` },
   });
   for (const name of Object.keys(LIB)) await fs.copyFile(path.join(root, `src/types/${name}.d.ts`), path.join(out, `${name}.d.ts`));
   await fs.writeFile(path.join(out, 'licenses.txt'), await licenses());

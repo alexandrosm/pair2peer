@@ -157,3 +157,4 @@ have the details.
 - **Browsers.** Tested with Chrome, Firefox and WebKit, Safari's engine. Meeting again without a scan takes Chrome on one side. More in the [README](../README.md#what-works-today).
 - **Android 17** keeps Chrome off the Wi-Fi until somebody allows *Nearby devices*. That's a `trouble`, and `trouble.allow()` asks for it.
 - **It may still change.** There's no version 1 of the package yet, and it isn't on npm. What devices say to each other stays compatible.
+- **It has no license yet**, so all rights are reserved for now.
