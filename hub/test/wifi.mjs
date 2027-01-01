@@ -93,7 +93,7 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
   const join = (ns, { password } = {}) => {
     if (radio) {
       fs.writeFileSync(path.join(tmp, `join-${ns}.conf`), `network={\n ssid="Kitchen; \\"1\\""\n psk="${password}"\n}\n`.replace('ssid="Kitchen; \\"1\\""', `ssid=${Buffer.from('Kitchen; "1"').toString('hex')}`));
-      within(ns, `[ -e ${tmp}/join-${ns}.pid ] && kill $(cat ${tmp}/join-${ns}.pid); ip link set wlan0 up; wpa_supplicant -B -i wlan0 -c ${tmp}/join-${ns}.conf -P ${tmp}/join-${ns}.pid; for i in $(seq 1 80); do iw dev wlan0 link | grep -q Connected && break; sleep 0.25; done`);
+      within(ns, `[ -e ${tmp}/join-${ns}.pid ] && kill $(cat ${tmp}/join-${ns}.pid); ip link set wlan0 up; wpa_supplicant -B -i wlan0 -c ${tmp}/join-${ns}.conf -P ${tmp}/join-${ns}.pid -f ${tmp}/join-${ns}.log; for i in $(seq 1 80); do iw dev wlan0 link | grep -q Connected && break; sleep 0.25; done`);
       if (!/Connected/.test(within(ns, 'iw dev wlan0 link'))) throw new Error('the phone doesn\'t get into the Wi-Fi');
     }
     within(ns, `udhcpc -i wlan0 -n -q -f -t 10 -T 1 -s ${script} 2>&1`);
@@ -123,7 +123,7 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
     if (wanted.length && !wanted.some(w => name.includes(w))) return;
     isOnline = online;
     wire(online);
-    fs.rmSync(state, { recursive: true, force: true });
+    for (const old of [state, path.join(tmp, 'iw')]) fs.rmSync(old, { recursive: true, force: true });
     if (user) { fs.mkdirSync(state); execSync(`chown ${user} ${tmp} ${state}`); }
     const internet = online && !radio && inside('wi', process.execPath, [here, 'internet']), t = Date.now();
     if (internet) await new Promise(resolve => internet.stdout.once('data', resolve));
@@ -174,6 +174,11 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
     await (await browse('wb', { url: `http://${hub.address}/` })).isIn(2);
   });
 
+  /** Has the hub had this phone join once more? */
+  const again = ns => (radio ? (fs.readFileSync(path.join(tmp, `join-${ns}.log`), 'utf8').match(/CTRL-EVENT-CONNECTED/g) ?? []).length > 1
+    : fs.existsSync(path.join(tmp, 'iw')) && fs.readFileSync(path.join(tmp, 'iw'), 'utf8').includes(`station del ${within(ns, 'cat /sys/class/net/wlan0/address').trim()}`));
+  const isAgain = async ns => { for (const end = Date.now() + 60000; !again(ns); await sleep(200)) assert.ok(Date.now() < end, 'it has to join once more'); await sleep(2000); };
+
   await check1('the hub is online, and so are the phones, while Android goes on showing the page', true, async () => {
     const hub = await start();
     join('wa', hub);
@@ -184,8 +189,8 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
     assert.equal(check('wa')[0], '302', 'the page stays');
     assert.match(within('wa', `curl -s -m 5 --noproxy "*" ${there.url}`), there.says);
     await a.close();
-    await sleep(5000);
-    for (const end = Date.now() + 60000; check('wa')[0] !== '204';) assert.ok(Date.now() < end, 'a member has left the page, and has a Wi-Fi like any other');
+    await isAgain('wa');
+    assert.equal(check('wa')[0], '204', 'a member has left the page, and has a Wi-Fi like any other');
     // And it stays one, also if the hub has been off meanwhile. Somebody new gets the page.
     await hub.stop();
     const again = await start();
@@ -206,14 +211,17 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
     await a.isIn();
   });
 
-  await check1('a guest finds the page again for as long as they are here', true, async () => {
-    join('wa', await start({ policy: 'exhibit' }));
+  for (const [who, online, policy] of [['a guest', true, 'exhibit'], ['anybody, without internet,', false, 'home']]) await check1(`${who} finds the page again after closing it, since the phone joins once more`, online, async () => {
+    join('wa', await start({ policy }));
     const a = await browse('wa');
     await a.isIn();
+    await sleep(1000);
+    assert.ok(!again('wa'));
     await a.close();
-    await sleep(6500);
+    await isAgain('wa');
     assert.equal(check('wa')[0], '302');
-    assert.match(within('wa', `curl -s -m 5 --noproxy "*" ${there.url}`), there.says);
+    if (online) assert.match(within('wa', `curl -s -m 5 --noproxy "*" ${there.url}`), there.says);
+    await (await browse('wa', { again: a.profile })).isIn();
   });
 
   await check1('phones reach the hub and the internet, and nothing else of this computer or at home', true, async () => {

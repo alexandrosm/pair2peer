@@ -91,7 +91,7 @@ async function makeWifi(name, lost) {
   });
   const close = () => { closing = true; child.stdin.end(); return ended; };
   const ports = await openPorts(own.address, PORTS).catch(async err => { await close(); stop(`The hub couldn't make a Wi-Fi: ${err.message}`); });
-  return { ...own, ports, close };
+  return { ...own, ports, close, again: mac => child.stdin.write(`${JSON.stringify({ again: mac })}\n`) };
 }
 
 const commands = {

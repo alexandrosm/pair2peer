@@ -135,6 +135,8 @@ export async function openWifi({ name, password, address, internet = true, ports
       if (/:activated$/m.test(await nmcli('-t', '-f', 'GENERAL.STATE', 'connection', 'show', PROFILE).catch(() => ''))) return true;
       return nmcli('--wait', '60', 'connection', 'up', PROFILE).then(() => true, () => false);
     },
+    /** Have this phone join once more: it loses the Wi-Fi, and comes back by itself. */
+    again: mac => run('iw', ['dev', device, 'station', 'del', mac]).catch(() => {}),
     close: clean,
   };
 }

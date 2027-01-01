@@ -48,7 +48,9 @@ if (online) {
 }
 const ports = await openPorts(own.address, PORTS), pages = [];
 ports.web.prependListener('request', req => { pages.push({ at: Date.now(), host: req.headers.host, url: req.url }); log('page:', req.method, req.headers.host, req.url.slice(0, 60), '|', (req.headers['user-agent'] ?? '').slice(0, 150)); });
-const hub = await startHub({ name: 'Kitchen', state, files: DIST, internet: online ? null : false, wifi: { ...own, ports }, log: text => log('hub:', text) });
+// A radio would end the connection, and the phone would come back by itself.
+const again = () => { log('it has to join once more'); on('svc wifi disable; sleep 2; svc wifi enable'); };
+const hub = await startHub({ name: 'Kitchen', state, files: DIST, internet: online ? null : false, wifi: { ...own, ports, again }, log: text => log('hub:', text) });
 assert.equal(hub.online, online);
 
 // ---------- the phone ----------
@@ -74,7 +76,9 @@ const join = () => on(`cmd wifi connect-network ${SSID} open`);
 /** Taps what Android says about the Wi-Fi, and waits for its window. */
 const signIn = async () => {
   let asked = Date.now();
-  await until('word from Android', () => {
+  const isOpen = () => /CaptivePortalLogin/.test(onTop());
+  await until('word from Android', async () => {
+    if (isOpen()) { on('cmd statusbar collapse'); return true; }
     if (!/CONNECTED/.test(wifiState()) && Date.now() - asked > 15000) { log('it has lost the Wi-Fi'); join(); asked = Date.now(); }
     on('cmd statusbar expand-notifications');
     const all = screen(), it = all.find(n => /^sign in to/i.test(n.text)), more = all.find(n => /^expand$/i.test(n.text));
@@ -82,7 +86,7 @@ const signIn = async () => {
     if (!it) return false;
     if (process.env.SHOTS) shot(`notification-${Math.round((Date.now() - t0) / 1000)}`);
     on(`input tap ${it.x} ${it.y}`);
-    for (let i = 0; i < 20; i++) if (/CaptivePortalLogin/.test(onTop())) return true;
+    for (const end = Date.now() + (more ? 3000 : 10000); Date.now() < end; await sleep(200)) if (isOpen()) return true;
     if (more) on(`input tap ${more.x} ${more.y}`);         // it was one of several in a row
     return false;
   }, 90000);
@@ -121,11 +125,6 @@ try {
   assert.match(wifiState(), /CaptivePortalDetected/i);
   assert.match(onTop(), /CaptivePortalLogin/, 'the window stays');
 
-  if (process.env.THEN) {
-    await (await import(path.resolve(process.env.THEN))).default({ on, adb, screen, shot, hub, say, log, until, join, signIn, inspect, wifiState, onTop, own, sleep, pages, online });
-    end(0);
-  }
-
   // Away, and back by the notification.
   on('input keyevent KEYCODE_BACK');
   t = Date.now();
@@ -134,6 +133,7 @@ try {
   for (const end = Date.now() + 90000; Date.now() < end && hub.group.size;) await sleep(200);
   say(hub.group.size ? 'the page goes on after the window has been closed' : `closed the window, and the hub knows after ${Date.now() - t} ms`);
   if (!online) {
+    await sleep(5000);
     await signIn();
     t = Date.now();
     await until('phone at the hub', () => hub.group.size === 1);
@@ -143,19 +143,10 @@ try {
     shot('back');
   } else {
     t = Date.now();
-    for (const end = Date.now() + 120000; Date.now() < end && !/[^_]VALIDATED|IS_VALIDATED/.test(wifiState());) await sleep(1000);
-    say(/IS_VALIDATED/.test(wifiState()) ? `ok: Android has found out that this Wi-Fi is online (${Date.now() - t} ms)` : 'Android still waits for somebody to sign in');
-    log(wifiState().slice(0, 900));
-    on('cmd connectivity airplane-mode enable; sleep 2; cmd connectivity airplane-mode disable');
-    await sleep(15000);
-    say(/IS_VALIDATED/.test(wifiState()) ? 'ok: after joining again, this Wi-Fi is like any other' : `joined again, and: ${wifiState().slice(0, 500)}`);
-    // And the app in Chrome.
-    on('echo "chrome --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line; am set-debug-app --persistent com.android.chrome');
-    on(`am start -n com.android.chrome/com.google.android.apps.chrome.Main -a android.intent.action.VIEW -d http://${own.address}/`);
-    await sleep(15000);
-    shot('chrome');
-    say('Chrome:', onTop(), screen().map(n => n.text).join(' | ').slice(0, 900), 'here:', hub.group.links.map(l => l.name).join());
+    await until('word that the Wi-Fi is online', () => /IS_VALIDATED/.test(wifiState()), 90000);
+    say(`ok: to Android it's a Wi-Fi like any other (${Date.now() - t} ms)`);
   }
+  if (process.env.THEN) await (await import(path.resolve(process.env.THEN))).default({ on, adb, screen, shot, hub, say, log, until, join, signIn, inspect, wifiState, onTop, own, sleep, pages, online });
   end(0);
 } catch (err) {
   say('FAILED:', err.message, '\non top:', onTop(), '\nscreen:', screen().map(n => n.text).join(' | ').slice(0, 1200), '\nWi-Fi:', wifiState().slice(0, 900));

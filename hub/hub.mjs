@@ -246,7 +246,7 @@ export async function startHub({ address = null, port = 4434, state = './state',
   // In our own Wi-Fi the page comes up by itself, with the code in its address.
   const portal = wifi && new Portal({
     ports: wifi.ports, files: pages ?? new Map(), page: () => new URL(codeToLink(codeFor(wifi.address, me.pwd), lanBase(wifi.address))).href, ask: wifi.ask, check: wifi.check, internet: internet !== false,
-    known: wifi.known, remember: all => wifi.remember?.(all), log,
+    known: wifi.known, remember: all => wifi.remember?.(all), again: mac => wifi.again?.(mac), log,
   });
   await portal?.look();
   const hear = async text => {

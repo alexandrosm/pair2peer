@@ -3,9 +3,11 @@
 //
 // Two servers are behind it. One tells phones where a name is: here. The other one sends whoever wants any page to the app.
 //
-// If this computer is online, so are the phones, right away: the page holds nothing back. Only the names by which a phone finds out whether it's online go on leading here, and with Android www.google.com is one
-// of them. Otherwise Android would close the page at once, since it needs none. When a member has left the page that's over, and for that phone the Wi-Fi is like any other. Without the internet the page
-// comes up every time.
+// If this computer is online, so are the phones, right away: the page holds nothing back. Only the name that a phone has looked for such a page with goes on leading here. Otherwise Android would close the
+// page at once, since it needs none. When a member has left the page that's over, and for that phone the Wi-Fi is like any other. Without the internet the page comes up every time.
+//
+// Android says once that there's such a page, and not again when somebody has closed it, also not if they scan the code once more. Nor does it find out by itself that it's online now. So the hub has the phone
+// join once more then, which it does by itself, and it looks again: the page is always one tap away, or not needed any more.
 
 import dgram from 'node:dgram';
 import fs from 'node:fs';
@@ -21,8 +23,8 @@ const LOOK_MS = 30000;           // how often to look whether we're online
 const ASK_MS = 5000;             // for the answer of somebody who knows a name
 const MOST = 500, MOST_NAMES = 20, MOST_ASKED = 1000;
 const CHECK = 'http://connectivitycheck.gstatic.com/generate_204';        // what Android does to find out whether it's online
-// It asks another one as well, over https, and believes that one, whatever the first one has said. Nobody can answer in its place, so it mustn't be found.
-const PROOF = /^(www\.google\.(com|cn)|(www|play)\.googleapis\.(com|cn)|connectivitycheck\.(gstatic\.(com|cn)|android\.com))$/;
+// At the same time it asks another one over https, where nobody can answer in its place, and believes what it hears first. That has to be us, so the way to that one takes a moment longer.
+const PROOF = /^(www\.google\.(com|cn)|(www|play)\.googleapis\.(com|cn)|connectivitycheck\.(gstatic\.(com|cn)|android\.com))$/, SLOW_MS = 700;
 
 // ---------- where a name is: DNS (RFC 1035) ----------
 
@@ -46,6 +48,20 @@ export function answerWith(msg, { type, end }, address) {
   head.writeUInt16BE(yes ? 1 : 0, 6);
   head.writeUInt32BE(0, 8);
   return yes ? Buffer.concat([head, Buffer.from([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 0, 0, 4, ...address.split('.').map(Number)])]) : head;
+}
+
+/** The same answer, but it's only good for now: whoever wants to know again has to ask again. */
+export function forNow(msg) {
+  const question = readQuestion(Buffer.concat([msg.subarray(0, 2), Buffer.from([0, 0]), msg.subarray(4)]));
+  if (!question) return msg;
+  const out = Buffer.from(msg), skip = at => { while (out[at] && out[at] < 0xc0) at += out[at] + 1; return at + (out[at] ? 2 : 1); };
+  for (let n = out.readUInt16BE(6) + out.readUInt16BE(8), at = question.end; n > 0; n--) {
+    at = skip(at);
+    if (at + 10 > out.length) return msg;
+    out.writeUInt32BE(0, at + 4);
+    at += 10 + out.readUInt16BE(at + 8);
+  }
+  return out;
 }
 
 // ---------- the two servers ----------
@@ -85,10 +101,11 @@ export class Portal {
 
   /**
    * `ports`: from openPorts(). `files`: the app, see web.mjs. `page()`: where it is, with the code. `ask`: who knows where names really are, as { address, port }.
-   * `internet`: false if phones shouldn't get there. `known`: devices that needn't see the page any more, and `remember(all)` keeps them. `neighbours()`, `check()`, `log()`.
+   * `internet`: false if phones shouldn't get there. `known`: devices that needn't see the page any more, and `remember(all)` keeps them. `again(mac)`: have that one join once more. `neighbours()`, `check`,
+   * `log()`.
    */
-  constructor({ ports, files, page, ask = { address: ports.address, port: 5300 }, internet = true, known = [], remember = () => {}, neighbours = readNeighbours, check = CHECK, log = () => {} }) {
-    this.#o = { ports, files, page, ask, internet, remember, neighbours, check, log };
+  constructor({ ports, files, page, ask = { address: ports.address, port: 5300 }, internet = true, known = [], remember = () => {}, again = () => {}, neighbours = readNeighbours, check = CHECK, log = () => {} }) {
+    this.#o = { ports, files, page, ask, internet, remember, again, neighbours, check, log };
     for (const key of known) this.#phones.set(key, this.#newPhone({ member: true, through: true }));
     ports.udp.on('message', (msg, { address, port }) => this.#onQuestion(msg, address, port)).on('error', err => log(`names: ${err.message}`));
     // What doesn't fit into one packet, and that's never one of our answers.
@@ -121,7 +138,7 @@ export class Portal {
     let phone = this.#phones.get(mac ?? address);
     if (!phone && mac && (phone = this.#phones.get(address))) this.#phones.delete(address);
     if (!phone || (!phone.member && !phone.here && now - phone.seen > GUEST_MS)) phone = this.#newPhone();
-    phone.seen = now;
+    Object.assign(phone, { seen: now, mac: mac ?? null });
     this.#phones.delete(mac ?? address);
     this.#phones.set(mac ?? address, phone);             // the last one to be seen is the last one on the list
     if (this.#phones.size > MOST) this.#phones.delete(this.#phones.keys().next().value);
@@ -144,11 +161,15 @@ export class Portal {
   closed(address) {
     const phone = this.#phoneAt(address);
     phone.here = Math.max(0, phone.here - 1);
-    if (!phone.here && phone.member) this.#letThrough(phone, BACK_MS);
-  }
-  #letThrough(phone, after = 0) {
+    if (phone.here) return;
     clearTimeout(phone.timer);
-    if (after) return void (phone.timer = setTimeout(() => this.#letThrough(phone), after).unref());
+    phone.timer = setTimeout(() => {
+      if (phone.member) this.#letThrough(phone);
+      if (phone.holds && phone.mac) this.#o.again(phone.mac);
+    }, BACK_MS).unref();
+  }
+  #letThrough(phone) {
+    clearTimeout(phone.timer);
     if (phone.through) return;
     phone.through = true;
     if (phone.member) this.#o.remember([...this.#phones].filter(([key, p]) => p.member && p.through && key.includes(':')).map(([key]) => key));
@@ -159,19 +180,20 @@ export class Portal {
   #leadsHere(phone, name) {
     if (!this.online) return true;
     if (phone.through) return false;
-    return PROOF.test(name) || phone.names.has(name) || (!phone.page && Date.now() - phone.since < FIRST_MS);
+    return phone.names.has(name) || (!phone.page && Date.now() - phone.since < FIRST_MS);
   }
 
   #onQuestion(msg, address, port) {
     const question = readQuestion(msg), { ports, ask } = this.#o;
     if (!question) return;
-    if (this.#leadsHere(this.#phoneAt(address), question.name)) return void ports.udp.send(answerWith(msg, question, ports.address), port, address);
+    const phone = this.#phoneAt(address), slow = !phone.through && PROOF.test(question.name);
+    if (this.#leadsHere(phone, question.name)) return void ports.udp.send(answerWith(msg, question, ports.address), port, address);
     if (this.#waiting.size >= MOST_ASKED) return;
     do this.#last = (this.#last + 1) & 0xffff; while (this.#waiting.has(this.#last));
     const number = this.#last, on = Buffer.from(msg);
     on.writeUInt16BE(number, 0);
-    this.#waiting.set(number, { to: [port, address], id: msg.readUInt16BE(0), timer: setTimeout(() => this.#waiting.delete(number), ASK_MS).unref() });
-    this.#socket.send(on, ask.port, ask.address);
+    this.#waiting.set(number, { to: [port, address], id: msg.readUInt16BE(0), slow, timer: setTimeout(() => this.#waiting.delete(number), ASK_MS).unref() });
+    setTimeout(() => this.#closed || this.#socket.send(on, ask.port, ask.address), slow ? SLOW_MS : 0);
   }
   #onAnswer(msg) {
     const asked = msg.length > 12 && this.#waiting.get(msg.readUInt16BE(0));
@@ -179,7 +201,7 @@ export class Portal {
     this.#waiting.delete(msg.readUInt16BE(0));
     clearTimeout(asked.timer);
     msg.writeUInt16BE(asked.id, 0);
-    this.#o.ports.udp.send(msg, ...asked.to);
+    this.#o.ports.udp.send(asked.slow ? forNow(msg) : msg, ...asked.to);
   }
 
   // ---------- pages ----------
@@ -195,7 +217,7 @@ export class Portal {
       phone.page ??= Date.now();
       // Android's own window for such pages. It closes as soon as Android finds the internet. iPhones let the page stay then, and elsewhere it's in the browser.
       phone.holds = /; wv\)/.test(req.headers['user-agent']);
-      if (!phone.here) this.#letThrough(phone, LATE_MS);
+      if (!phone.here) { clearTimeout(phone.timer); phone.timer = setTimeout(() => this.#letThrough(phone), LATE_MS).unref(); }
     }
     handOut(files, req, res);
   }

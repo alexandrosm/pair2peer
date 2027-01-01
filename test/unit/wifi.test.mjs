@@ -7,7 +7,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { wifiIn } from '../../src/codec/link.js';
-import { Portal, answerWith, openPorts, readQuestion } from '../../hub/portal.mjs';
+import { Portal, answerWith, forNow, openPorts, readQuestion } from '../../hub/portal.mjs';
 import { isName, openWifi, pickRadio, wifiOf, wifiText } from '../../hub/wifi.mjs';
 
 const ANDROID = 'Mozilla/5.0 (Linux; Android 10; K; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/149.0.0.0 Mobile Safari/537.36', IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
@@ -91,6 +91,15 @@ test('it reads what somebody wants to know about a name, and nothing else', () =
   assert.equal(answerWith(ask('a.b', 28), readQuestion(ask('a.b', 28)), '198.18.7.1').readUInt16BE(6), 0, 'there is no IPv6');
 });
 
+test('an answer that is only good for now', () => {
+  // www.google.com → another name, for an hour, → two addresses, for five minutes each. One more line that isn't an answer, at the end.
+  const q = ask('www.google.com'), head = Buffer.from(q), record = (name, type, seconds, data) => Buffer.concat([Buffer.from(name), Buffer.from([0, type, 0, 1, 0, 0, seconds >> 8, seconds & 255, 0, data.length]), Buffer.from(data)]);
+  head[2] |= 0x80; head[7] = 3; head[11] = 1;
+  const more = s => [record([0xc0, 12], 5, s ? 3600 : 0, [3, 119, 119, 119, 1, 108, 0xc0, 16]), record([3, 119, 119, 119, 1, 108, 0xc0, 16], 1, s ? 300 : 0, [1, 2, 3, 4]), record([0xc0, 50], 1, s ? 300 : 0, [5, 6, 7, 8]), record([0], 41, 1232, [])];
+  assert.deepEqual(forNow(Buffer.concat([head, ...more(true)])), Buffer.concat([head, ...more(false)]));
+  for (const cut of [20, 40, q.length + 5]) assert.doesNotThrow(() => forNow(Buffer.concat([head, ...more(true)]).subarray(0, cut)));
+});
+
 test('who gets the page, and for how long', async t => {
   // Who knows names, and whether we're online, is this test.
   const names = dgram.createSocket('udp4').on('message', (msg, { port }) => names.send(answerWith(msg, readQuestion(msg), '93.184.215.14'), port, '127.0.0.1'));
@@ -121,7 +130,12 @@ test('who gets the page, and for how long', async t => {
   // Online. First everything still leads to the page, and once it's there only the name that the phone has looked for it with.
   assert.equal(await where('www.google.com'), HERE);
   assert.deepEqual(await get('127.0.0.1'), [200, 'the app']);
-  assert.deepEqual([await where(CHECK), await where('www.google.com'), await where('example.com')], [HERE, HERE, THERE]);
+  let since = Date.now();
+  assert.deepEqual([await where(CHECK), await where('example.com')], [HERE, THERE]);
+  assert.ok(Date.now() - since < 300);
+  since = Date.now();
+  assert.equal(await where('www.google.com'), THERE);
+  assert.ok(Date.now() - since >= 690, 'Android asks there as well, and has to hear us first');
   portal.opened(HERE);
   portal.arrived(HERE, 'member');
   assert.equal(await where(CHECK), HERE, 'Android would close the page');
