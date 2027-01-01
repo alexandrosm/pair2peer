@@ -11,7 +11,7 @@
 
 import { firefox, webkit } from 'playwright-core';
 import { startServer, launchBrowser, openApp, sleep } from '../e2e/helpers.mjs';
-import { lanAddress } from '../../lab/super-hub/hub.mjs';
+import { lanAddress } from '../../hub/hub.mjs';
 
 const only = process.argv.slice(2);
 const server = await startServer();

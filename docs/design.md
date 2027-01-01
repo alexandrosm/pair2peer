@@ -29,7 +29,8 @@ top, such as a hub that serves a whole household. None of that is part of pair2p
 6. Clearing site data makes a device forget the others, and so does Safari after a week of use without a visit, unless the page is on the Home Screen.
 7. Addresses change, so a remembered peer may need finding again. A hub tells anyone in its network
    where it is (see [Finding a hub, and finding it again](#finding-a-hub-and-finding-it-again)).
-8. iPhones need the internet once to load the page: iOS has no way to trust one from the local network.
+8. A phone needs the internet once to load the page, unless there's a hub to hand it out. That one works as long as the phone is there, but it can't use the camera and doesn't stay on the phone:
+   browsers trust no page from the local network.
 
 ## Design constraints
 
@@ -53,7 +54,7 @@ top, such as a hub that serves a whole household. None of that is part of pair2p
 
 | Fact | Consequence |
 |---|---|
-| Camera, service workers, `crypto.subtle` and installable web apps need a secure context (HTTPS or localhost). | A page served over plain HTTP from the hub can't scan, cache itself or install. It can pair, though, by the link that a phone's own camera app opens: WebRTC works there, and since 4.10 the app brings the hashes that it takes to need only one scan. |
+| Camera, service workers, `crypto.subtle` and installable web apps need a secure context (HTTPS or localhost). | A page served over plain HTTP from the hub can't scan, cache itself or install. It can pair, though, by the link that a phone's own camera app opens: WebRTC works there, and since 4.10 the app brings the hashes that it takes to need only one scan. Since Android 17 Chrome opens such a page only once it may use *Nearby devices*, and doesn't ask for that. So a hub's code leads there only where there's no internet. |
 | A public certificate for a LAN device needs a public name and renewal; public certificate lifetimes are falling to 47 days by 2029. | HTTPS on the hub is a maintenance job, not a one-off. |
 | Shared-key services (local-ip.sh publishes its private key) give every user the same key. | Not acceptable for anything private. |
 | WebRTC authenticates peers by certificate fingerprint, with no CA involved, and is allowed from any secure page to any address. Chrome has it ready to ask for the *local network* permission first, as it does for other requests (off by default in Chrome 159 and 162, December 2026). | An HTTPS-loaded page can talk to a plain LAN device over an encrypted channel that the QR code authenticates. This is pair2peer's foundation. If Chrome asks one day, each phone grants "local network" once, but [with a hub it works even without](#finding-a-hub-and-finding-it-again). |
@@ -78,7 +79,8 @@ more. (`src/group/`)
 | `state` | everyone | gives newcomers the current drawing |
 | `reachable` | hub only | one code that always works: printed, or shown by any member |
 | `store` | hub only | keeps things when everyone has left |
-| `serve`, `run` | hub only, not built yet | hands out the app without internet; runs programs and models |
+| `serve` | hub only | hands out the app where there's no internet, and then everybody's codes lead there ([protocol 1.9](protocol.md#19-without-internet-a-hub-that-hands-out-the-app)) |
+| `run` | hub only, not built yet | runs programs and models |
 
 **One rule makes the group.** Every member tells its links who else it is linked to, whenever that
 changes. Two devices that hear of each other and aren't linked connect directly, passing ordinary
@@ -238,7 +240,7 @@ if there's no answer within two minutes, that's a no.
 
 A *member* is introduced to the others, may let in someone new, and is remembered. A *guest* uses what there is. It gets no code to pass on, nobody
 remembers it, and what it leaves behind goes with it. The demo has `home` and `careful`; any app can have all five, and so does a hub, whose owner can change
-the policy while it's running ([lab/super-hub](../lab/super-hub/README.md)). Doing that from a phone takes owners, which there aren't yet.
+the policy while it's running ([hub](../hub/README.md)). Doing that from a phone takes owners, which there aren't yet.
 
 **The door** ([`door.js`](../src/access/door.js)) is where someone waits who is connected, but not in. "Ask" means that the one that has come shows a number, and
 somebody where it wants to go types it in: the person who holds that device, or for a hub without a screen, anyone who's in. The number

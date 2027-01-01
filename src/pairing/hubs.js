@@ -3,6 +3,7 @@
 //
 // We look as long as our code is on screen, less and less often, and not while somebody is connecting: it takes connections of its own.
 
+import { pageFrom } from '../codec/link.js';
 import { decode, encodeInfo } from '../codec/sdp-codec-v3.js';
 import { cleanName, toHex } from '../group/group.js';
 import { findNearby } from './nearby.js';
@@ -20,10 +21,12 @@ export class Hubs {
   #found = new Map();            // id -> { id, name, code, found, at }
   #looking = null;               // { timer, stop }
   #times = 0;
+  #home = pageFrom();            // where this page is from, until we've found the hub there
 
   /**
    * What it needs from whoever is in charge. `session()`: a new PairingSession. `take(session, detail)`: it's connected to a hub. `mayLook()`: is it the
    * time for that? `known()`: hubs that we know and that aren't here, as { id, name, fp, code }. `present(id)`: is that one here? `changed()`.
+   * `join(hub)`: join this one of our list, without being told.
    */
   constructor(on) { this.#on = on; }
 
@@ -54,7 +57,7 @@ export class Hubs {
     this.#times = 0;
     clearTimeout(this.#looking?.timer);
     this.#looking?.stop?.abort();
-    this.#looking = { timer: setTimeout(() => this.#look(), LOOK_MS[0]), stop: null };
+    this.#looking = { timer: setTimeout(() => this.#look(), this.#home ? 0 : LOOK_MS[0]), stop: null };
     this.#on.changed();
   }
   /** Somebody is connecting, or has something else in mind. It goes on with the next code. */
@@ -79,6 +82,9 @@ export class Hubs {
         // One that we know is as good as scanned, wherever the router has put it.
         const friend = this.#on.known().find(p => p.id === id);
         if (friend) this.call({ ...friend, code: encodeInfo({ ...decode(friend.code), cands: hub.info.cands }, 'offer') }, { heard: true });
+        // And whoever has opened the page of a hub wants in there. Once: it may say no.
+        else if (hub.found !== 'no' && hub.serves === this.#home) this.#on.join(this.#found.get(id));
+        if (hub.serves === this.#home) this.#home = null;
         this.#on.changed();
       } }).catch(err => console.warn('Could not look for hubs:', err));
     }

@@ -1,12 +1,12 @@
 // The app in Chrome against the hub, today and with changed ICE credentials refused.
 //
-//   npm run build && (cd lab/super-hub && npm install) && node lab/super-hub/test.mjs
+//   npm run build && (cd hub && npm install) && node hub/test/join.mjs
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { enter, startServer, launchBrowser, openApp, sleep } from '../../test/e2e/helpers.mjs';
-import { startHub } from './hub.mjs';
+import { startHub } from '../hub.mjs';
 
 const server = await startServer();
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));

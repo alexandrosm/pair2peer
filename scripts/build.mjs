@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Builds the app into dist/: a content-hashed JS bundle and stylesheet, the static files, and a
 // service worker that precaches exactly that set, so the app starts with no network after one visit.
-// Next to it, and not part of that set: the package for other apps (lib/) and an example of one that uses it.
+// Next to it, and not part of that set: the package for other apps (lib/), an example of one that uses it, and the hub (hub.tgz).
 //
 // VERSION (set by CI from GitVersion) and GITHUB_SHA end up in the app's footer. RELAY: see "A relay for everyone" in the
 // README. OUT: another folder.
@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { root, esbuildOptions, buildInfo, licenses } from './build-config.mjs';
+import { buildHub } from './build-hub.mjs';
 import { buildLib } from './build-lib.mjs';
 import { cleanRelay, hostOf, readRelay } from '../src/net/relay.js';
 
@@ -67,8 +68,11 @@ await fs.writeFile(path.join(out, 'sw.js'), sw);
 const info = { ...buildInfo(), build: buildId, files: assets };
 await fs.writeFile(path.join(out, 'version.json'), JSON.stringify(info, null, 2) + '\n');
 
+const hub = await buildHub(out);
+
 const size = async f => (await fs.stat(path.join(out, f))).size;
 console.log(`Built pair2peer ${info.version} (${info.commit}) into ${path.relative(process.cwd(), out) || '.'}/, build ${buildId}${relay ? `, with ${relay === 'none' ? 'no relay' : hostOf(readRelay(relay))} for everyone` : ''}`);
 console.log(`  ${js}  ${((await size(js)) / 1024).toFixed(1)} KiB`);
 console.log(`  ${css}  ${((await size(css)) / 1024).toFixed(1)} KiB`);
 for (const [name, size] of lib) if (name.endsWith('.js')) console.log(`  lib/${name}  ${(size / 1024).toFixed(1)} KiB`);
+console.log(`  hub.tgz  ${(hub / 1024).toFixed(1)} KiB`);

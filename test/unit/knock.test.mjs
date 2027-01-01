@@ -133,6 +133,10 @@ test('it knocks from the port the other phone will see', () => {
   assert.equal(portToward(sdp([9, '10.0.0.4', 1000], [8, '172.16.0.7', 2000]), ['192.168.1.9']), null);
   assert.equal(portToward(sdp([9, 'aa.local', 1000], [8, 'bb.local', 2000]), ['192.168.1.9']), 2000);   // IPv6 ranks first
   assert.equal(portToward(sdp([9, 'fd00::1', 1000], [8, '192.168.1.7', 2000]), ['192.168.1.9']), 2000);
+  // With mobile data on, and the address on the Wi-Fi not known yet, while other sockets have it.
+  assert.equal(portToward(sdp([9, '10.0.0.4', 1000]), ['192.168.1.7'], true), null);
+  assert.equal(portToward(sdp([9, '10.0.0.4', 1000], [8, '192.168.1.7', 2000]), ['192.168.1.7'], true), 2000);
+  assert.equal(portToward(sdp([9, 'aa.local', 1000]), ['192.168.1.7'], true), 1000);
 });
 
 test('all sockets agree on the network that the other phone is on', () => {

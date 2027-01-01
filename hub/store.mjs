@@ -2,8 +2,8 @@
 // (src/rooms/rooms.js), and keeps what is on each sheet.
 
 import fs from 'node:fs';
-import { draw, newBoard } from '../../src/apps/canvas.js';
-import { Rooms } from '../../src/rooms/rooms.js';
+import { draw, newBoard } from '../src/apps/canvas.js';
+import { Rooms } from '../src/rooms/rooms.js';
 
 /** `links`, `me` and `send`: see Rooms. */
 export function mountStore(file, { links, me, send }) {

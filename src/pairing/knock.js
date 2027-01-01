@@ -217,11 +217,13 @@ export function addressToward(sdps, targets) {
     .sort((a, b) => rank(a).map((r, i) => r - rank(b)[i]).find(Boolean) ?? 0)[0] ?? null;
 }
 
-/** The port that checks from this part of an SDP will come from, as `targets` see it; null if unclear. */
-export function portToward(sdp, targets) {
+/** The port that checks from this part of an SDP will come from, as `targets` see it; null if unclear. `sure`: others of ours have an address on their network. */
+export function portToward(sdp, targets, sure = false) {
   const hosts = hostsOf(sdp);
   const near = hosts.filter(c => targets.some(t => subnet(t) === subnet(c.address)));
   if (near.length) return near.at(-1).port;   // the last: after a network change the old one is still listed
+  // Then this one gets its address there in a moment. (A busy phone takes a while to find out about all of its networks.)
+  if (sure && hosts.some(c => isV4(c.address))) return null;
   if (hosts.length === 1) return hosts[0].port;
   // Without camera permission addresses are hidden, and there may be one for IPv6, which ranks first.
   if (hosts.length === 2 && hosts.every(c => !isV4(c.address))) return hosts.sort((a, b) => a.priority - b.priority)[0].port;
@@ -312,7 +314,7 @@ export class Knocker {
       const sections = all.flatMap(socket => socket.pc.localDescription.sdp.split(/^m=/m).slice(1).map((sdp, section) => ({ socket, pc: socket.pc, sdp, section })))
         .filter(s => !/^\w+ 0 /.test(s.sdp));   // not in use: names.js makes a few more than it needs
       const from = addressToward(sections.map(s => s.sdp), near);
-      const portOf = sdp => portToward(sdp, from ? [from] : near);
+      const portOf = sdp => portToward(sdp, from ? [from] : near, !!from);
       sockets = sections.map(({ socket, pc, sdp, section }) => ({ socket, pc, section, port: portOf(sdp), says: 0 })).filter(d => d.port);
       silent = sections.length - sockets.length;
       main = atDoor ? null : portOf(reply.sdp);   // that one doesn't call at a door

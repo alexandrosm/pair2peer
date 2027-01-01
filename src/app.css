@@ -76,7 +76,6 @@ h3 { font-size: 1rem; margin: 10px 0 0; }
 
 .pair { flex: 1; display: flex; flex-direction: column; background: var(--ink); }
 .your-half { background: #fff; color: var(--ink); }
-.your-half .banner { margin: 0 16px 8px; }
 
 .qr-card { width: min(100%, 47dvh); aspect-ratio: 1; margin: -10px auto 0; }
 .qr-card canvas {
@@ -680,7 +679,6 @@ body[data-exposed] .notices { top: max(102px, calc(env(safe-area-inset-top) + 94
 
 .banner { margin: 0; padding: 8px 12px; border-radius: 10px; background: #dfe4f0; color: var(--ink); font-size: .9rem; text-align: center; }
 #app > .banner { border-radius: 0; }
-.banner p { margin: 0 0 6px; }
 .version { width: 100%; padding: 6px; border: 0; background: none; color: var(--muted); font-weight: 400; text-align: center; font-size: .75rem; }
 
 .results { list-style: none; padding: 0; margin: 8px 0 0; font-size: .85rem; }
@@ -706,6 +704,5 @@ body[data-exposed] .notices { top: max(102px, calc(env(safe-area-inset-top) + 94
 .log .error { color: #ff8a8a; }
 .log:empty::before { content: "No log entries yet."; color: #b3bddb; }
 
-.banner .row { justify-content: center; }
 .peers { list-style: none; padding: 0; margin: 8px 0 0; font-size: .85rem; }
 .peers li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }

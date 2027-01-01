@@ -7,7 +7,7 @@ import os from 'node:os';
 import esbuild from 'esbuild';
 import * as current from '../../test/browsers/node_modules/playwright-core/index.mjs';
 import { startServer, launchBrowser, sleep } from '../../test/e2e/helpers.mjs';
-import { lanAddress } from '../super-hub/hub.mjs';
+import { lanAddress } from '../../hub/hub.mjs';
 
 const [DOORS = 3, SOCKETS = 100, TIMES = 5] = process.argv.slice(2).map(Number);
 const require = createRequire(import.meta.url);

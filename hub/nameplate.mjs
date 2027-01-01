@@ -2,10 +2,10 @@
 
 import dgram from 'node:dgram';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createECDH, createHash, createPrivateKey } from 'node:crypto';
-import { PLATE, decodeCall } from '../../src/pairing/nameplate.js';
+import { PLATE, decodeCall } from '../src/pairing/nameplate.js';
+import { addressFor, nets } from './address.mjs';
 import { openFront } from './front.mjs';
 
 const READ_MS = 3000;            // how long somebody may stay to read it
@@ -19,13 +19,6 @@ const CERTIFICATE = `MIIBkzCCATmgAwIBAgIUd9S/oP05dvu412juJNV84ImUbuAwCgYIKoZIzj0
 NjIxNDAxMlowHjEcMBoGA1UEAwwTcGFpcjJwZWVyIG5hbWVwbGF0ZTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABBfLyyii2+n8T4ZYcwtIGCE78BKkQDcEzq1ozzAwvWTTRuBG1yBq+TDmndBsw42tRxmPgPbhj4vg
 U0igjfqCZcqjUzBRMB0GA1UdDgQWBBR/pa8z/mu9sR2TNTayg8xNQC9rHzAfBgNVHSMEGDAWgBR/pa8z/mu9sR2TNTayg8xNQC9rHzAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQCNGPbVXUjAcGd8
 lVsYY77Duqm7jOjtsRyExOP+QyEAwQIgRCOjrpxko1lDrLy28yr7bdox/bfGxMJB19oge/eixpo=`.replace(/\s/g, '');
-
-/** Our addresses, on every network that we're on. */
-export const nets = () => Object.values(os.networkInterfaces()).flat().filter(i => i.family === 'IPv4' && !i.internal);
-
-const toNumber = address => address.split('.').reduce((n, x) => n * 256 + Number(x), 0);
-/** Ours on the network that this one is on. */
-export const addressFor = (them, all = nets()) => all.find(({ address, netmask }) => (toNumber(address) & toNumber(netmask)) === (toNumber(them) & toNumber(netmask)))?.address ?? all[0]?.address ?? null;
 
 /** Both as PEM. */
 export function plateKeys() {
