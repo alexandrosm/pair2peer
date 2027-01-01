@@ -93,7 +93,7 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
   const join = (ns, { password } = {}) => {
     if (radio) {
       fs.writeFileSync(path.join(tmp, `join-${ns}.conf`), `network={\n ssid="Kitchen; \\"1\\""\n psk="${password}"\n}\n`.replace('ssid="Kitchen; \\"1\\""', `ssid=${Buffer.from('Kitchen; "1"').toString('hex')}`));
-      within(ns, `[ -e ${tmp}/join-${ns}.pid ] && kill $(cat ${tmp}/join-${ns}.pid); ip link set wlan0 up; wpa_supplicant -B -i wlan0 -c ${tmp}/join-${ns}.conf -P ${tmp}/join-${ns}.pid -f ${tmp}/join-${ns}.log; for i in $(seq 1 80); do iw dev wlan0 link | grep -q Connected && break; sleep 0.25; done`);
+      within(ns, `[ -e ${tmp}/join-${ns}.pid ] && kill $(cat ${tmp}/join-${ns}.pid); rm -f ${tmp}/join-${ns}.log; ip link set wlan0 up; wpa_supplicant -B -i wlan0 -c ${tmp}/join-${ns}.conf -P ${tmp}/join-${ns}.pid -f ${tmp}/join-${ns}.log; for i in $(seq 1 80); do iw dev wlan0 link | grep -q Connected && break; sleep 0.25; done`);
       if (!/Connected/.test(within(ns, 'iw dev wlan0 link'))) throw new Error('the phone doesn\'t get into the Wi-Fi');
     }
     within(ns, `udhcpc -i wlan0 -n -q -f -t 10 -T 1 -s ${script} 2>&1`);
@@ -114,7 +114,7 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
     const page = isChrome ? (await b.pages())[0] : b.pages()[0] ?? await b.newPage(), t = Date.now();
     if (process.env.V) page.on('console', m => console.log(`       ${ns} ${((Date.now() - t) / 1000).toFixed(1)} ${m.text().slice(0, 200)}`));
     await page.goto(to || url);
-    const isIn = (n = 1) => until(page, k => window.pair2peer?.members.filter(m => m.open).length === k, n).then(() => Date.now() - t);
+    const isIn = (n = 1, ms = 15000) => until(page, k => window.pair2peer?.members.filter(m => m.open).length === k, n, ms).then(() => Date.now() - t);
     return { page, profile, isIn, ask: (fn, arg) => page.evaluate(fn, arg), close: () => b.close() };
   };
 
@@ -161,7 +161,8 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
     // Somebody closes the window, and comes back by the notification.
     await a.close();
     const c = await browse('wa', { again: a.profile });
-    await c.isIn(2);
+    await c.isIn();
+    await c.isIn(2, 45000);                     // the other phone may take that long to believe that the first connection is gone
     assert.equal(JSON.parse(fs.readFileSync(path.join(state, 'people.json'), 'utf8')).length, 2, 'it is the same one');
   });
 

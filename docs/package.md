@@ -136,6 +136,8 @@ p.on('door', door => {                                              // somebody 
 `change` comes whenever anything may look different, so the simplest app draws everything again from `p.state`, `p.code`, `p.devices`, `p.doors`, `p.nearby` and `p.trouble`.
 
 - **The second scan.** Mostly one is enough. If it isn't, `p.state` is `scanned` on the device that was scanned: now it has to scan the other one. So have a camera at hand on both.
+- **A code isn't always a link.** With a hub that has a Wi-Fi of its own it's what gets a phone into that, and then `code.wifi` has the name. `drawCode(canvas, code)` and `say.state(p)` take care of it. Your page comes up there by itself, if the
+  hub hands it out.
 - **Hubs** in the network are in `p.nearby`: `p.join(hub)`. A [hub](../hub/README.md) is a computer that's always there, and can hand out your page where there's no internet. One that the device has been in before is in the list
   as `found: 'away'` when it isn't in this network, and can be joined from there.
 - **Somebody who isn't here**: `p.invite()` returns a link. It lets in one device, from anywhere, for a week.

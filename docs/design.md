@@ -77,7 +77,7 @@ more. (`src/group/`)
 | `invite` | everyone, while the page is open | shows a code that lets others in; stays on screen for the next one |
 | `introduce` | everyone | connects the members it is linked to with each other |
 | `state` | everyone | gives newcomers the current drawing |
-| `reachable` | hub only | one code that always works, from anywhere: printed, or shown by any member |
+| `reachable` | hub only | one code that always works, from anywhere: printed, or shown by any member. Or, if the hub makes a Wi-Fi of its own, the code of that, and never a second one ([protocol 1.11](protocol.md#111-a-wi-fi-of-its-own-and-its-code-is-the-only-one)) |
 | `store` | hub only | keeps things when everyone has left |
 | `serve` | hub only | hands out the app where there's no internet, and then everybody's codes lead there ([protocol 1.9](protocol.md#19-without-internet-a-hub-that-hands-out-the-app)) |
 | `run` | hub only, not built yet | runs programs and models |

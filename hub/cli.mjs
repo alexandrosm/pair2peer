@@ -141,7 +141,7 @@ const commands = {
       const first = shown === null;
       shown = hub.label;
       console.log(`\n${first ? `${name} is on.` : 'The code is another one now.'} Point a phone's camera at this:\n\n${process.stdout.isTTY ? `${qrText(shown)}\n\n` : ''}${shown}\n`);
-      if (wifi) console.log(`It gets the phone into the Wi-Fi “${wifi.name}”, and there the app comes up by itself. If it doesn't, open http://${wifi.address} there. Without a camera: the password is ${wifi.password}\n`);
+      if (wifi) console.log(`It gets the phone into the Wi-Fi “${wifi.name}”, and there the app comes up by itself. Android says “Sign in to Wi-Fi network” first: tap that.\nIf nothing comes up, open http://${wifi.address} there. Without a camera: the password is ${wifi.password}\n`);
       else if (hub.hands && !given.offline && !given.app) console.log("There's no internet here, so phones get the app from this computer.\n");
     };
     try {

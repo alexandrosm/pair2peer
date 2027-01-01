@@ -48,8 +48,13 @@ if (online) {
 }
 const ports = await openPorts(own.address, PORTS), pages = [];
 ports.web.prependListener('request', req => { pages.push({ at: Date.now(), host: req.headers.host, url: req.url }); log('page:', req.method, req.headers.host, req.url.slice(0, 60), '|', (req.headers['user-agent'] ?? '').slice(0, 150)); });
-// A radio would end the connection, and the phone would come back by itself.
-const again = () => { log('it has to join once more'); on('svc wifi disable; sleep 2; svc wifi enable'); };
+// A radio would end the connection, and the phone would come back at once. This way it takes its time, if it doesn't forget about it.
+const again = async () => {
+  log('it has to join once more');
+  on('svc wifi disable; sleep 2; svc wifi enable');
+  for (let i = 0; i < 20 && !/CONNECTED/.test(wifiState()); i++) await sleep(1000);
+  if (!/CONNECTED/.test(wifiState())) { log('and we have to remind it'); join(); }
+};
 const hub = await startHub({ name: 'Kitchen', state, files: DIST, internet: online ? null : false, wifi: { ...own, ports, again }, log: text => log('hub:', text) });
 assert.equal(hub.online, online);
 
@@ -86,7 +91,7 @@ const signIn = async () => {
     if (!it) return false;
     if (process.env.SHOTS) shot(`notification-${Math.round((Date.now() - t0) / 1000)}`);
     on(`input tap ${it.x} ${it.y}`);
-    for (const end = Date.now() + (more ? 3000 : 10000); Date.now() < end; await sleep(200)) if (isOpen()) return true;
+    for (const end = Date.now() + (more ? 3000 : 10000); Date.now() < end; await sleep(200)) if (isOpen()) { on('cmd statusbar collapse'); return true; }
     if (more) on(`input tap ${more.x} ${more.y}`);         // it was one of several in a row
     return false;
   }, 90000);

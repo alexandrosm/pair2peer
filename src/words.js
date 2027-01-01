@@ -7,6 +7,7 @@
 //   p.on('trouble', trouble => { if (trouble) dialog(say.trouble(trouble)); });
 //   p.on('door', door => dialog(say.door(door)));
 
+import { pageFrom } from './codec/link.js';
 import { NO_NETWORK, RELAY, TROUBLE, wayInWords } from './net/advice.js';
 import { whyNot } from './group/ways.js';
 
@@ -21,6 +22,8 @@ const NEWER = app => `That code comes from a newer version of ${app}. Reload thi
 
 // On an iPhone all browsers are Safari inside, so it's no use to try another one.
 const isApple = ({ userAgent = '', maxTouchPoints = 0 } = globalThis.navigator ?? {}) => /iPhone|iPad/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
+// The window in which it shows a page by itself, after joining a Wi-Fi such as a hub's own, isn't Safari.
+const isSheet = () => isApple() && !/Safari\//.test(globalThis.navigator.userAgent);
 
 // By p.state. `us`: the name of the app.
 const STATE = {
@@ -37,7 +40,8 @@ const STATE = {
   alone: () => 'This device isn\'t online. The link works as soon as it is',
   full: ({ max, single, devices }) => (single ? 'This browser can only connect to one device at a time.' : max > 2 ? `That's everyone there's room for: ${max} devices.`
     : devices.length ? `Connected to the ${devices[0].name}` : ''),
-  unable: () => (isApple() ? 'This browser can\'t connect to other devices, probably because of Lockdown Mode. Safari can turn that off for this page alone (page menu → Website Settings), which takes away some protection.'
+  unable: () => (pageFrom() && isSheet() ? `This window can't connect to other devices. Close it, but stay in the Wi-Fi, and open ${globalThis.location.host} in Safari.`
+    : isApple() ? 'This browser can\'t connect to other devices, probably because of Lockdown Mode. Safari can turn that off for this page alone (page menu → Website Settings), which takes away some protection.'
     : 'This browser can\'t connect to other devices. Open this page in Chrome, Firefox or Safari.'),
 };
 const TURN = ['scanned', 'answered', 'hub'];
