@@ -49,6 +49,21 @@ for (const [name, args] of [['Chrome', []], ['Chrome without credential rewritin
         }
       });
 
+      await t.test('with mobile data on, too: sockets that don\'t know their address on the Wi-Fi yet stay out of it', async () => {
+        const [a, b] = [await open(), await open('', { as: page => page.evaluateOnNewDocument(() => {
+          const { get } = Object.getOwnPropertyDescriptor(RTCPeerConnection.prototype, 'localDescription'), address = /^a=candidate:(\S+) 1 udp \d+ \S+ (\d+) typ host.*\r\n/gm;
+          Object.defineProperty(RTCPeerConnection.prototype, 'localDescription', { get() {
+            const d = get.call(this), parts = d?.sdp.split(/^(?=m=)/m) ?? [];
+            if (parts.length < 9) return d;                // not one of those that wait
+            const mobile = (_, id, port) => `a=candidate:${id} 1 udp 2122194687 10.99.98.7 ${port ^ 1} typ host generation 0\r\n`;
+            return { type: d.type, sdp: parts.map((part, i) => part.replace(address, (line, ...rest) => (i % 7 === 3 ? '' : line) + mobile(line, ...rest))).join('') };
+          } });
+        }) })];
+        assert.equal(await accept(b, await code(a)), 'answered');
+        await Promise.all([connected(a), connected(b)]);
+        await close(a, b);
+      });
+
       await t.test('a phone that opens the link needs no scan back', async () => {
         const a = await open();
         const hash = await a.page.evaluate(() => new URL(pair2peer.link).hash);
