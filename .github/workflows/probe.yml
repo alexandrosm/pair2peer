@@ -3,30 +3,34 @@ on: pull_request
 permissions:
   contents: read
 jobs:
-  stays:
+  mac:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        node: [20, 22]
+        os: [macos-latest, macos-15]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
-      - shell: bash
-        run: |
+      - run: |
+          set +e; sw_vers; NODE=$(which node); D=$PWD/probe; ls -la $NODE
+          echo "== by the runner"; node $D/x.mjs runner
+          echo "== by root"; sudo $NODE $D/x.mjs root
+          plist() { cat <<X
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict><key>Label</key><string>p2p.$1</string>$2<key>ProgramArguments</key><array><string>$NODE</string><string>$D/x.mjs</string><string>$1</string><string>4000</string></array><key>RunAtLoad</key><true/><key>StandardOutPath</key><string>/tmp/$1.txt</string><key>StandardErrorPath</key><string>/tmp/$1.txt</string></dict></plist>
+          X
+          }
+          plist daemon "<key>UserName</key><string>$USER</string>" | sed 's/^ *//' > /tmp/p2p.daemon.plist
+          sudo cp /tmp/p2p.daemon.plist /Library/LaunchDaemons/p2p.daemon.plist; sudo chown root:wheel /Library/LaunchDaemons/p2p.daemon.plist; sudo launchctl bootstrap system /Library/LaunchDaemons/p2p.daemon.plist
+          mkdir -p ~/Library/LaunchAgents; plist agent "" | sed 's/^ *//' > ~/Library/LaunchAgents/p2p.agent.plist; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/p2p.agent.plist
+          sleep 12
+          echo "== a daemon, as this user"; cat /tmp/daemon.txt
+          echo "== an agent"; cat /tmp/agent.txt
+          log show --last 2m --predicate 'eventMessage CONTAINS[c] "local network"' 2>/dev/null | tail -20 | cut -c1-300
           npm ci > /dev/null 2>&1; npm ci --prefix hub > /dev/null 2>&1; node scripts/build.mjs | tail -1
-      - uses: actions/setup-node@v7
-        with: { node-version: '${{ matrix.node }}' }
-      - shell: bash
-        run: |
-          set +e; node -v
-          [ "$RUNNER_OS" = Windows ] && export CHROME_PATH="C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
-          [ "$RUNNER_OS" = macOS ] && export CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-          [ "$RUNNER_OS" = Linux ] && export CHROME_PATH=/usr/bin/google-chrome && sudo apt-get update -qq && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq network-manager wpasupplicant iw dnsmasq-base nftables > /dev/null 2>&1
-          node hub/test/stays.mjs yes; A=$?
-          [ "$RUNNER_OS" = Linux ] && { RADIO=1 node hub/test/stays.mjs yes; A=$((A+$?)); }
-          node hub/test/join.mjs 2>&1 | grep "^ok\|median\|rror" | head -12
-          exit $A
+          export CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          for t in policies offline; do echo "--- $t, by root"; sudo env "PATH=$PATH" "CHROME_PATH=$CHROME_PATH" node hub/test/$t.mjs > /tmp/$t.txt 2>&1; grep -n "^ok\|^FAIL\|median\|rror\|expected\|FAILED\|found after\|in .* ms" /tmp/$t.txt | cut -c1-300 | head -40; done; true

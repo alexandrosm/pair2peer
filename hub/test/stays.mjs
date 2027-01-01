@@ -17,7 +17,8 @@ const npx = (...args) => execFileSync(platform === 'win32' ? 'npx.cmd' : 'npx', 
 const sh = c => { try { return execSync(c, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (err) { return `${err.stdout}${err.stderr}`.trim(); } };
 const until = async (what, fn, ms = 20000) => { for (const end = Date.now() + ms; ;) { const it = await fn(); if (it) return it; if (Date.now() > end) throw new Error(`no ${what} within ${ms / 1000} s`); await sleep(200); } };
 const say = (text, t) => console.log(`ok   ${text}${t ? ` (${Date.now() - t} ms)` : ''}`);
-const pid = () => (platform === 'win32' ? sh('powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \\"Name=\'node.exe\'\\" | Where-Object { $_.CommandLine -like \'*--stays*\' }).ProcessId"') : sh('pgrep -f "[p]air2peer-hub.mjs --state"').split('\n')[0]);
+/** Those of the hub, as one text. With Node 20 there are two (cli.mjs). */
+const pid = () => (platform === 'win32' ? sh('powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \\"Name=\'node.exe\'\\" | Where-Object { $_.CommandLine -like \'*--stays*\' }).ProcessId"') : sh('pgrep -f "[p]air2peer-hub.mjs --state"')).split(/\s+/).join();
 
 let t = Date.now(), failed = null;
 const web = await startServer(), browser = await launchBrowser();
@@ -42,7 +43,7 @@ try {
   // It has no time to say goodbye.
   const first = await until('process', pid);
   t = Date.now();
-  process.kill(Number(first), 'SIGKILL');
+  for (const id of first.split(',')) try { process.kill(Number(id), 'SIGKILL'); } catch { /* it has gone with the other one */ }
   if (platform === 'win32') {
     console.log('     (Windows starts it again when somebody signs in)');
     const command = /REG_SZ\s+(.*)$/m.exec(sh('reg query HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run /v pair2peer-hub'))[1].trim();

@@ -74,6 +74,7 @@ Documentation=${WEB}
 ListenStream=${SOCKET}
 SocketUser=${user}
 SocketMode=0600
+RemoveOnStop=yes
 Accept=yes
 
 [Install]
