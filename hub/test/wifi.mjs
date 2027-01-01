@@ -3,9 +3,11 @@
 //   npm run build && (cd hub && npm install) && sudo env "PATH=$PATH" node hub/test/wifi.mjs [part of a scenario's name…]      V=1 for logs
 //
 // Without a radio: there are cables instead, between computers that are network namespaces, and bin/nmcli does what NetworkManager would. Needs root, ip, nft, dnsmasq and udhcpc, and does nothing without them.
-// RADIO=1 takes two radios that are pretended by Linux (mac80211_hwsim), and NetworkManager, and iw and wpa_supplicant for the phone.
 //
 //   the hub wh ── its Wi-Fi 198.18.x.1/24 ── phones wa and wb        the hub wh ── at home 192.168.1.20 ── the router and the internet wi: 192.168.1.1 and 11.0.0.1
+//
+// RADIO=1: with three radios, which Linux pretends (mac80211_hwsim). Everything else is real: NetworkManager makes the Wi-Fi on this computer, for somebody who isn't root, and the phones join it with the password
+// that is in the code (iw, wpa_supplicant). Online means the real internet then.
 //
 // What the phones ask for is what Android asks for. That the page comes up by itself then is Android's doing: android.mjs.
 
@@ -18,6 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, execSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { nets } from '../address.mjs';
 
 const here = fileURLToPath(import.meta.url), CHECK = 'http://connectivitycheck.gstatic.com/generate_204', radio = !!process.env.RADIO;
 const WINDOW = 'Mozilla/5.0 (Linux; Android 16; Pixel 9 Build/BP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.0.0 Mobile Safari/537.36';
@@ -27,7 +30,7 @@ const missing = names => names.filter(name => { try { execSync(`command -v ${nam
 if (process.argv[2] === 'internet') {
   // Out there: knows where every name is (here), and answers Android's question. And at home there's something that is nobody's business.
   const { answerWith, readQuestion } = await import('../portal.mjs'), names = dgram.createSocket('udp4');
-  names.on('message', (msg, { address, port }) => { const q = readQuestion(msg); if (q) names.send(answerWith(msg, q, '11.0.0.1'), port, address); }).bind(53);
+  names.on('message', (msg, { address, port }) => { const q = readQuestion(msg); if (q) names.send(answerWith(msg, q, '11.0.0.1'), port, address); }).bind(53, '11.0.0.1');
   http.createServer((req, res) => res.writeHead(req.url === '/generate_204' ? 204 : 200).end(req.url === '/generate_204' ? '' : 'out there')).listen(80);
   net.createServer(socket => socket.end('the printer')).listen(9100);
   console.log('ready');
@@ -37,19 +40,25 @@ if (process.argv[2] === 'internet') {
   const which = process.env.BROWSER ?? 'chrome', isChrome = which === 'chrome', tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hubwifi-')), state = path.join(tmp, 'hub');
   const { default: puppeteer } = await import('puppeteer-core'), other = isChrome ? null : (await import('../../test/browsers/node_modules/playwright-core/index.mjs'))[which];
   const sh = c => execSync(c, { stdio: ['ignore', 'pipe', 'pipe'], shell: '/bin/bash' }).toString(), sleep = ms => new Promise(r => setTimeout(r, ms)), running = new Set(), browsers = [];
+  const user = radio && process.env.SUDO_USER && process.env.SUDO_USER !== 'root' ? process.env.SUDO_USER : null, program = name => fileURLToPath(new URL(name, import.meta.url));
   const plain = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/proxy/i.test(name)));           // (nobody in these networks has one)
   const inside = (ns, program, args, env = {}) => { const p = spawn(...ns ? ['ip', ['netns', 'exec', ns, program, ...args]] : [program, args], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...plain, ...env } }); running.add(p); p.once('exit', () => running.delete(p)); return p; };
   const within = (ns, c) => { try { return execFileSync('ip', ['netns', 'exec', ns, 'bash', '-c', c], { stdio: ['ignore', 'pipe', 'pipe'] }).toString(); } catch (err) { return `${err.stdout}`; } };
-  const names = ['wh', 'wa', 'wb', 'wi', 'wx'], clean = () => { for (const p of running) p.kill('SIGKILL'); sh(`for n in ${names.join(' ')}; do ip netns del $n 2>/dev/null; rm -rf /etc/netns/$n; done; true`); };
+  const names = radio ? ['wa', 'wb'] : ['wh', 'wa', 'wb', 'wi', 'wx'];
+  const clean = () => { for (const p of running) p.kill('SIGKILL'); sh(`for f in ${tmp}/join-*.pid; do [ -e $f ] && kill $(cat $f) 2>/dev/null; rm -f $f; done; for n in ${names.join(' ')}; do ip netns del $n 2>/dev/null; rm -rf /etc/netns/$n; done; ${radio ? 'modprobe -r mac80211_hwsim 2>/dev/null; ' : ''}true`); };
   process.on('exit', () => { clean(); fs.rmSync(tmp, { recursive: true, force: true }); });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(1));
 
   // ---------- the networks ----------
 
-  const HUB = radio ? null : 'wh';
+  const HUB = radio ? null : 'wh', there = radio ? { url: 'http://example.com/', says: /Example Domain/, home: [[nets()[0].address, 22], ['168.63.129.16', 80]], out: ['example.com', 80] }
+    : { url: 'http://elsewhere.example/', says: /^out there$/, home: [['192.168.1.20', 22], ['192.168.1.1', 9100]], out: ['11.0.0.1', 80] };
   function wire(online) {
     clean();
-    sh(`set -e; for n in ${names.join(' ')}; do ip netns add $n; ip -n $n link set lo up; mkdir -p /etc/netns/$n; : > /etc/netns/$n/resolv.conf; done
+    sh(`set -e; for n in ${names.join(' ')}; do ip netns add $n; ip -n $n link set lo up; mkdir -p /etc/netns/$n; : > /etc/netns/$n/resolv.conf; done`);
+    if (radio) return void sh(`set -e; modprobe mac80211_hwsim radios=3; udevadm settle || true; sleep 1; i=1; for n in wa wb; do
+  w=$(ls /sys/class/net | grep '^wlan' | sed -n 2p); nmcli device set $w managed no; iw phy $(cat /sys/class/net/$w/phy80211/name) set netns name $n; ip -n $n link set $w name wlan0; done; nmcli device`);
+    sh(`set -e
 # What would be in the air
 ip -n wx link add air type bridge; ip -n wx link set air up
 for n in wh wa wb; do ip link add wlan0 netns $n type veth peer name v$n netns wx; ip -n wx link set v$n master air up; done
@@ -68,9 +77,11 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
 
   // ---------- who is there ----------
 
-  const start = async ({ online = false, policy = null, args = [] } = {}) => {
-    if (policy) execFileSync(process.execPath, [fileURLToPath(new URL('../cli.mjs', import.meta.url)), 'policy', policy, '--state', state]);
-    const p = inside(HUB, process.execPath, [fileURLToPath(new URL('../cli.mjs', import.meta.url)), '--wifi', 'Kitchen; "1"', '--name', 'Kitchen', '--state', state, '--here', ...args], { PATH: `${fileURLToPath(new URL('bin', import.meta.url))}:${process.env.PATH}`, WIFI_DEVICE: 'wlan0', WIFI_RUN: tmp });
+  const as = user ? ['sudo', '-u', user, '-H', 'env', `PATH=${process.env.PATH}`] : [];
+  const start = async ({ policy = null, args = [] } = {}) => {
+    const [first, ...rest] = [...as, process.execPath, program('../cli.mjs')];
+    if (policy) execFileSync(first, [...rest, 'policy', policy, '--state', state]);
+    const p = inside(HUB, first, [...rest, '--wifi', 'Kitchen; "1"', '--name', 'Kitchen', '--state', state, '--here', ...radio && !isOnline ? ['--offline'] : [], ...args], radio ? {} : { PATH: `${program('bin')}:${process.env.PATH}`, WIFI_DEVICE: 'wlan0', WIFI_RUN: tmp });
     let said = '', ended = null;
     for (const s of [p.stdout, p.stderr]) s.on('data', d => { said += d; if (process.env.V) process.stdout.write(String(d).replace(/^(?=.)/gm, '       hub: ')); });
     p.once('exit', code => { ended = code; });
@@ -79,7 +90,12 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
     return { code, address, password, get said() { return said; }, get ended() { return ended; }, kill: () => p.kill('SIGKILL'), stop: async () => { p.kill('SIGINT'); for (const until = Date.now() + 15000; ended === null && Date.now() < until;) await sleep(50); return ended; } };
   };
   /** The phone joins, and gets an address. Returns what it has got: [its address, the router, who knows names]. */
-  const join = ns => {
+  const join = (ns, { password } = {}) => {
+    if (radio) {
+      fs.writeFileSync(path.join(tmp, `join-${ns}.conf`), `network={\n ssid="Kitchen; \\"1\\""\n psk="${password}"\n}\n`.replace('ssid="Kitchen; \\"1\\""', `ssid=${Buffer.from('Kitchen; "1"').toString('hex')}`));
+      within(ns, `[ -e ${tmp}/join-${ns}.pid ] && kill $(cat ${tmp}/join-${ns}.pid); ip link set wlan0 up; wpa_supplicant -B -i wlan0 -c ${tmp}/join-${ns}.conf -P ${tmp}/join-${ns}.pid; for i in $(seq 1 80); do iw dev wlan0 link | grep -q Connected && break; sleep 0.25; done`);
+      if (!/Connected/.test(within(ns, 'iw dev wlan0 link'))) throw new Error('the phone doesn\'t get into the Wi-Fi');
+    }
     within(ns, `udhcpc -i wlan0 -n -q -f -t 10 -T 1 -s ${script} 2>&1`);
     return fs.readFileSync(path.join(tmp, `lease-bound-${ns}`), 'utf8').trim().split(' ');
   };
@@ -101,12 +117,14 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
     return { page, profile, isIn, ask: (fn, arg) => page.evaluate(fn, arg), close: () => b.close() };
   };
 
-  let failed = 0;
+  let failed = 0, isOnline = false;
   const wanted = process.argv.slice(2), check1 = async (name, online, fn) => {
     if (wanted.length && !wanted.some(w => name.includes(w))) return;
+    isOnline = online;
     wire(online);
     fs.rmSync(state, { recursive: true, force: true });
-    const internet = online && inside('wi', process.execPath, [here, 'internet']), t = Date.now();
+    if (user) { fs.mkdirSync(state); execSync(`chown ${user} ${tmp} ${state}`); }
+    const internet = online && !radio && inside('wi', process.execPath, [here, 'internet']), t = Date.now();
     if (internet) await new Promise(resolve => internet.stdout.once('data', resolve));
     try { await fn(); console.log(`ok   ${name} (${Date.now() - t} ms)`); } catch (err) {
       failed++;
@@ -122,7 +140,7 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
     const hub = await start();
     assert.equal(hub.code, `WIFI:T:WPA;S:Kitchen\\; \\"1\\";P:${hub.password};;`);
     assert.match(hub.password, /^([a-z2-9]{4}-){2}[a-z2-9]{4}$/);
-    const [ip, router, dns] = join('wa');
+    const [ip, router, dns] = join('wa', hub);
     assert.deepEqual([router, dns], [hub.address, hub.address]);
     assert.equal(ip.split('.').slice(0, 3).join('.'), hub.address.split('.').slice(0, 3).join('.'));
     const [status, to] = check('wa');
@@ -135,7 +153,7 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
     await until(a.page, () => pair2peer.shown?.startsWith?.('WIFI:'));
     assert.equal(await a.ask(() => pair2peer.shown), hub.code);
     await until(a.page, () => document.querySelector('#status').textContent.includes('Wi-Fi “Kitchen; "1"”'));
-    join('wb');
+    join('wb', hub);
     const b = await browse('wb', { ua: IPHONE, url: 'http://captive.apple.com/hotspot-detect.html' });
     await Promise.all([a.isIn(2), b.isIn(2)]);
     assert.equal(check('wa')[0], '302', 'it needs that page for as long as there is no internet');
@@ -148,22 +166,22 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
 
   await check1('whoever opens the hub by its address there is in as well, without a number', false, async () => {
     const hub = await start();
-    join('wa');
+    join('wa', hub);
     const a = await browse('wa');
     await a.isIn();
-    join('wb');
+    join('wb', hub);
     await (await browse('wb', { url: `http://${hub.address}/` })).isIn(2);
   });
 
   await check1('the hub is online, and so are the phones, while Android goes on showing the page', true, async () => {
     const hub = await start();
-    join('wa');
+    join('wa', hub);
     assert.equal(check('wa')[0], '302');
     assert.notEqual(check('wa', 'http://example.com/')[0], '200', 'at first everything leads to the page');
     const a = await browse('wa');
     await a.isIn();
     assert.equal(check('wa')[0], '302', 'the page stays');
-    assert.equal(within('wa', 'curl -s -m 5 --noproxy "*" http://elsewhere.example/'), 'out there');
+    assert.match(within('wa', `curl -s -m 5 --noproxy "*" ${there.url}`), there.says);
     await a.close();
     await sleep(6500);
     assert.equal(check('wa')[0], '204', 'a member has left the page, and has a Wi-Fi like any other');
@@ -171,15 +189,14 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
     await hub.stop();
     const again = await start();
     assert.deepEqual([again.code, again.address], [hub.code, hub.address]);
-    join('wa');
+    join('wa', again);
     assert.equal(check('wa')[0], '204');
-    join('wb');
+    join('wb', again);
     assert.equal(check('wb')[0], '302');
   });
 
   await check1('an iPhone finds out at once that it is online, since it lets the page stay', true, async () => {
-    await start();
-    join('wa');
+    join('wa', await start());
     const a = await browse('wa', { ua: IPHONE, url: 'http://captive.apple.com/hotspot-detect.html' });
     await a.isIn();
     await sleep(200);
@@ -189,35 +206,32 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
   });
 
   await check1('a guest finds the page again for as long as they are here', true, async () => {
-    await start({ policy: 'exhibit' });
-    join('wa');
+    join('wa', await start({ policy: 'exhibit' }));
     const a = await browse('wa');
     await a.isIn();
     await a.close();
     await sleep(6500);
     assert.equal(check('wa')[0], '302');
-    assert.equal(within('wa', 'curl -s -m 5 --noproxy "*" http://elsewhere.example/'), 'out there');
+    assert.match(within('wa', `curl -s -m 5 --noproxy "*" ${there.url}`), there.says);
   });
 
   await check1('phones reach the hub and the internet, and nothing else of this computer or at home', true, async () => {
-    const hub = await start(), other = inside('wh', process.execPath, ['-e', 'require("net").createServer(s => s.end("a door")).listen(22)']);
-    join('wa');
+    const hub = await start(), other = radio ? null : inside('wh', process.execPath, ['-e', 'require("net").createServer(s => s.end("a door")).listen(22)']);
+    join('wa', hub);
     await browse('wa').then(a => a.isIn());
     const open = (to, port) => within('wa', `timeout 2 bash -c 'exec 3<>/dev/tcp/${to}/${port}; timeout 1 cat <&3 | head -c 20; echo " open"' 2>/dev/null`).trim();
-    assert.equal(open(hub.address, 22), '');
-    assert.equal(open('192.168.1.20', 22), '');
-    assert.equal(open('192.168.1.1', 9100), '', 'the printer at home');
-    assert.match(open(hub.address, 80), /open/);
-    assert.match(open('11.0.0.1', 80), /open/);
-    other.kill();
+    for (const [to, port] of [[hub.address, 22], ...there.home]) assert.equal(open(to, port), '', `${to}:${port}`);
+    for (const [to, port] of [[hub.address, 80], there.out]) assert.match(open(to, port), /open/, `${to}:${port}`);
+    other?.kill();
   });
 
   await check1('when the hub ends, so does the Wi-Fi, and nothing of it is left', false, async () => {
-    const hub = await start(), config = '/etc/NetworkManager/dnsmasq-shared.d/pair2peer-hub.conf', rules = () => within('wh', 'nft list tables');
+    const hub = await start(), config = '/etc/NetworkManager/dnsmasq-shared.d/pair2peer-hub.conf', on = c => (radio ? sh(c) : within('wh', c)), rules = () => on('nft list tables');
     assert.ok(fs.existsSync(config) && /pair2peer_hub/.test(rules()));
     assert.equal(await hub.stop(), 0);
     assert.ok(!fs.existsSync(config) && !/pair2peer_hub|pretend/.test(rules()), rules());
-    assert.equal(within('wh', 'ip -4 -br addr show wlan0').trim().split(/\s+/)[2], undefined);
+    assert.equal(on('ip -4 -br addr show wlan0').trim().split(/\s+/)[2], undefined);
+    if (radio) return void assert.ok(!/pair2peer/.test(sh('nmcli connection show')));
     // Also if it has no time to say goodbye.
     (await start()).kill();
     await sleep(1500);

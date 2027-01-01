@@ -103,8 +103,9 @@ export const needsNearbyDevices = device => device?.android >= 17;
 export async function aboutDevice(nav = globalThis.navigator) {
   const data = nav.userAgentData, agent = nav.userAgent ?? '';
   if (!data?.getHighEntropyValues) {
-    const [, browser = null, version = null] = /(Firefox|CriOS|FxiOS|Version)\/([\d.]+)/.exec(agent) ?? [];
-    return { android: Number(/Android (\d+)/.exec(agent)?.[1]) || null, model: null, browser: { CriOS: 'Chrome', FxiOS: 'Firefox', Version: 'Safari' }[browser] ?? browser, version };
+    // (Chrome says no more than that to a page that isn't secure, such as one from a hub. And a window of Android's own calls itself Safari as well.)
+    const inApp = /; wv\)/.test(agent), [, browser = null, version = null] = (inApp ? /(Chrome)\/([\d.]+)/ : /(Firefox|CriOS|FxiOS|Version|SamsungBrowser|Chrome)\/([\d.]+)/).exec(agent) ?? [];
+    return { android: Number(/Android (\d+)/.exec(agent)?.[1]) || null, model: null, browser: inApp ? 'WebView' : { CriOS: 'Chrome', FxiOS: 'Firefox', Version: 'Safari', SamsungBrowser: 'Samsung Internet' }[browser] ?? browser, version };
   }
   const { platform, platformVersion, model, fullVersionList = [] } = await data.getHighEntropyValues(['platformVersion', 'model', 'fullVersionList']).catch(() => ({}));
   const { brand = null, version = null } = fullVersionList.find(b => !/Not.?A.?Brand|Chromium/i.test(b.brand)) ?? fullVersionList.find(b => b.brand === 'Chromium') ?? {};

@@ -3,6 +3,21 @@ on: pull_request
 permissions:
   contents: read
 jobs:
+  radio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci > /dev/null && npm ci --prefix hub > /dev/null && node scripts/build.mjs | tail -2
+      - run: |
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq network-manager wpasupplicant iw dnsmasq-base nftables udhcpc > /dev/null 2>&1
+          nmcli --version; which udhcpc nft iw
+          sudo env "PATH=$PATH" CHROME_PATH=/usr/bin/google-chrome RADIO=1 V=1 node hub/test/wifi.mjs
+      - if: always()
+        run: sudo env "PATH=$PATH" CHROME_PATH=/usr/bin/google-chrome node hub/test/wifi.mjs; sudo journalctl -u NetworkManager --no-pager | tail -80
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -19,7 +34,7 @@ jobs:
       - run: |
           sudo apt-get update -qq; sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq dnsmasq-base nftables libpulse0 libnss3 libxcb-cursor0 libxkbfile1 libxkbcommon-x11-0 > /dev/null 2>&1
           (yes | sudo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator "system-images;android-${{ matrix.api }};google_apis;x86_64" > /tmp/sdk.log 2>&1) || tail -c 600 /tmp/sdk.log
-      - run: sudo env "PATH=$PATH" "ANDROID_HOME=$ANDROID_HOME" "JAVA_HOME=$JAVA_HOME" "ONLINE=${{ matrix.online }}" SHOTS=/tmp/shots node hub/test/android.mjs ${{ matrix.api }}
+      - run: sudo env "PATH=$PATH" "ANDROID_HOME=$ANDROID_HOME" "JAVA_HOME=$JAVA_HOME" V=1 "ONLINE=${{ matrix.online }}" SHOTS=/tmp/shots node hub/test/android.mjs ${{ matrix.api }}
       - if: always()
         run: |
           sudo apt-get install -y -qq imagemagick > /dev/null 2>&1
