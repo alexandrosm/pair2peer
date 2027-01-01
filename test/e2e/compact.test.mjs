@@ -66,7 +66,7 @@ test('the same code scanned again a moment later, when it says another time, isn
   await close(a, b);
 });
 
-for (const [how, hours, words] of [['the camera app', 3, 'more than 2 hours old'], ['this one', 50, 'more than 2 days old']]) {
+for (const [how, hours, words] of [['the camera app', 2.7, 'more than 2 hours old'], ['this one', 50, 'more than 2 days old']]) {
   test(`an old picture of a code, read by ${how}: it says how old that is, and what to do`, async () => {
     const a = await openApp(browser, server.url, { as: clock(-hours * 60) }), [old, link] = [await code(a), await a.page.evaluate(() => new URL(pair2peer.link).hash)];
     await close(a);
@@ -95,7 +95,7 @@ test('a phone whose clock is wrong connects all the same', async () => {
 });
 
 test('where both have to scan, nobody would have answered yet: so it goes on showing its reply, whatever the age of the code', async () => {
-  const a = await openApp(browser, server.url, { as: clock(-3 * 60) }), old = await code(a), b = await openApp(browser, server.url, { twoScans: true });
+  const a = await openApp(browser, server.url, { as: clock(-2.7 * 60) }), old = await code(a), b = await openApp(browser, server.url, { twoScans: true });
   assert.equal(await accept(b, old), 'answered');
   await sleep(4500);
   assert.doesNotMatch(await b.page.$eval('#status', el => el.textContent), /old/, 'that one is there');
