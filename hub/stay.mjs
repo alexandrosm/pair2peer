@@ -2,8 +2,8 @@
 // folder (cli.mjs).
 //
 //   Linux     a service of systemd. Setting that up takes an administrator, once. It then runs as whoever has set it up, and the part that makes a Wi-Fi as root, whenever the hub asks for it (wifi-root.mjs)
-//   macOS     launchd, as soon as that person signs in
-//   Windows   likewise, from the registry
+//   macOS     a daemon of launchd, likewise. What starts only when somebody signs in (an agent) has to be allowed first to talk to others in the network, and that one doesn't (Apple's TN3179)
+//   Windows   when that person signs in, from the registry
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -40,6 +40,14 @@ export function copyTo(to, from) {
   const { dependencies } = JSON.parse(fs.readFileSync(path.join(from, 'package.json'), 'utf8'));
   for (const [name, dir] of packagesFor(from, Object.keys(dependencies))) fs.cpSync(dir, path.join(to, 'node_modules', name), { recursive: true, filter: at => path.relative(dir, at).split(path.sep)[0] !== 'node_modules' });
 }
+
+const asRoot = lines => {
+  const isRoot = process.getuid() === 0, { status, error } = spawnSync(isRoot ? 'sh' : 'sudo', [...isRoot ? [] : ['sh'], '-s'], { input: `set -e\n${lines.join('\n')}\n`, stdio: ['pipe', 'inherit', 'inherit'] });
+  if (error || status) throw new Error(error?.code === 'ENOENT' ? 'That takes an administrator, and there\'s no sudo here. Do it as root.' : 'That didn\'t work. It takes an administrator.');
+};
+/** Runs `make(dir)` with a folder that is gone afterwards. */
+const inBetween = make => { const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `${NAME}-`)); try { return make(tmp); } finally { fs.rmSync(tmp, { recursive: true, force: true }); } };
+const sh = text => `'${text.replaceAll("'", "'\\''")}'`;
 
 // ---------- Linux ----------
 
@@ -93,42 +101,39 @@ StandardError=journal
 }
 const ALL = [`${NAME}.service`, `${WIFI}.socket`, `${WIFI}@.service`];
 const gone = `systemctl disable --now ${ALL[0]} ${ALL[1]} >/dev/null 2>&1 || true\nrm -f ${ALL.map(name => `${UNITS}/${name}`).join(' ')}`;
-const asRoot = lines => {
-  const isRoot = process.getuid() === 0, { status, error } = spawnSync(isRoot ? 'sh' : 'sudo', [...isRoot ? [] : ['sh'], '-s'], { input: `set -e\n${lines.join('\n')}\n`, stdio: ['pipe', 'inherit', 'inherit'] });
-  if (error || status) throw new Error(error?.code === 'ENOENT' ? 'That takes an administrator, and there\'s no sudo here. Do it as root.' : 'That didn\'t work. It takes an administrator.');
-};
 /** Is this something that only root could have changed? Root shouldn't run anything else. */
 const isRoots = file => { const { uid, mode } = fs.statSync(file); return uid === 0 && !(mode & 0o022); };
 
 const linux = {
   able: () => fs.existsSync('/run/systemd/system') || 'For that it needs systemd, and this computer hasn\'t got it.',
-  install({ from, state, wifi }) {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `${NAME}-`)), node = isRoots(process.execPath) ? process.execPath : `${LIB}/node`, files = path.join(tmp, NAME);
-    try {
-      copyTo(files, from);
-      if (node !== process.execPath) fs.cpSync(process.execPath, path.join(files, 'node'), { dereference: true });
-      for (const [name, text] of Object.entries(unitsFor({ user: os.userInfo().username, node, state, wifi }))) fs.writeFileSync(path.join(tmp, name), text);
-      asRoot([
-        gone, `rm -rf ${LIB}`, `mkdir -p ${path.dirname(LIB)}`, `cp -R '${files}' ${LIB}`, `chown -R 0:0 ${LIB}`, `chmod -R u=rwX,go=rX ${LIB}`,
-        `for unit in '${tmp}'/*.service '${tmp}'/*.socket; do [ -e "$unit" ] && install -m 644 -o 0 -g 0 "$unit" ${UNITS}/ || true; done`,
-        'systemctl daemon-reload', ...wifi ? [`systemctl enable --now ${WIFI}.socket 2>/dev/null`] : [], `systemctl enable --now ${NAME}.service 2>/dev/null`,
-      ]);
-    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
-  },
+  install: ({ from, state, wifi }) => inBetween(tmp => {
+    const node = isRoots(process.execPath) ? process.execPath : `${LIB}/node`, files = path.join(tmp, NAME);
+    copyTo(files, from);
+    if (node !== process.execPath) fs.cpSync(process.execPath, path.join(files, 'node'), { dereference: true });
+    for (const [name, text] of Object.entries(unitsFor({ user: os.userInfo().username, node, state, wifi }))) fs.writeFileSync(path.join(tmp, name), text);
+    asRoot([
+      gone, `rm -rf ${LIB}`, `mkdir -p ${path.dirname(LIB)}`, `cp -R ${sh(files)} ${LIB}`, `chown -R 0:0 ${LIB}`, `chmod -R u=rwX,go=rX ${LIB}`,
+      `for unit in ${sh(tmp)}/*.service ${sh(tmp)}/*.socket; do [ -e "$unit" ] && install -m 644 -o 0 -g 0 "$unit" ${UNITS}/ || true; done`,
+      'systemctl daemon-reload', ...wifi ? [`systemctl enable --now ${WIFI}.socket 2>/dev/null`] : [], `systemctl enable --now ${NAME}.service 2>/dev/null`,
+    ]);
+  }),
   uninstall() { asRoot([gone, `rm -rf ${LIB}`, 'systemctl daemon-reload']); },
   isThere: () => fs.existsSync(`${UNITS}/${NAME}.service`),
   log: `journalctl -u ${NAME}`,
 };
 
-// ---------- macOS, and Windows ----------
+// ---------- macOS ----------
 
 const own = state => path.join(state, 'program'), logOf = state => path.join(state, 'log.txt');
-const plist = () => path.join(os.homedir(), 'Library/LaunchAgents', `${LABEL}.plist`), escaped = text => text.replace(/[&<>]/g, c => `&#${c.charCodeAt(0)};`);
-export const plistFor = ({ node, state }) => `<?xml version="1.0" encoding="UTF-8"?>
+const PLIST = `/Library/LaunchDaemons/${LABEL}.plist`, escaped = text => text.replace(/[&<>]/g, c => `&#${c.charCodeAt(0)};`);
+/** Homebrew has every version of Node in a folder of its own, and takes that away when there's a newer one. This path stays. */
+export const lastingNode = at => at.replace(/\/Cellar\/([^/]+)\/[^/]+\//, '/opt/$1/');
+export const plistFor = ({ user, node, state }) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key><string>${LABEL}</string>
+  <key>UserName</key><string>${escaped(user)}</string>
   <key>ProgramArguments</key><array>${[node, path.join(own(state), PROGRAM), '--state', state].map(text => `<string>${escaped(text)}</string>`).join('')}</array>
   <key>EnvironmentVariables</key><dict><key>${STAYS}</key><string>1</string></dict>
   <key>RunAtLoad</key><true/>
@@ -138,23 +143,21 @@ export const plistFor = ({ node, state }) => `<?xml version="1.0" encoding="UTF-
 </dict>
 </plist>
 `;
-const launchctl = (...args) => execFileSync('launchctl', args, { stdio: 'ignore' }), mine = () => `gui/${process.getuid()}`;
+// (It says goodbye to the phones first. Until then launchd takes no other one by that name.)
+const ended = state => `launchctl bootout system/${LABEL} 2>/dev/null || true\nfor i in $(seq 50); do launchctl print system/${LABEL} >/dev/null 2>&1 || break; sleep 0.2; done\nrm -rf ${PLIST} ${sh(own(state))}`;
 const macos = {
   able: () => true,
-  install({ from, state }) {
-    this.uninstall({ state });
-    copyTo(own(state), from);
-    fs.mkdirSync(path.dirname(plist()), { recursive: true });
-    fs.writeFileSync(plist(), plistFor({ node: process.execPath, state }));
-    launchctl('bootstrap', mine(), plist());
-  },
-  uninstall({ state }) {
-    try { launchctl('bootout', `${mine()}/${LABEL}`); } catch { /* it wasn't on */ }
-    fs.rmSync(plist(), { force: true });
-    fs.rmSync(own(state), { recursive: true, force: true });
-  },
-  isThere: () => fs.existsSync(plist()),
+  install: ({ from, state }) => inBetween(tmp => {
+    const files = path.join(tmp, NAME), plist = path.join(tmp, 'plist');
+    copyTo(files, from);
+    fs.writeFileSync(plist, plistFor({ user: os.userInfo().username, node: lastingNode(process.execPath), state }));
+    asRoot([ended(state), `mv ${sh(files)} ${sh(own(state))}`, `install -m 644 -o 0 -g 0 ${sh(plist)} ${PLIST}`, `launchctl bootstrap system ${PLIST}`]);
+  }),
+  uninstall({ state }) { asRoot([ended(state)]); },
+  isThere: () => fs.existsSync(PLIST),
 };
+
+// ---------- Windows ----------
 
 const RUN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', reg = (...args) => execFileSync('reg', args, { stdio: 'ignore' });
 /** Windows lets nobody take away what is running. */

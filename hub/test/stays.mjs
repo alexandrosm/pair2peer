@@ -91,7 +91,7 @@ try {
   failed = err;
   console.log(`FAIL ${err.stack}`);
   if (platform === 'linux') console.log(sh('systemctl status pair2peer-hub.service --no-pager; journalctl -u pair2peer-hub -u pair2peer-hub-wifi@* -u pair2peer-hub-wifi.socket --no-pager | tail -60'));
-  if (platform === 'darwin') console.log(sh(`cat "${state}/log.txt"; launchctl print gui/$(id -u)/io.github.alexandrosm.pair2peer-hub | head -40`));
+  if (platform === 'darwin') console.log(sh(`cat "${state}/log.txt"; launchctl print system/io.github.alexandrosm.pair2peer-hub | head -40`));
   try { npx('uninstall'); } catch { /* then it isn't there */ }
 }
 await browser.close();

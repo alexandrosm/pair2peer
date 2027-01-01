@@ -150,11 +150,11 @@ const commands = {
     if (!again && !await isFree(Number(options.port ?? 4434))) stop('A hub is running on this computer already. End that one first, with Ctrl+C where it runs.');
     keep('options.json', options);
     fs.rmSync(path.join(state, 'shown.json'), { force: true });
-    if (process.platform === 'linux' && process.getuid() !== 0 && inTerminal) console.log('To start with the computer it needs an administrator, once. This may ask for your password.');
+    if (process.platform !== 'win32' && process.getuid() !== 0 && inTerminal) console.log('To start with the computer it needs an administrator, once. This may ask for your password.');
     try { stay.install({ from: path.dirname(fileURLToPath(import.meta.url)), state, wifi: options.wifi !== undefined }); } catch (err) { stop(err.message); }
     for (const end = Date.now() + 40000; !kept('shown.json'); await new Promise(resolve => setTimeout(resolve, 200))) if (Date.now() > end) stop(`It has been installed, but doesn't start.${stay.log ? ` What it says about that:\n  ${stay.log}` : ''}`);
     tell(kept('shown.json'));
-    stop(`From now on it starts with this computer${process.platform === 'linux' ? '' : ', as soon as you sign in'}. To see the code again:\n  ${ME} code\n`, 0);
+    stop(`From now on it starts with this computer${process.platform === 'win32' ? ', as soon as you sign in' : ''}. To see the code again:\n  ${ME} code\n`, 0);
   },
 
   uninstall() {
