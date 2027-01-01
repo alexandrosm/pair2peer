@@ -75,7 +75,7 @@ jobs:
 
       - run: npm run test:unit
 
-  # One after another the end-to-end tests take half an hour, so some machines share them (scripts/share.mjs).
+  # One after another the end-to-end tests take half an hour, so some machines share them (scripts/share.mjs). Two at a time on one machine get in each other's way.
   test:
     name: App
     needs: what
@@ -85,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        share: [1, 2, 3, 4, 5, 6]
+        share: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@v7
 
@@ -97,7 +97,7 @@ jobs:
       - run: npm ci
 
       - name: End-to-end tests (headless Chrome)
-        run: $CHROME_PATH --version && node scripts/build.mjs && node --test --test-concurrency=2 $(node scripts/share.mjs ${{ matrix.share }}/6)
+        run: $CHROME_PATH --version && node scripts/build.mjs && node --test --test-concurrency=1 $(node scripts/share.mjs ${{ matrix.share }}/12)
         env:
           CHROME_PATH: /usr/bin/google-chrome   # preinstalled on GitHub's Ubuntu runners
 
@@ -135,7 +135,7 @@ jobs:
 
   # The hub's own Wi-Fi, with radios that Linux pretends.
   wifi:
-    name: Hub's Wi-Fi
+    name: Hub's Wi-Fi (${{ strategy.job-index }})
     needs: what
     if: needs.what.outputs.tested != 'true' && needs.what.outputs.systems == 'true'
     runs-on: ubuntu-latest
