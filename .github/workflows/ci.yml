@@ -8,17 +8,61 @@ on:
 
 permissions:
   contents: read
+  actions: read          # which files have been tested already
+
+# What is newer in a pull request takes the place of what is still running.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
-  # One after another the end-to-end tests take a quarter of an hour, so five machines share the files.
-  test:
-    name: Test
+  # Testing what has passed already takes time and tells nobody anything, and so does testing what a change has nothing to do with.
+  #
+  #   tested    exactly these files have passed, which is so when a pull request has just been merged
+  #   app       something has changed that the demo app or the package is made of
+  #   hub       or the hub, which contains the app
+  #   systems   or what of the hub is different on every system: its own Wi-Fi, phones in there, and how it starts with the computer
+  what:
+    name: What to test
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        share: [1, 2, 3, 4, 5]
+    timeout-minutes: 5
+    outputs:
+      tree: ${{ steps.what.outputs.tree }}
+      tested: ${{ steps.what.outputs.tested }}
+      app: ${{ steps.what.outputs.app }}
+      hub: ${{ steps.what.outputs.hub }}
+      systems: ${{ steps.what.outputs.systems }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - id: what
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          tested=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-$tree&per_page=1" --jq '.total_count > 0' || echo false)
+          changed=$(git diff --name-only HEAD^1 HEAD | grep -vE '^(docs|lab)/|\.md$' || true)
+          is() { grep -qE "$1" <<< "$changed" && echo true || echo false; }
+          # By hand it's everything, and also if somebody has pushed something here that hasn't been a pull request.
+          [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && tested=false
+          [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$tested" != true ] && changed='.github/'
+          {
+            echo "tree=$tree"
+            echo "tested=$tested"
+            echo "app=$(is '^(src|example|test|scripts|icons|\.github)/|^[^/]+$')"
+            echo "hub=$(is '^(src|hub|test|scripts|\.github)/|^[^/]+$')"
+            echo "systems=$(is '^(hub|\.github)/')"
+          } | tee -a "$GITHUB_OUTPUT"
+          echo "$changed"
+
+  unit:
+    name: Unit tests
+    needs: what
+    if: needs.what.outputs.tested != 'true' && needs.what.outputs.hub == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
@@ -29,19 +73,44 @@ jobs:
 
       - run: npm ci
 
-      - name: Unit tests
-        if: matrix.share == 1
-        run: npm run test:unit
+      - run: npm run test:unit
+
+  # One after another the end-to-end tests take half an hour, so some machines share them (scripts/share.mjs).
+  test:
+    name: App
+    needs: what
+    if: needs.what.outputs.tested != 'true' && needs.what.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
 
       - name: End-to-end tests (headless Chrome)
-        run: $CHROME_PATH --version && node scripts/build.mjs && node --test --test-concurrency=1 --test-shard=${{ matrix.share }}/5 "test/e2e/*.test.mjs"
+        run: $CHROME_PATH --version && node scripts/build.mjs && node --test --test-concurrency=2 $(node scripts/share.mjs ${{ matrix.share }}/6)
         env:
           CHROME_PATH: /usr/bin/google-chrome   # preinstalled on GitHub's Ubuntu runners
 
   hub:
     name: Hub
+    needs: what
+    if: needs.what.outputs.tested != 'true' && needs.what.outputs.hub == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [join offline, policies elsewhere]
     steps:
       - uses: actions/checkout@v7
 
@@ -53,24 +122,29 @@ jobs:
             package-lock.json
             hub/package-lock.json
 
-      - run: npm ci && npm ci --prefix hub
+      - run: npm ci && npm ci --prefix hub && node scripts/build.mjs
 
-      - name: The hub with phones (headless Chrome)
-        run: npm run test:hub
-        env:
-          CHROME_PATH: /usr/bin/google-chrome
-
-      - name: Phones that are elsewhere, with routers in between
+      # (The phones that are elsewhere have routers in between.)
+      - if: contains(matrix.tests, 'elsewhere')
         run: |
           sudo apt-get update -qq
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq miniupnpd nftables > /dev/null
-          sudo env "PATH=$PATH" CHROME_PATH=/usr/bin/google-chrome node hub/test/elsewhere.mjs
+
+      - name: The hub with phones (headless Chrome)
+        run: for t in ${{ matrix.tests }}; do sudo env "PATH=$PATH" CHROME_PATH=/usr/bin/google-chrome node hub/test/$t.mjs; done
 
   # The hub's own Wi-Fi, with radios that Linux pretends.
   wifi:
     name: Hub's Wi-Fi
+    needs: what
+    if: needs.what.outputs.tested != 'true' && needs.what.outputs.systems == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # By what each of them is called. Most of the time they wait for what a phone would do after half a minute.
+        tests: ["'no internet:' 'by its address' 'so are the phones' 'an iPhone'", "'a guest finds' 'without internet, finds' 'nothing else' 'so does the Wi-Fi'"]
     steps:
       - uses: actions/checkout@v7
 
@@ -88,12 +162,14 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq network-manager wpasupplicant iw dnsmasq-base nftables udhcpc > /dev/null
-          sudo env "PATH=$PATH" CHROME_PATH=/usr/bin/google-chrome RADIO=1 node hub/test/wifi.mjs
+          sudo env "PATH=$PATH" CHROME_PATH=/usr/bin/google-chrome RADIO=1 node hub/test/wifi.mjs ${{ matrix.tests }}
 
   # One command, and the hub starts with the computer. On these it may, since they are thrown away afterwards. With Node 20, which Raspberry Pi OS has. On a Mac this one has to come first: it
-  # presses the button when macOS asks whether the hub may talk to others in the network.
+  # presses the button when macOS asks whether the hub may talk to others in the network. Nothing waits for these, nor for the phones below.
   stays:
     name: Hub on
+    needs: what
+    if: needs.what.outputs.tested != 'true' && needs.what.outputs.systems == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -131,9 +207,11 @@ jobs:
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq network-manager wpasupplicant iw dnsmasq-base nftables > /dev/null
           CHROME_PATH=/usr/bin/google-chrome RADIO=1 node hub/test/stays.mjs yes
 
-  # Whole phones, with Google's own Android, in the hub's Wi-Fi. Now and then one of them doesn't start, so nothing waits for this.
+  # Whole phones, with Google's own Android, in the hub's Wi-Fi. Now and then one of them doesn't start.
   android:
     name: Android
+    needs: what
+    if: needs.what.outputs.tested != 'true' && needs.what.outputs.systems == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -166,10 +244,25 @@ jobs:
       - name: It joins the Wi-Fi, and then?
         run: sudo env "PATH=$PATH" "ANDROID_HOME=$ANDROID_HOME" "JAVA_HOME=$JAVA_HOME" "ONLINE=${{ matrix.online }}" node hub/test/android.mjs ${{ matrix.api }}
 
+  # So that nobody has to test these files again.
+  passed:
+    name: Passed
+    needs: [what, unit, test, hub, wifi]
+    if: ${{ !cancelled() && !failure() && needs.what.outputs.tested == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: date > passed.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tested-${{ needs.what.outputs.tree }}
+          path: passed.txt
+          retention-days: 30
+
   build:
     name: Build
-    needs: [test, hub, wifi]
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
+    needs: [what, unit, test, hub, wifi]
+    if: ${{ !cancelled() && !failure() && needs.what.outputs.hub == 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -206,6 +299,7 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       pages: write
