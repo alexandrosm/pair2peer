@@ -119,7 +119,7 @@ function showPhase() {
 }
 
 // (Nobody vouches for the address of a computer at home, such as a hub, and then a page may not use the camera.)
-const NO_CAMERA_HERE = pageFrom() ? 'This page came without the internet, so it can\'t use the camera. Let the other phone scan the code above.' : 'The browser only allows the camera on secure (https://) pages.';
+const NO_CAMERA_HERE = pageFrom() ? 'This page comes from the hub and not from the web, so it can\'t use the camera. Let the other phone scan the code above.' : 'The browser only allows the camera on secure (https://) pages.';
 
 function cameraProblem(err) {
   switch (err?.name) {
@@ -1099,6 +1099,8 @@ window.pair2peer = {
   get waiting() { return p.session?.waiting ?? false; },
   /** The servers out there that letters go through right now (net/mail.js). */
   get mail() { return p.letters; },
+  /** What is in the picture: a link, or the code of a hub's own Wi-Fi. */
+  get shown() { return p.code?.qr ?? null; },
   /** To our code, or once we've answered someone, to our reply. */
   get link() { return p.session?.code ? codeToLink(p.group?.hub?.code ?? p.session.code, p.base) : null; },
   get peers() { return p.known.map(({ name, fp }) => ({ name, fp: bytesToFp(fp) })); },

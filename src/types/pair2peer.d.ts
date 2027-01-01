@@ -73,9 +73,11 @@ export interface Options {
 export interface Code {
   /** An offer can be read by any camera, as it's a link to your app. An answer is only for your app's own. */
   kind: 'offer' | 'answer';
-  /** What goes into the picture. */
+  /** What goes into the picture: the link, or for an answer the bytes, or what gets a phone into the Wi-Fi of a hub. */
   qr: string | Uint8Array;
   link: string | null;
+  /** The name of the hub's own Wi-Fi, if that's what the picture is for. A phone that joins it gets your app there. */
+  wifi: string | null;
   /** To copy and paste. */
   text: string;
   bytes: Uint8Array;

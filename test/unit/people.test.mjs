@@ -44,6 +44,8 @@ test('people: who has been in stays known, until somebody throws them out', t =>
 });
 
 test('the hub installs on its own: whatever it needs is in it, or in its package.json', async () => {
+  // The part that runs as root comes with nothing else in it.
+  assert.deepEqual((await bundleHub('hub/wifi-root.mjs')).needs, []);
   const { code, needs } = await bundleHub(), { dependencies } = JSON.parse(fs.readFileSync(new URL('../../hub/package.json', import.meta.url), 'utf8'));
   assert.deepEqual(needs, Object.keys(dependencies));
   assert.match(new TextDecoder().decode(code.subarray(0, 40)), /^#!\/usr\/bin\/env node\n/);

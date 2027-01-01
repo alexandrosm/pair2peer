@@ -1,0 +1,32 @@
+name: Probe
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  other:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - shell: bash
+        run: |
+          npm ci 2>&1 | tail -2; npm ci --prefix hub 2>&1 | tail -2
+          node scripts/build.mjs | tail -2
+          ls "/c/Program Files/Google/Chrome/Application/" 2>/dev/null; ls "/Applications/Google Chrome.app/Contents/MacOS" 2>/dev/null
+          node -e "const os=require('os'); console.log(os.version(), os.hostname()); for (const [n, l] of Object.entries(os.networkInterfaces())) for (const i of l) console.log(n, i.address, i.netmask, i.internal)"
+      - shell: bash
+        run: |
+          [ "$RUNNER_OS" = Windows ] && export CHROME_PATH="C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" || export CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          for t in join policies offline; do echo "--- $t"; V=$V node hub/test/$t.mjs 2>&1 | tail -30; done
+      - shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"; cd "$RUNNER_TEMP/home"
+          (node "$GITHUB_WORKSPACE/hub/cli.mjs" --state "$RUNNER_TEMP/state" > out.txt 2>&1 & echo $! > pid; sleep 8; cat out.txt; curl -s http://127.0.0.1:8080/version.json | head -3; kill $(cat pid); sleep 1)
+          cd "$GITHUB_WORKSPACE/dist" && mkdir -p "$RUNNER_TEMP/n" && cd "$RUNNER_TEMP/n" && (npx --yes "$GITHUB_WORKSPACE/dist/hub.tgz" --state "$RUNNER_TEMP/state2" > out.txt 2>&1 & echo $! > pid; sleep 40; cat out.txt; kill $(cat pid))
+          true

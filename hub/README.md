@@ -14,6 +14,7 @@ The code stays the same for as long as the hub has its folder (`~/.pair2peer-hub
 [the app](https://alexandrosm.github.io/pair2peer/) on a phone in the same network: after a second or two the hub is on its screen. And every phone that is in shows the hub's code for the next one.
 
 **It's one code, wherever the phone is.** A visitor who isn't in your Wi-Fi points the camera at the same one and gets here over the internet, straight from phone to hub. See [from elsewhere](#from-elsewhere).
+And where there's no Wi-Fi at all, the hub [makes one](#its-own-wi-fi), and that one's code is all there is.
 
 Phones need nothing but the app. Any other app that uses [the package](../docs/package.md) can use the hub as well, and there each device meets only those with the same app.
 
@@ -57,6 +58,33 @@ the screens of those that are in, and the one that the terminal shows when you p
 
 `--here` turns all of that off. Then the hub is only for its own network, and asks nobody out there.
 
+## Its own Wi-Fi
+
+```sh
+npx https://alexandrosm.github.io/pair2peer/hub.tgz --wifi "Kitchen"
+```
+
+For places where there is no Wi-Fi, and for visitors who shouldn't be in yours. Since 4.16 the hub can make one, and then the code for joining it is the only one that there is. A phone's camera joins it, and the phone brings up
+the app by itself, because it takes that for the page where one signs in, as in a hotel. So it's one scan, and nothing else has to be there: no app, no address, no internet.
+
+- **Android** says *Sign in to Wi-Fi network*. A tap on that, and the app is there and connected. When somebody has closed that window, Android says it once more, without a sound. So the app is always one tap away.
+- **iPhones** show such a page by themselves. That hasn't been tried yet. If nothing comes up, open the address that the hub shows in Safari.
+- **Without a camera**, join with the password that the hub shows.
+
+It takes Linux with NetworkManager and nftables, as Raspberry Pi OS, Debian, Ubuntu and Fedora have them, and a radio that can do this. Most can. Only an administrator may make a Wi-Fi, so it asks for your password. What runs with that
+is a small program of its own ([`wifi-root.mjs`](wifi-root.mjs)) that does nothing else, and takes everything back when the hub ends.
+
+A computer with one radio can't be in another Wi-Fi at the same time. If it's in one, it has to leave it, and if it should be online, give it a cable.
+
+**If the computer is online, so are the phones in its Wi-Fi**, without doing anything for it. For a member it's a Wi-Fi like any other from the moment that they have closed the page, and the page doesn't come up again. They find the hub with
+the app, from the web or at its address. `--offline` keeps the phones off the internet.
+
+**What phones can reach there**: of this computer the hub and nothing else, and nothing of what else is in your network at home.
+
+**Who gets in** is up to the policy as always. Whoever is in that Wi-Fi has its code, and counts as somebody with the code, however they've found the hub there.
+
+Name and password stay the same, also if the hub is off for a while, so the code can be printed. They're in the hub's folder. Another name makes another code.
+
 ## Without internet
 
 A phone gets the app from the web once, and then has it. Where there's no internet, the hub hands it out itself: the code then leads to the hub's own address, and so do the codes that the phones
@@ -80,7 +108,8 @@ The hub hands out the files in that folder instead of the demo, and its code lea
 ## If phones don't get there
 
 - Where there's no internet, they have to be in the same network. Guest Wi-Fi often keeps devices apart.
-- A firewall on the computer has to let in UDP on the ports 4434, 4435 and 5353 (that's how phones find the hub by themselves), and TCP on 8080 for the page.
+- A firewall on the computer has to let in UDP on the ports 4434, 4435 and 5353 (that's how phones find the hub by themselves), and TCP on 8080 for the page. For its own Wi-Fi also UDP on 5301 and TCP on 8480. (With firewalld,
+  on Fedora, it does that itself.)
 - From elsewhere it helps if the router opens ports by itself. Look for UPnP in its settings. (On a FRITZ!Box that's *Permit independent port sharing* for this computer.)
 - `--address` and `--port` override what the hub finds out about itself.
 
@@ -92,6 +121,8 @@ The hub hands out the files in that folder instead of the demo, and its code lea
 | `hub.mjs` | who gets in, what the members have there, and where the code leads |
 | `front.mjs` | how phones connect: one UDP port for any number of them ([protocol 1.3](../docs/protocol.md#13-one-scan-between-strangers)). It knows nothing of policies |
 | `nameplate.mjs` | how phones find it: UDP port 4435 and mDNS ([protocol 1.8](../docs/protocol.md#18-the-nameplate-finding-a-hub-without-a-code)) |
+| `wifi.mjs`, `wifi-root.mjs` | its own Wi-Fi, and the part of it that runs as root |
+| `portal.mjs` | how the app comes up by itself there ([protocol 1.11](../docs/protocol.md#111-a-wi-fi-of-its-own-and-its-code-is-the-only-one)) |
 | `outside.mjs`, `router.mjs` | the same for phones that are elsewhere, and how the router lets them through ([protocol 1.10](../docs/protocol.md#110-from-elsewhere-with-the-same-code)) |
 | `stun.mjs` | the messages that browsers send to find each other |
 | `web.mjs` | what it hands out, and whether there's internet |

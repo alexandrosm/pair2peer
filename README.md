@@ -97,7 +97,8 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
   working, and to Firefox it takes [another way](lab/names/README.md) that turns itself on when it's needed.
 - *Settings → Relay* takes a relay of your own (a TURN server), and only one of the two needs it. It's good for the same things as the free
   one, and not private either.
-- With no internet at all, the hub hands the app to phones as well: one scan, and a phone that has never seen it is in.
+- With no internet at all, the hub hands the app to phones as well: one scan, and a phone that has never seen it is in. And where there isn't even a Wi-Fi, it [makes one](hub/README.md#its-own-wi-fi). Then that one's code is the only one: the phone's
+  camera joins it, and the app comes up by itself.
 - The connection is encrypted with DTLS, keyed to the fingerprints exchanged in the codes. Both
   screens show a check code derived from those fingerprints.
 - The app caches itself and starts offline. Updates install in the background and never interrupt a
