@@ -68,7 +68,11 @@ const shot = name => {
 const screen = () => { on('uiautomator dump /sdcard/screen.xml'); return [...on('cat /sdcard/screen.xml').matchAll(/<node [^>]*?text="([^"]*)"[^>]*?content-desc="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)].map(([, text, desc, a, b, c, d]) => ({ text: text || desc, x: (Number(a) + Number(c)) >> 1, y: (Number(b) + Number(d)) >> 1 })).filter(n => n.text); };
 const texts = () => screen().map(n => n.text).join(' | ').slice(0, 1500);
 
-await sleep(12000);
+await sleep(5000);
+// Somebody chooses it, as with a code, and doesn't just come by.
+say('joining:', on('cmd wifi forget-network 0; sleep 1; cmd wifi connect-network AndroidWifi open').trim().replace(/\s+/g, ' '));
+for (const until = Date.now() + 60000; Date.now() < until && !/captivePortalDetected/i.test(on('dumpsys connectivity'));) await sleep(300);
+say('Android has found the page'); await sleep(1200); shot('0-found');
 say('network:', on('cmd wifi status').trim().split('\n').slice(0, 6).join(' | ').slice(0, 900));
 say('connectivity:', (on('dumpsys connectivity').match(/NetworkAgentInfo\{[^\n]*/g) ?? []).map(l => l.slice(0, 700)).join('\n   '));
 shot('1-home');
@@ -79,6 +83,9 @@ if (!it) { await sleep(20000); it = screen().find(n => /sign in/i.test(n.text));
 if (!it) { say('no notification'); say(on('dumpsys notification --noredact | grep -i -A14 "captive\\|SIGN_IN\\|Sign in" | head -60')); end(1); }
 on(`input tap ${it.x} ${it.y}`);
 say('tapped:', it.text);
+await sleep(4000);
+// It was one of several in a row, and now it's by itself.
+if (!/CaptivePortalLogin/.test(on('dumpsys activity activities | grep -i ResumedActivity'))) { say(texts()); shot('2b'); const more = screen().find(n => /^expand$/i.test(n.text)); if (more) { on(`input tap ${more.x} ${more.y}`); await sleep(2000); } it = screen().find(n => /sign in/i.test(n.text)); if (it) { on(`input tap ${it.x} ${it.y}`); say('tapped again:', it.text); } }
 for (const until = Date.now() + 40000; Date.now() < until && !hub.group.size;) await sleep(200);
 say(hub.group.size ? 'in' : 'NOT IN', hub.group.links.map(l => `${l.name} as ${l.as}`).join());
 await sleep(1500); shot('3-app');

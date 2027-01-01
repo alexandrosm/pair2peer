@@ -9,7 +9,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        emu: ['-feature -WiFiPacketStream -wifi-tap hubtap0', '-feature -WiFiPacketStream,VirtioWifi -wifi-tap hubtap0', '-wifi-tap hubtap0']
+        api: ['36', '37.2']
+        online: ['', '1']
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -17,10 +18,8 @@ jobs:
       - run: npm ci > /dev/null && npm ci --prefix hub > /dev/null && node scripts/build.mjs | tail -2
       - run: |
           sudo apt-get update -qq; sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq dnsmasq-base nftables libpulse0 libnss3 libxcb-cursor0 libxkbfile1 libxkbcommon-x11-0 > /dev/null 2>&1
-          (yes | sudo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator "system-images;android-36;google_apis;x86_64" > /tmp/sdk.log 2>&1) || tail -c 600 /tmp/sdk.log
-          "$ANDROID_HOME/emulator/emulator" -help-wifi-user-mode-options; "$ANDROID_HOME/emulator/emulator" -help-netsim-args; "$ANDROID_HOME/emulator/emulator" -help-feature
-          cat "$ANDROID_HOME/emulator/lib/advancedFeatures.ini" | grep -i -A1 "wifi\|netsim"; cat "$ANDROID_HOME"/system-images/android-36/google_apis/x86_64/advancedFeatures.ini | grep -i wifi; true
-      - run: sudo env "PATH=$PATH" "ANDROID_HOME=$ANDROID_HOME" "JAVA_HOME=$JAVA_HOME" V=1 "EMU=${{ matrix.emu }}" SHOTS=/tmp/shots node hub/test/android.mjs 36
+          (yes | sudo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator "system-images;android-${{ matrix.api }};google_apis;x86_64" > /tmp/sdk.log 2>&1) || tail -c 600 /tmp/sdk.log
+      - run: sudo env "PATH=$PATH" "ANDROID_HOME=$ANDROID_HOME" "JAVA_HOME=$JAVA_HOME" "ONLINE=${{ matrix.online }}" SHOTS=/tmp/shots node hub/test/android.mjs ${{ matrix.api }}
       - if: always()
         run: |
           sudo apt-get install -y -qq imagemagick > /dev/null 2>&1
