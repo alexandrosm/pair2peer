@@ -52,7 +52,6 @@ const NEWS = {
   gone: ({ link }) => words(link ? 'Someone else has used that link. Ask them for a new one.' : 'That code has just been used. Scan the new one on their screen.', 'warn', 8000),
   old: ({ minutes, sure }) => (sure ? words(`That code is more than ${age(minutes)} old, so nobody answers there. Ask them for a new one.`, 'warn', 12000)
     : words(`That code is more than ${age(minutes)} old. If it's only a picture, ask them for a new one.`, 'warn', 8000)),
-  owner: ({ name }) => words(`You were the first one at ${name}, so you can say who gets in there. Tap it.`, 'ok', 12000),
   slow: ({ anywhere, hub }) => (anywhere ? words(hub ? 'Still connecting… It\'s quicker on the Wi-Fi that the hub is on.' : 'Still connecting…', 'info', 10000)
     : words('Still connecting… Both devices need to be on the same network; guest Wi-Fi often keeps devices apart.', 'warn', 10000)),
   retry: ({ both, failures, anywhere }) => words(both ? 'It didn\'t connect. Looking for the reason…'

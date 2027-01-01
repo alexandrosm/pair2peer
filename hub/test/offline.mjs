@@ -104,7 +104,7 @@ await check('whoever is in can print its code, and sees only what a hub has', as
   await until(a, () => document.querySelector('#devices button'));
   await ask(a, () => { window.print = () => { window.printed = (window.printed ?? 0) + 1; }; document.querySelector('#devices button').click(); });
   await until(a, () => document.querySelector('[data-key=print]'));
-  assert.deepEqual(await ask(a, () => [...document.querySelectorAll('#room-apps strong')].map(s => s.textContent)), ['Draw', 'Print its code', 'Who gets in', 'People', 'What it\'s called']);
+  assert.deepEqual(await ask(a, () => [...document.querySelectorAll('#room-apps strong')].map(s => s.textContent)), ['Print its code', 'Draw']);
   const [times, text, size] = await ask(a, () => { document.querySelector('[data-key=print]').click(); const label = document.querySelector('#label'); return [window.printed, label.textContent, label.querySelector('canvas').width]; });
   assert.deepEqual([times, text], [1, 'SparkPoint your phone\'s camera at this.']);
   assert.equal(size, makeQR(hub.link).size + 2 * MARGIN, 'the code that the hub shows, with the white around it');

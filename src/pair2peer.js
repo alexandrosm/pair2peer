@@ -19,7 +19,6 @@ import { codeToLink, invitationToLink, lanBase, linkToCode, scanToCode, wifiIn }
 import { codeToText, textToCode } from './codec/text.js';
 import { decide, policyOf } from './access/policy.js';
 import { AtDoor } from './access/at-door.js';
-import { ownerOf } from './access/owner.js';
 import { Gate } from './access/gate.js';
 import { Device } from './device.js';
 import { Emitter } from './emitter.js';
@@ -955,7 +954,7 @@ export class Pair2Peer extends Emitter {
     this.#judge(link);
     if (link.way?.relayed === false) this.#wayBack.end(link);
     this.#group.send({
-      ...now(this.#o.about), type: 'hello', app: this.#o.app, version: this.#o.version, device: this.#name, keeps: this.#known.kept, relay: !!this.#relay, asks: true, door: true, owns: true, ...(this.#rolls && { rolls: true }),
+      ...now(this.#o.about), type: 'hello', app: this.#o.app, version: this.#o.version, device: this.#name, keeps: this.#known.kept, relay: !!this.#relay, asks: true, door: true, ...(this.#rolls && { rolls: true }),
       ...(this.#known.kept && s.place && { place: s.place }),
       ...(link.as === 'guest' && { as: 'guest' }),
       ...(this.#group.enabled && { kind: 'browser', can: Object.keys(EVERYONE) }),
@@ -994,12 +993,7 @@ export class Pair2Peer extends Emitter {
         if (msg.serves !== undefined) link.serves = atHome(msg.serves, this.#o.app);
         if (msg.shows !== undefined) link.shows = codeOf(msg.shows, link.id);
         if (msg.wifi !== undefined) link.wifi = wifiOf(msg.wifi);
-        if (typeof msg.name === 'string') {
-          link.name = cleanName(msg.name);
-          this.#rememberIt(link);
-        }
         this.#tellCode();
-        this.#changed();
       }
       if (msg.place && link.hello) {
         link.hello.place = msg.place;
@@ -1008,8 +1002,6 @@ export class Pair2Peer extends Emitter {
       this.#gate.receive(link, msg);
       return void this.#ways.receive(link, msg);
     }
-    if (msg.type === 'door' && msg.owner !== undefined) return this.#onOwner(link, msg.owner);
-    if (msg.type === 'door' && msg.out === true) return this.#onOut(link, msg.who);
     if (msg.type === 'door') return msg.who === undefined ? this.#gate.receiveDoor(link, msg) : this.#onVisitor(link, msg);
     this.#deliver(link, msg);
   }
@@ -1021,7 +1013,7 @@ export class Pair2Peer extends Emitter {
   }
 
   #onHello(link, hello) {
-    const { type, app = 'pair2peer', version, device, keeps, kind, can, code, relay, asks, door, owns, rolls, place, as, serves, shows, wifi, ...about } = hello;
+    const { type, app = 'pair2peer', version, device, keeps, kind, can, code, relay, asks, door, rolls, place, as, serves, shows, wifi, ...about } = hello;
     // Only a device whose own code we used can be a hub: anyone can say they are one.
     const hub = kind === 'hub' && link.byCode;
     if (!hub && app !== this.#o.app) return this.#part(link, link.via ? null : { kind: 'other-app', app: cleanName(app), name: cleanName(device) });     // at a hub that's nobody's fault
@@ -1035,7 +1027,6 @@ export class Pair2Peer extends Emitter {
       relay: typeof relay === 'boolean' ? relay : null,       // does it have one? Null: it doesn't know of such things
       asks: asks === true,                                    // does it ask someone before it uses one for the app?
       guest: as === 'guest',                                  // are we only a guest there?
-      manage: null,                                           // what we can do there if we own it. It says so next (access/owner.js)
       about, hello,
     });
     this.emit('hello', link);
@@ -1143,23 +1134,6 @@ export class Pair2Peer extends Emitter {
     visitor.over = true;
     this.emit('door', visitor);
     this.#tell();
-  }
-
-  /** A hub says what its owners get to know, and so that we're one of them. */
-  #onOwner(hub, state) {
-    if (!hub.hub) return;
-    const isNew = !hub.manage && !hub.wasKnown;
-    hub.manage = ownerOf(state, this.#group.id, wish => this.#group?.send({ type: 'door', owner: wish }, [hub]));
-    if (hub.manage && isNew) this.emit('news', { kind: 'owner', name: hub.name });
-    this.#changed();
-  }
-
-  /** A hub has thrown this one out. If we have it only from there, nobody answers for it any more. */
-  #onOut(hub, who) {
-    const link = hub.hub && this.links.find(l => l.id === who && l.via?.id === hub.id);
-    if (!link) return;
-    this.#wayBack.end(link);
-    this.#group.drop(link, `${hub.name} doesn't want it any more`);
   }
 
   /** One of the two doesn't want this. `news`: what to say about it. */

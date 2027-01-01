@@ -3,19 +3,19 @@ on: pull_request
 permissions:
   contents: read
 jobs:
-  ban:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+  join:
+    runs-on: windows-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        n: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: 22 }
+        with: { node-version: 20 }
       - shell: bash
         run: |
-          npm ci > /dev/null 2>&1; npm ci --prefix hub > /dev/null 2>&1; node scripts/build.mjs | tail -1
-          [ "$RUNNER_OS" = Windows ] && export CHROME_PATH="C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" || export CHROME_PATH=/usr/bin/google-chrome
-          echo "@@@"; node probe/x.mjs
+          npm install -g npm@10 > /dev/null 2>&1; npm ci > /dev/null 2>&1; npm ci --prefix hub > /dev/null 2>&1; node scripts/build.mjs | tail -1
+          export CHROME_PATH="C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+          echo "@@@"; for i in 1 2 3; do node hub/test/join.mjs 2>&1 | sed 's/^ok  today.*//;/^$/d'; done; true

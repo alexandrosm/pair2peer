@@ -51,7 +51,7 @@ const MAX_LISTED = 32;
 
 export const toHex = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
 const isId = s => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
-export const cleanName = s => [...String(s ?? '').replace(/[^\p{L}\p{M}\p{N}_ .'-]/gu, '').trim()].slice(0, 30).join('') || 'Device';
+export const cleanName = s => String(s ?? '').replace(/[^\w .'-]/g, '').trim().slice(0, 30) || 'Device';
 
 // May this one be somewhere else? What we know of the way to it is ways.js's business. Then others need an address of it
 // that is good from outside, too.
@@ -177,14 +177,14 @@ export class Group extends EventTarget {
     this.#reconcile();
   }
 
-  /** Say goodbye to this one, and stay with the others. `reason`: if it isn't that somebody here wants it so. */
-  drop(link, reason = LET_GO) {
+  /** Say goodbye to this one, and stay with the others. */
+  drop(link) {
     if (this.#links.get(link.id) !== link) return;
     this.send({ type: 'bye', only: true }, [link]);
     this.#left.set(link.id, Infinity);
     const { close } = link;
     link.close = () => setTimeout(close, BYE_MS);
-    this.remove(link, reason);
+    this.remove(link, LET_GO);
   }
 
   send(msg, to = this.links) {

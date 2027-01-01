@@ -28,7 +28,6 @@ import { mountNotices } from './apps/notices.js';
 import { gateView, mountExposed, waysInWords } from './apps/gate.js';
 import { askForRelay, mountRelay } from './apps/relay.js';
 import { canPrint, printLabel } from './apps/label.js';
-import { mountOwner } from './apps/owner.js';
 import { openRoom } from './apps/room-view.js';
 import { fill, row } from './apps/rows.js';
 import { say } from './apps/say.js';
@@ -527,15 +526,13 @@ p.on('change', () => {
   showExposed();
   showView();
   showPhase();
-  owner.draw();
 });
 
-const owner = mountOwner(screens);
-/** A hub's code is good for years, also on paper. Guests have none that they could pass on. And its owners have more to decide. */
+/** A hub's code is good for years, also on paper. Guests have none that they could pass on. */
 function forHubs({ kind, links: [hub] }) {
-  if (kind !== 'one' || !hub?.hub || hub.guest) return [];
-  const print = () => printLabel({ name: hub.name, text: hub.wifi ?? codeToLink(hub.code, p.base), wifi: hub.wifi && wifiIn(hub.wifi) });
-  return [...((hub.wifi ?? hub.code) && canPrint() ? [row({ image: 'print', name: 'Print its code', about: 'For a wall, or for the hub itself', 'data-key': 'print', onclick: print })] : []), ...owner.rows(hub)];
+  if (kind !== 'one' || !hub?.hub || hub.guest || !(hub.wifi ?? hub.code) || !canPrint()) return [];
+  const onclick = () => printLabel({ name: hub.name, text: hub.wifi ?? codeToLink(hub.code, p.base), wifi: hub.wifi && wifiIn(hub.wifi) });
+  return [row({ image: 'print', name: 'Print its code', about: 'For a wall, or for the hub itself', 'data-key': 'print', onclick })];
 }
 
 /** Open this room, and maybe an app in it, and something in that. */

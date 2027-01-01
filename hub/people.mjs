@@ -37,7 +37,7 @@ export class People {
     write(this.#policy, { policy: name });
   }
 
-  /** [{ id, name, since, seen, by, own, out }], id: the fingerprint as hex; by: the name of who let it in by its number, or 'code'; own: it's an owner; out: it has been thrown out. */
+  /** [{ id, name, since, seen, by, out }], id: the fingerprint as hex; by: the name of who let it in by its number, or 'code'; out: it has been thrown out. */
   get list() {
     const list = read(this.#file, [], null);
     return this.#list = Array.isArray(list) ? list : this.#list;
@@ -51,28 +51,14 @@ export class People {
 
   /** It's in. `by`: see `list`. Once somebody has made sure of it, that stays so. */
   remember(id, { name, by = null }) {
-    const list = this.list, before = list.find(p => p.id === id), now = new Date().toISOString(), owners = this.owners.map(p => p.id);
+    const list = this.list, before = list.find(p => p.id === id), now = new Date().toISOString();
     const one = { since: now, ...before, id, name, by: by && by !== 'code' ? by : before?.by ?? by, seen: now };
-    write(this.#file, [one, ...list.filter(p => p !== before)].filter((p, i) => i < MOST || owners.includes(p.id)));
+    write(this.#file, [one, ...list.filter(p => p !== before)].slice(0, MOST));
   }
 
-  /** Those that may change things about the hub from their phones: whoever has been told so, or if that's nobody, whoever has been in the longest. That's who has set it up. */
-  get owners() {
-    const all = this.list.filter(p => !p.out), own = all.filter(p => p.own);
-    return own.length ? own : all.sort((a, b) => (a.since < b.since ? -1 : 1)).slice(0, 1);
-  }
-  /** From now on this one is an owner as well, or isn't any more. But there's always one. */
-  setOwner(id, yes = true) {
-    const own = new Set(this.owners.map(p => p.id));
-    if (yes) own.add(id); else own.delete(id);
-    if (own.size) write(this.#file, this.list.map(({ own: _, ...p }) => (own.has(p.id) ? { ...p, own: true } : p)));
-  }
-
-  /** Those that go by this name, or whose fingerprint starts like this. `out`: among those that have been thrown out. */
-  find(which, out = false) { return this.list.filter(p => !!p.out === out && (p.name?.toLowerCase() === which.toLowerCase() || (which.length >= 4 && p.id.startsWith(which.toLowerCase())))); }
+  /** Those that go by this name, or whose fingerprint starts like this. */
+  find(which) { return this.list.filter(p => !p.out && (p.name?.toLowerCase() === which.toLowerCase() || (which.length >= 4 && p.id.startsWith(which.toLowerCase())))); }
 
   /** This one doesn't get in any more. */
-  throwOut(id) { write(this.#file, this.list.map(p => (p.id === id ? { ...p, own: undefined, out: true } : p))); }
-  /** That was a mistake. Now it gets in like anybody else. */
-  takeBack(id) { write(this.#file, this.list.filter(p => p.id !== id || !p.out)); }
+  throwOut(id) { write(this.#file, this.list.map(p => (p.id === id ? { ...p, out: true } : p))); }
 }

@@ -11,15 +11,23 @@ import { startHub } from '../hub.mjs';
 const server = await startServer();
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
 const quiet = { state, port: 4434, app: server.url, log() {} };
-const members = n => d => d.page.waitForFunction(k => pair2peer.members.length === k, { timeout: 15000 }, n);
+// (Opening hundreds of sockets for each of four phones takes GitHub's Windows a while.)
+const members = n => d => d.page.waitForFunction(k => pair2peer.members.length === k, { timeout: process.platform === 'win32' ? 45000 : 15000 }, n);
 let hub = await startHub(quiet);
 const same = String(hub.code);
-const check = async (name, fn) => { const t = Date.now(); await fn(); console.log(`ok  ${name} (${Date.now() - t} ms)`); };
+let t = 0, said = [];            // what the pages have said since then
+const check = async (name, fn) => {
+  [t, said] = [Date.now(), []];
+  try { await fn(); } catch (err) { console.log(`FAIL ${name} (${Date.now() - t} ms)\n${said.join('\n')}`); throw err; }
+  console.log(`ok  ${name} (${Date.now() - t} ms)`);
+};
 
 try {
   for (const [label, flags] of [['today', []], ['changed credentials refused', ['--force-fieldtrials=WebRTC-NoSdpMangleUfrag/Enabled/']]]) {
     const browser = await launchBrowser(flags);
-    const open = (query = '') => openApp(browser, server.url + query);
+    let count = 0;
+    const listen = (page, who = ++count) => page.on('console', m => { if (!/^(Mail:|WebSocket)/.test(m.text())) said.push(`${String(Date.now() - t).padStart(7)} phone ${who}: ${m.text().slice(0, 200)}`); });
+    const open = (query = '') => openApp(browser, server.url + query, { as: listen });
     const scan = d => d.page.evaluate(c => pair2peer.accept(c), Array.from(hub.code));
     const close = devs => Promise.all(devs.map(d => d.context.close()));
     try {

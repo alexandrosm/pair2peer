@@ -13,8 +13,7 @@
 // the hub asks the phones of those who are in.
 //
 // Messages, over the connection to a member: door { who, name, away }: someone is waiting, perhaps one that isn't in this network. door { who, left }: that wasn't its number, so many tries
-// left. door { who, gone }: it's settled, or they have left. And back: door { who, number }, or door { who, no }. Those for its owners are in src/access/owner.js.
-// And door { who, out }, to those that say `owns` in their hello: this one has been thrown out, and we don't answer for it any more.
+// left. door { who, gone }: it's settled, or they have left. And back: door { who, number }, or door { who, no }
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,7 +27,7 @@ import { cardPwd } from '../src/pairing/nameplate.js';
 import { Group, cleanName, toHex } from '../src/group/group.js';
 import { EVERYONE } from '../src/group/capabilities.js';
 import { Door } from '../src/access/door.js';
-import { POLICIES, decide, mayLetIn, policyOf } from '../src/access/policy.js';
+import { decide, mayLetIn, policyOf } from '../src/access/policy.js';
 import { decodeMessage, encodeMessage } from '../src/net/protocol.js';
 import { openFront, sdpOf } from './front.mjs';
 import { makeKeys } from './keys.mjs';
@@ -47,7 +46,6 @@ export const WEB_PORTS = Array.from({ length: 10 }, (_, i) => 8080 + i);
 const MOST_WAITING = 8;
 const MOST_REFUSED = 3;          // more than that within a while, and strangers don't find the hub any more. Somebody is making a nuisance of themselves
 const MOST_EARLY = 100;          // messages of someone who is waiting
-const MOST_TOLD = 200;           // people, to an owner. Those that have been here last
 const QUIET_MS = 10000;          // for the first word
 const WAIT_MS = 10 * 60000;      // how long somebody may wait, and how long a no holds
 const LOOK_MS = 3000;            // how often to look whether the policy or the list has been changed
@@ -190,54 +188,6 @@ export async function startHub({ address = null, port = 4434, state = './state',
     } else if (door.outcome === null) group.send({ type: 'door', who, left: door.tries }, [link]);
   }
 
-  // ---------- its owners ----------
-
-  // What they see, and nobody else.
-  const stateFor = owners => ({
-    name, policy: Object.hasOwn(POLICIES, String(people.policy)) ? people.policy : null, about: policyOf(people.policy).about, policies: Object.fromEntries(Object.entries(POLICIES).map(([which, { about }]) => [which, about])),
-    people: people.list.slice(0, MOST_TOLD).map(({ id, name: called, since, seen, by, out: isOut }) => ({ id, name: called, since, seen, by, ...(isOut ? { out: true } : { own: owners.has(id), here: group.links.some(l => l.id === id) }) })),
-  });
-  /** Tells them what is new about it. `link.owner`: what it has heard last. */
-  function tellOwners() {
-    const owners = new Set(people.owners.map(p => p.id));
-    for (const link of group.links) {
-      if (!link.owns) continue;
-      const owner = link.as === 'member' && owners.has(link.id) ? stateFor(owners) : null, text = JSON.stringify(owner);
-      if (text === (link.owner ?? 'null')) continue;
-      link.owner = text;
-      group.send({ type: 'door', owner }, [link]);
-    }
-  }
-  function onWish(link, { policy: which, name: called, out: whom, back, own, yes }) {
-    if (link.as !== 'member' || !people.owners.some(p => p.id === link.id)) return;
-    if (Object.hasOwn(POLICIES, String(which))) {
-      people.policy = which;
-      log(`${link.name} wants it to be “${which}” from now on`);
-    }
-    if (typeof called === 'string' && called.trim()) {
-      people.hub = name = cleanName(called);
-      log(`${link.name} calls it ${name}`);
-      group.send({ type: 'way', name });
-      changed();
-    }
-    if (typeof whom === 'string' && whom !== link.id) people.throwOut(whom);
-    if (typeof back === 'string') people.takeBack(back);
-    if (typeof own === 'string') people.setOwner(own, yes !== false);
-    lookAround();
-  }
-  /** What has come of it, or of what somebody has typed on this computer meanwhile. */
-  function lookAround() {
-    for (const visitor of [...visitors.values()]) visitor.look();
-    for (const link of group.links) {
-      if (people.known(link.id) !== 'no') continue;
-      group.drop(link);
-      // The others have it from us.
-      group.send({ type: 'door', who: link.id, out: true }, group.links.filter(l => l.owns));
-    }
-    for (const [id, until] of refused) if (until < Date.now()) refused.delete(id);
-    tellOwners();
-  }
-
   group.addEventListener('join', ({ detail: { link } }) => {
     const { at, apart, ...rest } = arriving;
     Object.assign(link, rest, { ours: at });
@@ -253,22 +203,24 @@ export async function startHub({ address = null, port = 4434, state = './state',
     log(`${link.name} is gone: ${reason} (${group.size} here)`);
     if (link.as === 'guest') store.forget(link.id);
     for (const visitor of visitors.values()) ask(visitor);
-    tellOwners();
     changed();
   });
   group.addEventListener('message', ({ detail: { link, msg } }) => {
-    if (msg.type === 'door') return msg.owner ? onWish(link, msg.owner) : onAnswer(link, msg);
+    if (msg.type === 'door') return onAnswer(link, msg);
     if (msg.type !== 'hello') return store.receive(link, msg);
-    Object.assign(link, { canLetIn: msg.door === true, owns: msg.owns === true });
+    link.canLetIn = msg.door === true;
     group.describe(link, { name: cleanName(msg.device), joins: !!msg.kind });
     log(`${link.name} is in${link.as === 'guest' ? ' as a guest' : ''}${link.by && link.by !== 'code' ? `, because ${link.by} said so` : ''} (${group.size} here)`);
     if (link.as === 'member') people.remember(link.id, { name: link.name, by: link.by });
     for (const visitor of visitors.values()) ask(visitor);
-    tellOwners();
     changed();
   });
 
-  const look = setInterval(lookAround, LOOK_MS);
+  const look = setInterval(() => {
+    for (const visitor of [...visitors.values()]) visitor.look();
+    for (const link of group.links) if (people.known(link.id) === 'no') group.drop(link);
+    for (const [id, until] of refused) if (until < Date.now()) refused.delete(id);
+  }, LOOK_MS);
 
   // ---------- the app ----------
 
@@ -322,9 +274,7 @@ export async function startHub({ address = null, port = 4434, state = './state',
   let blocked = !await mayTalk();
   const asking = blocked && setInterval(async () => { if (!blocked || !await mayTalk()) return; blocked = false; clearInterval(asking); changed(); }, ALLOWED_MS);
   return {
-    group, store, people, visitors, outside: out,
-    /** What it's called. Its owners may change that. */
-    get name() { return name; },
+    name, group, store, people, visitors, outside: out,
     /** For phones on this network. It's good for as long as the hub has its key, wherever it is. */
     get code() { return codeFor(ours(), me.pwd); },
     /** That as a link, to the app on the web, or if phones can't get there from here, to the one that the hub hands out. */
