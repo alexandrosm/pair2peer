@@ -1,0 +1,18 @@
+name: Probe
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - run: |
+          set -x
+          ls -l /dev/kvm; echo "$ANDROID_HOME"; ls "$ANDROID_HOME" "$ANDROID_HOME"/*/ | head -60
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm; ls -l /dev/kvm
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$SDK" --list 2>/dev/null | grep -E "system-images;android-(3[4-9]|4[0-9])" | grep x86_64 | awk '{print $1, $3, $5}' | head -60
+          nproc; free -g; df -h / | tail -1
+          true
