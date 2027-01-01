@@ -25,7 +25,7 @@ test('package: all that the types promise is there, and nothing else is without 
   assert.deepEqual(Object.getOwnPropertyNames(main.Pair2Peer.prototype).filter(member => !['constructor', ...INSIDE, ...promised].includes(member)), []);
   assert.deepEqual(listed('Door').filter(member => !has(AtDoor, member) && !['key', 'device', 'hub'].includes(member)), []);
   // A device gets the rest from its group and from what it says itself.
-  assert.deepEqual(listed('Device').filter(member => !has(Device, member)).sort(), ['about', 'check', 'guest', 'hub', 'id', 'name', 'pc', 'version', 'via']);
+  assert.deepEqual(listed('Device').filter(member => !has(Device, member)).sort(), ['about', 'check', 'guest', 'hub', 'id', 'manage', 'name', 'pc', 'version', 'via']);
   assert.deepEqual([...types.matchAll(/^export (?:const|class) (\w+)/gm)].map(([, name]) => name).filter(name => name !== 'Device').sort(), Object.keys(main).sort());
 });
 
@@ -64,7 +64,7 @@ test('package: without WebRTC it says that it\'s no use here, and leaves it at t
 test('words: for every state, everything that can happen and every reason, by the name of the app', () => {
   const say = wordsFor({ app: 'Chess' }), kinds = name => [...new RegExp(`${name}[^;]*?'([^;]+);`).exec(types)[0].matchAll(/'([\w-]+)'/g)].map(([, kind]) => kind);
   const states = kinds('export type State ='), news = kinds('kind: (?=\'here)'), troubles = kinds('readonly kind:');
-  assert.deepEqual([states.length, news.length, troubles.length], [12, 13, 10]);
+  assert.deepEqual([states.length, news.length, troubles.length], [12, 14, 10]);
 
   const p = { doors: [], devices: [], connected: false, max: 8, single: false, phase: 'offering' };
   for (const state of states) if (state !== 'off') assert.match(say.state({ ...p, state }).text, /^[A-Z].{8,}/, state);
@@ -74,7 +74,7 @@ test('words: for every state, everything that can happen and every reason, by th
   for (const kind of news) {
     const { text, tone } = say.news({ kind, minutes: 200, name: 'Pixel 9', app: 'Notes', error: new Error('oops'), result: 'invalid' });
     assert.match(text, /^[A-Z].{8,}/, kind);
-    assert.ok(['info', 'turn', 'warn', 'error'].includes(tone));
+    assert.ok(['info', 'turn', 'warn', 'error', 'ok'].includes(tone));
   }
   assert.equal(say.news({ kind: 'old', minutes: 200, sure: true }).text, 'That code is more than 3 hours old, so nobody answers there. Ask them for a new one.');
   // The code of a hub's own Wi-Fi: what it's for when we show it, and whose job it is when we read it.

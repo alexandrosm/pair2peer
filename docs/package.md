@@ -139,7 +139,8 @@ p.on('door', door => {                                              // somebody 
 - **A code isn't always a link.** With a hub that has a Wi-Fi of its own it's what gets a phone into that, and then `code.wifi` has the name. `drawCode(canvas, code)` and `say.state(p)` take care of it. Your page comes up there by itself, if the
   hub hands it out.
 - **Hubs** in the network are in `p.nearby`: `p.join(hub)`. A [hub](../hub/README.md) is a computer that's always there, and can hand out your page where there's no internet. One that the device has been in before is in the list
-  as `found: 'away'` when it isn't in this network, and can be joined from there.
+  as `found: 'away'` when it isn't in this network, and can be joined from there. If this device owns one, because it was the first to get in or another owner wants it so, the hub's `device.manage` has all that an owner can do: `setPolicy('party')`,
+  `throwOut(id)` and more, and `people`, which are those that have been in. Otherwise it's null.
 - **Somebody who isn't here**: `p.invite()` returns a link. It lets in one device, from anywhere, for a week.
 - **Only a relay in between.** If two devices can't reach each other directly, they meet through a relay on the internet, find out why, and go on looking for a direct way. Your app doesn't get such a
   device until there is one, or until somebody on both has said to use it all the same: it's in `p.pending`, `say.way(device)` says what's in the way, and `device.useRelay()` is the yes. With

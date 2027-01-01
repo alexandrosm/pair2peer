@@ -881,6 +881,7 @@ JSON object with a string `type`, or bytes. These are about the connection itsel
 | | `relay` | does it have a relay in its settings? Then nobody needs to offer it one |
 | | `asks: true` | it uses a relay for the app only if someone on both wants that (1.5); missing before 4.9 |
 | | `door: true` | it can show a number at the door (5.2); missing before 4.11 |
+| | `owns: true` | it knows what a hub says to its owners, and about those that it has thrown out (5.9); missing before 4.18 |
 | | `as: "guest"` | you're only a guest here |
 | | `rolls: true` | a Chrome that can't choose its connections' names any more (1.3, *Rolling names*) |
 | | `kind: "browser"` or `"hub"`, `can`, `code` | what it can do; a hub's code |
@@ -888,9 +889,10 @@ JSON object with a string `type`, or bytes. These are about the connection itsel
 | `bye` | `closing`, `only` | goodbye; `closing: true` if only the page is closing, `only: true` if it's for you alone: then neither calls the other when a third one mentions it |
 | `meet`, `knock-proof` | | about how they connected (1.4, 1.3) |
 | `door` | `promise`, `mine`, `value`, `in`, … | somebody has to make sure who this is, before anything else (5.2) |
+| | `owner`, `out` | between a hub and those that own it (5.9) |
 | `members`, `signal` | `members: [{ fp, name, hub, code, far }]`, … | how a group forms (`src/group/group.js`) |
 | `moved` | | the last message over this connection; the rest comes over a direct one (1.5) |
-| `way` | `relay`, `ask`, `saw`, `use`, `back`, `place`, `serves`, `shows`, `wifi` | about a connection through a relay (1.5): is there one; look for a direct way now; what this device saw when there was none; someone here wants to use the relay; a code to come back with. And where it can be called from now on (1.4), since 4.13. From a hub: where codes should lead from now on (1.9), since 4.14, which code to show (1.10), since 4.15, and the code of its own Wi-Fi, if there is one (1.11), since 4.16 |
+| `way` | `relay`, `ask`, `saw`, `use`, `back`, `place`, `serves`, `shows`, `wifi`, `name` | about a connection through a relay (1.5): is there one; look for a direct way now; what this device saw when there was none; someone here wants to use the relay; a code to come back with. And where it can be called from now on (1.4), since 4.13. From a hub: where codes should lead from now on (1.9), since 4.14, which code to show (1.10), since 4.15, the code of its own Wi-Fi, if there is one (1.11), since 4.16, and what it's called from now on, since 4.18 |
 | `app` | `data` | something from the app |
 
 Everything else belongs to the app, and arrives there as it was sent: bytes, and objects that have a `type` of their own, as long as it isn't one of these. Whatever else an app sends goes inside an `app` message. That list
@@ -1123,6 +1125,21 @@ the others ([`src/call/call.js`](../src/call/call.js)).
 - **Moving.** When there is a direct way to a device at last (1.5), its sound and picture get a new connection, and the old one goes
   on until that one is there. The picture stands still for about a tenth of a second.
 - **Coming back.** Whoever is connected again hears of the call again.
+
+### 5.9 A hub and its owners
+
+Since 4.18 ([`src/access/owner.js`](../src/access/owner.js), [`hub/people.mjs`](../hub/people.mjs)). The first one that has got into a hub with its code owns it, and can make others owners, too. So that takes no second code. All of this goes
+inside `door` messages, since it's about who gets in.
+
+| | `door` | |
+|---|---|---|
+| hub → owner | `owner: { name, policy, about, policies, people }` | whenever something about that has changed, by whomever. `policy` is the name of one in `policies`, or null if it's one of somebody's own, and `about` says it in words. `people`: those that have been here last, up to 200, as `{ id, name, since, seen, by, own, here, out }` |
+| hub → a device that was one | `owner: null` | it isn't any more |
+| owner → hub | `owner: { policy }`, `{ name }`, `{ out: id }`, `{ back: id }`, `{ own: id, yes }` | what it wants: another policy; another name; throw this one out, or take that back; make this one an owner, or not any more |
+| hub → members | `who`, `out: true` | it has thrown this one out. Whoever has it only from the hub, drops it as well |
+
+The hub does what it's told only if the one that says so is an owner at that moment. What comes of it goes to all owners, and that's the answer. Somebody always owns it: the last one can't stop being one, and if there's none any more, it's
+the one that has been in the longest. Devices that don't say `owns` in their `hello` hear nothing of any of this.
 
 ## 6. Security properties
 

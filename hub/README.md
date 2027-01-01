@@ -16,7 +16,8 @@ The code stays the same for as long as the hub has its folder (`~/.pair2peer-hub
 **It's one code, wherever the phone is.** A visitor who isn't in your Wi-Fi points the camera at the same one and gets here over the internet, straight from phone to hub. See [from elsewhere](#from-elsewhere).
 And where there's no Wi-Fi at all, the hub [makes one](#its-own-wi-fi), and that one's code is all there is.
 
-**To keep it on**, add `install`: then it [starts with the computer](#it-stays). And a phone that is in can print its code, for a wall or for the hub itself: tap the hub, and *Print its code*.
+**To keep it on**, add `install`: then it [starts with the computer](#it-stays). And a phone that is in can print its code, for a wall or for the hub itself: tap the hub, and *Print its code*. Everything else is
+done from a phone as well: the first one that gets in [owns the hub](#its-owners).
 
 Phones need nothing but the app. Any other app that uses [the package](../docs/package.md) can use the hub as well, and there each device meets only those with the same app.
 
@@ -34,7 +35,7 @@ Then the hub starts with the computer, and again if it should ever end. That's f
 - On a **Mac** it starts as soon as you sign in, and takes no administrator. The first time, the Mac asks whether “node” may find devices on local networks. Choose *Allow*: without that no phone gets an answer.
 - On **Windows** it also starts as soon as you sign in, without an administrator. (If it should end, Windows starts it again only then, too.)
 
-For a newer version, do the same again with its number at the end: `npx https://alexandrosm.github.io/pair2peer/hub.tgz?4.17.0 install`. It remembers the options.
+For a newer version, do the same again with its number at the end: `npx https://alexandrosm.github.io/pair2peer/hub.tgz?4.18.0 install`. It remembers the options.
 
 ## Who gets in
 
@@ -49,14 +50,25 @@ hub is running already, that one changes.
 | `careful` | shows a number | shows a number | shows a number | the first one that has the code is in, so that there's somebody to type |
 | `closed` | no | no | doesn't find it | only those that have been in before |
 
-`people` says who has been in, and with `throw-out "Pixel 8"` that one doesn't get in any more, whatever code it has.
-
 Something else? Put your own answers into `policy.json` in the hub's folder, such as `{ "policy": { "code": "guest", "away": "no", "found": "no", "apart": true } }`. They are `member`, `guest`,
 `ask` and `no`. If they make no sense, nobody new gets in.
 
 Members are remembered, and get in again without anything. They can let others in. Guests can't, get no code to pass on, and are forgotten when they
 leave, with what they have drawn alone with the hub. Whoever was told no is told so for ten more minutes. After three of those, strangers don't find the
 hub for a while.
+
+## Its owners
+
+The first phone that gets in owns the hub, since that's the one of whoever has set it up. There's no second code for that. It's best to scan the code yourself before it goes up on a wall, and if that phone prints it, it has been.
+
+In the app, an owner taps the hub and finds there
+
+- **Who gets in**: the policies from above.
+- **People**: who has been in, and who is here. There an owner throws somebody out, who is then gone at once, also from the phones that had it from the hub, or takes that back, or makes somebody else an owner.
+- **What it's called**.
+
+Nobody else sees any of it. The same on the hub's computer: `policy`, `people`, `throw-out "Pixel 8"`, `take-back "Pixel 8"`, and `owner "Pixel 8"`, which helps if the owner's phone is gone. A hub from before 4.18 belongs to whoever has been in the
+longest. (At an `exhibit` everyone is a guest, and nobody owns it. Get in before you choose that, or use the computer.)
 
 ## From elsewhere
 

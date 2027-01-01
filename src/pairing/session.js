@@ -1325,7 +1325,7 @@ export class PairingSession extends EventTarget {
     connection.failed = true;   // ICE and the connection both report it
     if (!isReply && this.#visited) return;     // they are coming the other way. If they don't, there is a new offer anyway
     if (isReply && connection.code && performance.now() - connection.since < REPLY_FOR_MS) {
-      console.log('Reply not used yet, making it anew');
+      console.log(`Reply not used yet, making it anew (${reason})`);
       this.#enqueue(async () => {
         if (connection !== this.#reply || this.#link || this.#closed) return;
         const { result, error } = await this.#onOffer(connection.info, connection.to, connection.since);

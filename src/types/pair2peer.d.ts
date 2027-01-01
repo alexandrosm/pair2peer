@@ -131,7 +131,7 @@ export interface Trouble {
 
 /** Something that whoever holds this device should hear about. words.js has the words for it. */
 export interface News {
-  kind: 'here' | 'gone' | 'old' | 'slow' | 'retry' | 'failed' | 'invalid' | 'unsupported' | 'stale' | 'error' | 'unused' | 'refused' | 'other-app';
+  kind: 'here' | 'gone' | 'old' | 'slow' | 'retry' | 'failed' | 'invalid' | 'unsupported' | 'stale' | 'error' | 'unused' | 'refused' | 'other-app' | 'owner';
   [more: string]: any;
 }
 
@@ -152,6 +152,47 @@ export interface Left {
   again: boolean;
 }
 
+/** Somebody who has been in at a hub. */
+export interface Person {
+  /** The same as `Device.id`. */
+  readonly id: string;
+  readonly name: string;
+  readonly since: Date | null;
+  /** When it has come the last time. */
+  readonly seen: Date | null;
+  /** Who has let it in, by typing in its number. Null: it had the code. */
+  readonly by: string | null;
+  /** Is it an owner? */
+  readonly own: boolean;
+  /** Is it there now? */
+  readonly here: boolean;
+  /** Has it been thrown out? Then it doesn't get in any more, whatever code it has. */
+  readonly out: boolean;
+  /** Is it this device? */
+  readonly us: boolean;
+}
+
+/** What an owner can do with a hub. The first one that gets in owns it, and can make others owners, too. There's a new one of these whenever something has changed. */
+export interface Manage {
+  /** Who gets in, as the name of a policy. Null: it's one of somebody's own. */
+  readonly policy: string | null;
+  /** That in words. */
+  readonly about: string;
+  /** All that the hub has. */
+  readonly policies: readonly { readonly name: string; readonly about: string }[];
+  /** Those that have been there last. */
+  readonly people: readonly Person[];
+  setPolicy(name: string): void;
+  /** Phones that look for a hub see its name. Its code stays the same. */
+  rename(name: string): void;
+  /** It's gone at once, and doesn't get in again. */
+  throwOut(id: string): void;
+  /** It gets in again, like anybody else. */
+  takeBack(id: string): void;
+  /** Make it an owner as well, or not any more. */
+  share(id: string, yes?: boolean): void;
+}
+
 export interface DeviceEvents { message: any; change: null; left: Left }
 
 export class Device extends EventTarget {
@@ -165,6 +206,8 @@ export class Device extends EventTarget {
   readonly about: Record<string, any>;
   /** Is it a hub, that is a computer that is always there? */
   readonly hub: boolean;
+  /** If it's a hub that we own. Otherwise null. */
+  readonly manage: Manage | null;
   /** Are we only a guest there? */
   readonly guest: boolean;
   /** What the policy here has made of it. Null: that's still open. */

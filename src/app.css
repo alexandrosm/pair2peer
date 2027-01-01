@@ -707,6 +707,11 @@ body[data-exposed] .notices { top: max(102px, calc(env(safe-area-inset-top) + 94
 .peers { list-style: none; padding: 0; margin: 8px 0 0; font-size: .85rem; }
 .peers li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
 
+.person { display: grid; gap: 8px; align-content: start; }
+.person > p { margin: 0; text-wrap: pretty; }
+.person > .fine { margin-bottom: 14px; }
+.person > .wide { margin-top: 10px; }
+
 /* On paper there's only the label of a hub, if somebody wants that (src/apps/label.js). */
 #label { display: none; }
 @media print {

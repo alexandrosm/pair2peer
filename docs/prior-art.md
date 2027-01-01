@@ -460,11 +460,12 @@ before building anything commercial on this approach; this note is not legal adv
 - **Printed codes as credentials** (Matter's setup code, the Wi-Fi password on a router's label): a
   headless device's sticker carries a long secret, so reading it is the approval; the phone proves
   it with an HMAC over both DTLS fingerprints, and the device's policy decides what that grants. In
-  pair2peer this is the printed model, kept separate from the verified one so a sticker can never
-  make anyone an owner ([design](design.md#two-security-models)).
+  pair2peer this is the printed model. Only the first one that gets in becomes an owner by it, which is
+  whoever sets the device up ([design](design.md#two-security-models)).
 - **Two signers and recovery secrets** (Tailnet Lock): the hub and one more device can approve and
-  sign new devices, and a recovery secret is printed once at setup (the owner card), so neither a
-  dead hub nor lost owner phones strand the household.
+  sign new devices, and a recovery secret is printed once at setup, so neither a
+  dead hub nor lost owner phones strand the household. (We have no such card: a second code is one too many. Whoever
+  can type something on the hub's computer says who owns it.)
 - **Check codes from the live session** (KDE Connect bug 501352): compute the check code from the
   fingerprints of the connection being verified, never from a stored one, so a changed key always
   shows a new code.
