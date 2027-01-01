@@ -66,10 +66,70 @@ jobs:
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq miniupnpd nftables > /dev/null
           sudo env "PATH=$PATH" CHROME_PATH=/usr/bin/google-chrome node hub/test/elsewhere.mjs
 
-      - name: The hub's own Wi-Fi, with radios that Linux pretends
+  # The hub's own Wi-Fi, with radios that Linux pretends.
+  wifi:
+    name: Hub's Wi-Fi
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            hub/package-lock.json
+
+      - run: npm ci && npm ci --prefix hub && node scripts/build.mjs
+
+      - name: Phones join it
         run: |
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq network-manager wpasupplicant iw dnsmasq-base udhcpc > /dev/null
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq network-manager wpasupplicant iw dnsmasq-base nftables udhcpc > /dev/null
           sudo env "PATH=$PATH" CHROME_PATH=/usr/bin/google-chrome RADIO=1 node hub/test/wifi.mjs
+
+  # One command, and the hub starts with the computer. On these it may, since they are thrown away afterwards. With Node 20, which Raspberry Pi OS has. On a Mac this one has to come first: it
+  # presses the button when macOS asks whether the hub may talk to others in the network.
+  stays:
+    name: Hub on
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - run: npm ci && npm ci --prefix hub && node scripts/build.mjs
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+
+      - name: Installed, killed, and taken away
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) export CHROME_PATH='C:\Program Files\Google\Chrome\Application\chrome.exe' ;;
+            macOS) export CHROME_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' ;;
+            Linux) export CHROME_PATH=/usr/bin/google-chrome ;;
+          esac
+          node hub/test/stays.mjs yes
+          for t in join policies offline; do node hub/test/$t.mjs; done
+
+      - name: The same with a Wi-Fi of its own
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq network-manager wpasupplicant iw dnsmasq-base nftables > /dev/null
+          CHROME_PATH=/usr/bin/google-chrome RADIO=1 node hub/test/stays.mjs yes
 
   # Whole phones, with Google's own Android, in the hub's Wi-Fi. Now and then one of them doesn't start, so nothing waits for this.
   android:
@@ -108,7 +168,7 @@ jobs:
 
   build:
     name: Build
-    needs: [test, hub]
+    needs: [test, hub, wifi]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:

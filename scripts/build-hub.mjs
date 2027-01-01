@@ -19,7 +19,7 @@ const APP = name => !/^(sw\.js|lib|example|hub\.tgz)$|\.map$/.test(name);
 export async function bundleHub(entry = 'hub/cli.mjs') {
   const { dependencies } = JSON.parse(await fs.readFile(path.join(root, 'hub/package.json'), 'utf8')), info = buildInfo();
   const { outputFiles, metafile } = await build({
-    absWorkingDir: root, entryPoints: [entry], outfile: PROGRAM, bundle: true, write: false, metafile: true, platform: 'node', target: 'node22', format: 'esm', external: Object.keys(dependencies),
+    absWorkingDir: root, entryPoints: [entry], outfile: PROGRAM, bundle: true, write: false, metafile: true, platform: 'node', target: 'node20', format: 'esm', external: Object.keys(dependencies),
     define: { __P2P_VERSION__: JSON.stringify(info.version), __P2P_COMMIT__: JSON.stringify(info.commit), __P2P_BUILD_DATE__: JSON.stringify(info.buildDate) }, logLevel: 'warning',
   });
   const needs = Object.values(metafile.outputs).flatMap(o => o.imports).filter(i => i.external && !i.path.startsWith('node:')).map(i => i.path);

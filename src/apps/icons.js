@@ -37,6 +37,7 @@ const LINES = {
   four: '<circle cx="7.5" cy="7.5" r="3.4" fill="currentColor"/><circle cx="16.5" cy="7.5" r="3.4"/><circle cx="7.5" cy="16.5" r="3.4"/><circle cx="16.5" cy="16.5" r="3.4" fill="currentColor"/>',
   ships: '<path d="M4 15.5h16l-2.2 4.2H6.2zM12 15.5v-11l5.5 7.5H12M9 7v5H6.5z"/>',
   hockey: '<rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M5 12h14"/><circle cx="12" cy="17" r="1.8"/><circle cx="9.5" cy="7" r=".9" fill="currentColor"/>',
+  print: '<path d="M7 8V3.5h10V8M7 16.5H5a1.5 1.5 0 0 1-1.5-1.5V9.5A1.5 1.5 0 0 1 5 8h14a1.5 1.5 0 0 1 1.5 1.5V15a1.5 1.5 0 0 1-1.5 1.5h-2"/><rect x="7" y="13" width="10" height="7.5" rx="1"/>',
   picked: '<circle cx="12" cy="12" r="9" fill="currentColor"/><path d="m8 12.3 2.8 2.7L16 9.5" stroke="#fff"/>',
   unpicked: '<circle cx="12" cy="12" r="9"/>',
   turn: '<path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/><circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3M6 2l3 3-3 3"/>',
