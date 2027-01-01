@@ -13,11 +13,11 @@ import { linkToCode } from '../../src/codec/link.js';
 if (process.argv[2] !== 'yes') { console.log('This installs a hub on this computer, and takes it away again. If you want that: node hub/test/stays.mjs yes'); process.exit(); }
 const { platform } = process, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'stays-')), state = path.join(tmp, 'the hub'), tgz = new URL('../../dist/hub.tgz', import.meta.url), radio = !!process.env.RADIO;
 // As somebody would type it.
-const npx = (...args) => execFileSync(platform === 'win32' ? 'npx.cmd' : 'npx', ['--yes', platform === 'win32' ? `file:${tgz.pathname.slice(1)}` : tgz.pathname, ...args, '--state', platform === 'win32' ? `"${state}"` : state], { cwd: tmp, encoding: 'utf8', shell: platform === 'win32', stdio: ['ignore', 'pipe', 'inherit'] });
+const npx = (...args) => execFileSync(platform === 'win32' ? 'npx.cmd' : 'npx', ['--yes', `file:${platform === 'win32' ? tgz.pathname.slice(1) : tgz.pathname}`, ...args, '--state', platform === 'win32' ? `"${state}"` : state], { cwd: tmp, encoding: 'utf8', shell: platform === 'win32', stdio: ['ignore', 'pipe', 'inherit'] });
 const sh = c => { try { return execSync(c, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (err) { return `${err.stdout}${err.stderr}`.trim(); } };
 const until = async (what, fn, ms = 20000) => { for (const end = Date.now() + ms; ;) { const it = await fn(); if (it) return it; if (Date.now() > end) throw new Error(`no ${what} within ${ms / 1000} s`); await sleep(200); } };
 const say = (text, t) => console.log(`ok   ${text}${t ? ` (${Date.now() - t} ms)` : ''}`);
-const pid = () => (platform === 'win32' ? sh('powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \\"Name=\'node.exe\'\\" | Where-Object { $_.CommandLine -like \'*--stays*\' }).ProcessId"') : sh('pgrep -f "pair2peer-hub.mjs --state"').split('\n')[0]);
+const pid = () => (platform === 'win32' ? sh('powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \\"Name=\'node.exe\'\\" | Where-Object { $_.CommandLine -like \'*--stays*\' }).ProcessId"') : sh('pgrep -f "[p]air2peer-hub.mjs --state"').split('\n')[0]);
 
 let t = Date.now(), failed = null;
 const web = await startServer(), browser = await launchBrowser();

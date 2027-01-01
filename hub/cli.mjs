@@ -18,6 +18,14 @@ import { qrText } from './print.mjs';
 import { SOCKET, STAYS, stay } from './stay.mjs';
 import { PORTS, isName, pickRadio, wifiOf } from './wifi.mjs';
 
+// Node 20, which is what Debian 13 and Raspberry Pi OS have, knows WebSockets only if it's told to, and the letters from elsewhere need them (outside.mjs). So start once more like that.
+if (typeof WebSocket === 'undefined' && !process.execArgv.includes('--experimental-websocket')) {
+  const again = spawn(process.execPath, ['--experimental-websocket', '--no-warnings', ...process.execArgv, ...process.argv.slice(1)], { stdio: 'inherit' });
+  for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => again.kill(signal));
+  process.on('SIGINT', () => {});                // (Ctrl+C reaches both)
+  await new Promise(resolve => again.once('exit', code => resolve(process.exit(code ?? 1))));
+}
+
 const PROGRAM = `${APP}hub.tgz`;
 const VERSION = typeof __P2P_VERSION__ === 'undefined' ? null : __P2P_VERSION__;
 // How it was started, for when we say what else there is to type.
@@ -133,8 +141,10 @@ const commands = {
 
   async install() {
     if (!VERSION) stop('Only the packed hub can be installed: npm run build, and then npx ./dist/hub.tgz install');
-    const able = stay.able(), { todo: _, state: __, help, stays: ___, ...options } = typed, again = stay.isThere();
+    const able = stay.able(), { todo: _, state: __, help, stays: ___, ...added } = typed, again = stay.isThere();
     if (able !== true) stop(able);
+    // Somebody who only wants the newer version of it needn't know any more what it has been installed with.
+    const options = Object.keys(added).length || !again ? added : kept('options.json') ?? {};
     if (options.app) options.app = path.resolve(options.app);
     if (options.wifi !== undefined) await checkWifi(options.wifi);
     if (!again && !await isFree(Number(options.port ?? 4434))) stop('A hub is running on this computer already. End that one first, with Ctrl+C where it runs.');
@@ -191,7 +201,7 @@ const commands = {
       if (!hub) return;
       if (!given.app && hub.newest !== said && isNewer(hub.newest, VERSION)) {       // (npx goes on using what it has fetched once from an address)
         said = hub.newest;
-        console.log(`\nThere's a newer version, ${said}. To get it, stop this one (Ctrl+C) and type\n  ${byNpx ? `npx ${PROGRAM}?${said}` : `npm install -g ${PROGRAM}`}`);
+        console.log(`\nThere's a newer version, ${said}. To get it, ${stays ? '' : 'stop this one (Ctrl+C) and '}type\n  ${stays ? `npx ${PROGRAM}?${said} install` : byNpx ? `npx ${PROGRAM}?${said}` : `npm install -g ${PROGRAM}`}`);
       }
       if (hub.label === shown) return;
       const first = shown === null, all = { name, label: shown = hub.label, wifi: wifi && { name: wifi.name, address: wifi.address, password: wifi.password }, hands: hub.hands && !given.offline && !given.app };

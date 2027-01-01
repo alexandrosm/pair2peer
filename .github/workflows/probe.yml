@@ -10,18 +10,23 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [20, 22]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - shell: bash
         run: |
-          set +e
-          npm ci > /dev/null 2>&1; npm ci --prefix hub > /dev/null 2>&1
-          node scripts/build.mjs | tail -1
+          npm ci > /dev/null 2>&1; npm ci --prefix hub > /dev/null 2>&1; node scripts/build.mjs | tail -1
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ matrix.node }}' }
+      - shell: bash
+        run: |
+          set +e; node -v
           [ "$RUNNER_OS" = Windows ] && export CHROME_PATH="C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
           [ "$RUNNER_OS" = macOS ] && export CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
           [ "$RUNNER_OS" = Linux ] && export CHROME_PATH=/usr/bin/google-chrome && sudo apt-get update -qq && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq network-manager wpasupplicant iw dnsmasq-base nftables > /dev/null 2>&1
           node hub/test/stays.mjs yes; A=$?
-          [ "$RUNNER_OS" = Linux ] && (RADIO=1 node hub/test/stays.mjs yes; A=$((A+$?)))
+          [ "$RUNNER_OS" = Linux ] && { RADIO=1 node hub/test/stays.mjs yes; A=$((A+$?)); }
+          node hub/test/join.mjs 2>&1 | grep "^ok\|median\|rror" | head -12
           exit $A

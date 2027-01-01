@@ -7,7 +7,7 @@ left.
 npx https://alexandrosm.github.io/pair2peer/hub.tgz
 ```
 
-That's all, on any computer with [Node](https://nodejs.org) 22 or newer: Windows, a Mac, Linux, a Raspberry Pi with a 64-bit system. It shows a code. Point a phone's camera at it, and the phone
+That's all, on any computer with [Node](https://nodejs.org) 20 or newer: Windows, a Mac, Linux, a Raspberry Pi with a 64-bit system (there `sudo apt install npm` gets it). It shows a code. Point a phone's camera at it, and the phone
 is in. Add `--name "Kitchen"` to give the hub a name.
 
 The code stays the same for as long as the hub has its folder (`~/.pair2peer-hub`), also if the router gives the computer another address. So it can be printed. Or open
@@ -16,7 +16,24 @@ The code stays the same for as long as the hub has its folder (`~/.pair2peer-hub
 **It's one code, wherever the phone is.** A visitor who isn't in your Wi-Fi points the camera at the same one and gets here over the internet, straight from phone to hub. See [from elsewhere](#from-elsewhere).
 And where there's no Wi-Fi at all, the hub [makes one](#its-own-wi-fi), and that one's code is all there is.
 
+**To keep it on**, add `install`: then it [starts with the computer](#it-stays). And a phone that is in can print its code, for a wall or for the hub itself: tap the hub, and *Print its code*.
+
 Phones need nothing but the app. Any other app that uses [the package](../docs/package.md) can use the hub as well, and there each device meets only those with the same app.
+
+## It stays
+
+```sh
+npx https://alexandrosm.github.io/pair2peer/hub.tgz install
+```
+
+Then the hub starts with the computer, and again if it should ever end. That's for a computer without a screen and a keyboard, too: set it up once, print the code, and put it where you want it. Options go with it, such as `install --wifi "Kitchen"`.
+`code` shows the code again, and `uninstall` takes all of it away, except for the hub's folder, since printed codes depend on that.
+
+- On **Linux** it's a service of systemd (`pair2peer-hub`), which starts before anybody signs in. Setting that up takes an administrator, once. The hub then runs as you, may write to nothing but its own folder, and has the small part that makes a Wi-Fi
+  started as root only when it needs it. `journalctl -u pair2peer-hub` shows what it says.
+- On a **Mac** and on **Windows** it starts as soon as you sign in. It takes no administrator. (Windows starts it again only then, too.)
+
+For a newer version, do the same again with its number at the end: `npx https://alexandrosm.github.io/pair2peer/hub.tgz?4.17.0 install`. It remembers the options.
 
 ## Who gets in
 
@@ -117,7 +134,7 @@ The hub hands out the files in that folder instead of the demo, and its code lea
 
 | | |
 |---|---|
-| `cli.mjs` | what one can type |
+| `cli.mjs`, `stay.mjs` | what one can type, and how it starts with the computer |
 | `hub.mjs` | who gets in, what the members have there, and where the code leads |
 | `front.mjs` | how phones connect: one UDP port for any number of them ([protocol 1.3](../docs/protocol.md#13-one-scan-between-strangers)). It knows nothing of policies |
 | `nameplate.mjs` | how phones find it: UDP port 4435 and mDNS ([protocol 1.8](../docs/protocol.md#18-the-nameplate-finding-a-hub-without-a-code)) |
@@ -145,6 +162,7 @@ The hub's folder holds its key and its code. Printed codes depend on it, so keep
 - `test/elsewhere.mjs`: a hub at home, and a phone with mobile data. Each is in a network of its own, and the router at home is a real one (miniupnpd). That takes root, and without it nothing happens.
 - `test/wifi.mjs`: the hub's own Wi-Fi, and phones that join it, close the page, and come back. Likewise with root. Here there are cables instead of a radio, and a script instead of NetworkManager. On GitHub both are real, with radios that
   Linux pretends (`RADIO=1`).
+- `test/stays.mjs`: one command installs it, it comes back after being killed, and another command takes it away. On Linux, a Mac and Windows, on computers of GitHub's that are thrown away afterwards.
 - `test/android.mjs`: whole phones in that Wi-Fi, with Google's own Android 16 and 17 in the emulator, and mobile data on. Android brings up the app, somebody closes it, and gets back to it.
 
 `npm run test:browsers` in the project has all three join with one scan. With hub and phone on networks of their own, joined by a switch (December 2026, 6 tries each):
