@@ -18,7 +18,7 @@ const wordsFor = ({ name, about }) => (Object.hasOwn(POLICIES, name) ? POLICIES[
 const day = at => at?.toLocaleDateString([], { day: 'numeric', month: 'long', ...(at.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) }) ?? 'some day';
 const isToday = at => at?.toDateString() === new Date().toDateString();
 const when = at => (isToday(at) ? `today at ${at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : `on ${day(at)}`);
-const aboutOf = one => (one.out ? 'Thrown out' : [one.here ? 'Here now' : `Last here ${when(one.seen)}`, one.own && 'owner'].filter(Boolean).join(', '));
+const aboutOf = one => (one.out ? 'Thrown out' : [one.here ? 'Here now' : `Last here ${when(one.seen)}`, one.own && 'owner', one.guest && 'guest'].filter(Boolean).join(', '));
 
 /** `screens`: see screens.js. Returns { rows(hub), draw() }: the rows for its room, and something about it may be different now. */
 export function mountOwner(screens) {
@@ -65,11 +65,11 @@ export function mountOwner(screens) {
       draw({ people, throwOut, takeBack, share: setOwner }) {
         const one = people.find(p => p.id === id);
         if (!one) return false;
-        about.textContent = one.out ? 'It has been thrown out.' : `${aboutOf(one)}. It has been in since ${day(one.since)}${one.by ? `, when ${one.by} let it in` : ''}.`;
+        about.textContent = one.out ? 'It has been thrown out.' : one.guest ? 'Here now, as a guest.' : `${aboutOf(one)}. It has been in since ${day(one.since)}${one.by ? `, when ${one.by} let it in` : ''}.`;
         share.textContent = one.own ? 'Not an owner any more' : 'Make it an owner, too';
         share.onclick = () => setOwner(id, !one.own);
         shareNote.textContent = `Then it can change who gets in at ${hub.name}, and throw others out, as this one can.`;
-        share.hidden = one.out || (one.own && people.filter(p => p.own).length === 1);
+        share.hidden = one.out || one.guest || (one.own && people.filter(p => p.own).length === 1);
         shareNote.hidden = share.hidden || one.own;
         out.textContent = one.out ? 'Let it in again' : 'Throw it out';
         out.onclick = () => (one.out ? takeBack(id) : throwOut(id));

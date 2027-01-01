@@ -1133,7 +1133,7 @@ inside `door` messages, since it's about who gets in.
 
 | | `door` | |
 |---|---|---|
-| hub → owner | `owner: { name, policy, about, policies, people }` | whenever something about that has changed, by whomever. `policy` is the name of one in `policies`, or null if it's one of somebody's own, and `about` says it in words. `people`: those that have been here last, up to 200, as `{ id, name, since, seen, by, own, here, out }` |
+| hub → owner | `owner: { name, policy, about, policies, people }` | whenever something about that has changed, by whomever. `policy` is the name of one in `policies`, or null if it's one of somebody's own, and `about` says it in words. `people`: the guests that are here, `{ id, name, guest, here }`, and those that have been here last, up to 200, `{ id, name, since, seen, by, own, here, out }` |
 | hub → a device that was one | `owner: null` | it isn't any more |
 | owner → hub | `owner: { policy }`, `{ name }`, `{ out: id }`, `{ back: id }`, `{ own: id, yes }` | what it wants: another policy; another name; throw this one out, or take that back; make this one an owner, or not any more |
 | hub → members | `who`, `out: true` | it has thrown this one out. Whoever has it only from the hub, drops it as well |

@@ -16,8 +16,8 @@ const dateOf = it => { const at = new Date(typeof it === 'string' ? it : NaN); r
 export function ownerOf(state, us, say) {
   if (!state || typeof state !== 'object') return null;
   const policies = Object.entries(state.policies ?? {}).slice(0, MOST).map(([name, about]) => Object.freeze({ name: textOf(name), about: textOf(about) }));
-  const people = (Array.isArray(state.people) ? state.people : []).slice(0, MOST).filter(one => typeof one?.id === 'string').map(({ id, name, since, seen, by, own, here, out }) => Object.freeze({
-    id, name: cleanName(name), since: dateOf(since), seen: dateOf(seen), by: by && by !== 'code' ? cleanName(by) : null, own: own === true, here: here === true, out: out === true, us: id === us,
+  const people = (Array.isArray(state.people) ? state.people : []).slice(0, MOST).filter(one => typeof one?.id === 'string').map(({ id, name, since, seen, by, own, here, guest, out }) => Object.freeze({
+    id, name: cleanName(name), since: dateOf(since), seen: dateOf(seen), by: by && by !== 'code' ? cleanName(by) : null, own: own === true, here: here === true, guest: guest === true, out: out === true, us: id === us,
   }));
   return Object.freeze({
     policy: policies.some(p => p.name === state.policy) ? state.policy : null, about: textOf(state.about), policies, people,

@@ -277,11 +277,19 @@ await check('its owner: the first one says who gets in, throws somebody out, tak
   const c = await open();
   await join(c);
   await isIn(c, 3);
-  assert.equal(hub.group.links.find(l => ![first, second].includes(l.id)).as, 'guest');
-  await close(c);
+  const third = hub.group.links.find(l => ![first, second].includes(l.id));
+  assert.equal(third.as, 'guest');
   await back(a);
 
   await tap(a, '[data-key=people]');
+  await until(a, () => /Here now, guest/.test(document.querySelector('#people')?.textContent));
+  await tap(a, `#people [data-key="${third.id}"]`);
+  await until(a, () => document.querySelector('#person-about').textContent === 'Here now, as a guest.' && !document.querySelector('#share').checkVisibility());
+  await tap(a, '#throw-out');
+  await until(c, () => !pair2peer.members.length);
+  await until(a, () => document.querySelector('#person-about').textContent === 'It has been thrown out.');
+  await close(c);
+  await back(a);
   await tap(a, `#people [data-key="${second}"]`);
   await tap(a, '#throw-out');
   await until(b, () => !pair2peer.members.length);

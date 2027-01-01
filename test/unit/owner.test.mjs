@@ -29,6 +29,8 @@ test('the first one that gets in owns the hub, and may share that, but there is 
   people.takeBack(a);
   people.takeBack(b);
   assert.deepEqual([people.known(a), people.known(b)], ['member', null], 'a stranger again, and the others stay what they are');
+  people.throwOut('d4'.repeat(32), 'Guest');
+  assert.deepEqual([people.known('d4'.repeat(32)), people.find('Guest', true).length, owners()], ['no', 1, ['A 2']], 'one that was never in the list');
 });
 
 test('a phone believes only what makes sense of what a hub says about that', () => {
@@ -40,8 +42,8 @@ test('a phone believes only what makes sense of what a hub says about that', () 
   }, us, say);
   assert.deepEqual([its.policy, its.policies], ['home', [{ name: 'home', about: 'Whoever has the code is in.' }, { name: 'later', about: '' }]]);
   assert.deepEqual(its.people, [
-    { id: us, name: 'Zoës bPixelb', since: new Date('2027-01-01T10:00:00.000Z'), seen: null, by: null, own: true, here: true, out: false, us: true },
-    { id: 'x', name: 'Y', since: null, seen: null, by: 'Zoë', own: false, here: false, out: true, us: false },
+    { id: us, name: 'Zoës bPixelb', since: new Date('2027-01-01T10:00:00.000Z'), seen: null, by: null, own: true, here: true, guest: false, out: false, us: true },
+    { id: 'x', name: 'Y', since: null, seen: null, by: 'Zoë', own: false, here: false, guest: false, out: true, us: false },
   ]);
   its.setPolicy('party'); its.rename(' Küche '); its.throwOut('x'); its.takeBack('x'); its.share('x'); its.share('x', false);
   assert.deepEqual(said, [{ policy: 'party' }, { name: 'Küche' }, { out: 'x' }, { back: 'x' }, { own: 'x', yes: true }, { own: 'x', yes: false }]);

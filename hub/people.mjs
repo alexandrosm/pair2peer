@@ -71,8 +71,11 @@ export class People {
   /** Those that go by this name, or whose fingerprint starts like this. `out`: among those that have been thrown out. */
   find(which, out = false) { return this.list.filter(p => !!p.out === out && (p.name?.toLowerCase() === which.toLowerCase() || (which.length >= 4 && p.id.startsWith(which.toLowerCase())))); }
 
-  /** This one doesn't get in any more. */
-  throwOut(id) { write(this.#file, this.list.map(p => (p.id === id ? { ...p, own: undefined, out: true } : p))); }
+  /** This one doesn't get in any more. `name`: what it's called, if it's only a guest and so isn't in the list yet. */
+  throwOut(id, name = 'Device') {
+    const list = this.list, now = new Date().toISOString();
+    write(this.#file, list.some(p => p.id === id) ? list.map(p => (p.id === id ? { ...p, own: undefined, out: true } : p)) : [{ since: now, id, name, by: null, seen: now, out: true }, ...list]);
+  }
   /** That was a mistake. Now it gets in like anybody else. */
   takeBack(id) { write(this.#file, this.list.filter(p => p.id !== id || !p.out)); }
 }

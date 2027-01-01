@@ -195,7 +195,10 @@ export async function startHub({ address = null, port = 4434, state = './state',
   // What they see, and nobody else.
   const stateFor = owners => ({
     name, policy: Object.hasOwn(POLICIES, String(people.policy)) ? people.policy : null, about: policyOf(people.policy).about, policies: Object.fromEntries(Object.entries(POLICIES).map(([which, { about }]) => [which, about])),
-    people: people.list.slice(0, MOST_TOLD).map(({ id, name: called, since, seen, by, out: isOut }) => ({ id, name: called, since, seen, by, ...(isOut ? { out: true } : { own: owners.has(id), here: group.links.some(l => l.id === id) }) })),
+    people: [
+      ...group.links.filter(l => l.as === 'guest').map(l => ({ id: l.id, name: l.name, guest: true, here: true })),
+      ...people.list.slice(0, MOST_TOLD).map(({ id, name: called, since, seen, by, out: isOut }) => ({ id, name: called, since, seen, by, ...(isOut ? { out: true } : { own: owners.has(id), here: group.links.some(l => l.id === id) }) })),
+    ],
   });
   /** Tells them what is new about it. `link.owner`: what it has heard last. */
   function tellOwners() {
@@ -220,7 +223,8 @@ export async function startHub({ address = null, port = 4434, state = './state',
       group.send({ type: 'way', name });
       changed();
     }
-    if (typeof whom === 'string' && whom !== link.id) people.throwOut(whom);
+    const guest = group.links.find(l => l.id === whom && l.as === 'guest');
+    if (guest || (whom !== link.id && people.list.some(p => p.id === whom))) people.throwOut(whom, guest?.name);
     if (typeof back === 'string') people.takeBack(back);
     if (typeof own === 'string') people.setOwner(own, yes !== false);
     lookAround();

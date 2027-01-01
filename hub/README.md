@@ -64,7 +64,7 @@ The first phone that gets in owns the hub, since that's the one of whoever has s
 In the app, an owner taps the hub and finds there
 
 - **Who gets in**: the policies from above.
-- **People**: who has been in, and who is here. There an owner throws somebody out, who is then gone at once, also from the phones that had it from the hub, or takes that back, or makes somebody else an owner.
+- **People**: who has been in, and who is here, guests included. There an owner throws somebody out, who is then gone at once, also from the phones that had it from the hub, or takes that back, or makes somebody else an owner.
 - **What it's called**.
 
 Nobody else sees any of it. The same on the hub's computer: `policy`, `people`, `throw-out "Pixel 8"`, `take-back "Pixel 8"`, and `owner "Pixel 8"`, which helps if the owner's phone is gone. A hub from before 4.18 belongs to whoever has been in the

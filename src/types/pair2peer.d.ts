@@ -166,6 +166,8 @@ export interface Person {
   readonly own: boolean;
   /** Is it there now? */
   readonly here: boolean;
+  /** Is it there as a guest? Those that have left aren't in the list any more. */
+  readonly guest: boolean;
   /** Has it been thrown out? Then it doesn't get in any more, whatever code it has. */
   readonly out: boolean;
   /** Is it this device? */
