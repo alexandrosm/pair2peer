@@ -20,6 +20,7 @@ const LINES = {
   chat: '<path d="M4 4.5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8l-5 4v-4H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/>',
   draw: '<path d="m4 20 1-4.2L16.2 4.6a2.2 2.2 0 0 1 3.2 3.2L8.2 19zM14 6.8 17.2 10"/>',
   open: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 7.7-1.5M12 15v2"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11M12 15v2"/>',
   back: '<path d="m15 5-7 7 7 7"/>',
   forward: '<path d="m9 5 7 7-7 7"/>',
   parts: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',

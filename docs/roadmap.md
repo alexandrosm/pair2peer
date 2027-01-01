@@ -15,7 +15,7 @@ pair2peer connects devices, and decides who gets in. What they do then is up to 
 - **A package** for any app ([guide](package.md)): one file, a screen for those who want one, types, an example. The demo runs on it.
 - **A hub**: one command makes one of any computer ([how](../hub/README.md)). A code that always works, also for a phone that is somewhere else ([1.10](protocol.md#110-from-elsewhere-with-the-same-code)), all policies, members who let others in from their phones, and where there's no internet, the app itself. Where there's no Wi-Fi either, it makes one, and that one's code is then the only one
   ([1.11](protocol.md#111-a-wi-fi-of-its-own-and-its-code-is-the-only-one)). Tried with whole Android phones, 16 and 17, in the emulator. One more word and it starts with the computer, on
-  Linux, a Mac and Windows, and any phone that is in prints its code.
+  Linux, a Mac and Windows, and any phone that is in prints its code. The first one that gets in owns it, and says from the phone who else does.
 - Tests in Chrome on every change, and pairing in Firefox and WebKit, also in older versions.
 
 ## Next
@@ -25,8 +25,7 @@ pair2peer connects devices, and decides who gets in. What they do then is up to 
 2. **Chrome's coming permission** ([what it does](../lab/rediscovery/README.md#local-network-access)). Ask for it at the right moment, before somebody tries in vain, and say what the question means. On Android 17 that
    works already.
 3. **More of the hub, and never a second code.** A large code on the screen of its computer, or of anything that is in. A newer version of itself without anybody typing. The page that comes up by itself on a router that the hub can manage, or
-   with nothing but the hub as the router's DNS server. And *owners*, who can change the policy, throw someone out and see who has joined, from their phone. Ownership comes from a card printed at setup
-   or from another owner, never from the sticker. The hub's key is backed up, since stickers depend on it.
+   with nothing but the hub as the router's DNS server. Another code, if a picture of the old one gets around, without losing those that are in. The hub's key is backed up, since stickers depend on it.
 4. **The package on npm**, once there's a license and the names in it have settled. Until then it installs from GitHub.
 
 ## Later

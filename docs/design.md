@@ -240,8 +240,8 @@ sense, nobody new gets in. Or an app gives a function, which gets the facts and 
 if there's no answer within two minutes, that's a no.
 
 A *member* is introduced to the others, may let in someone new, and is remembered. A *guest* uses what there is. It gets no code to pass on, nobody
-remembers it, and what it leaves behind goes with it. The demo has `home` and `careful`; any app can have all five, and so does a hub, whose owner can change
-the policy while it's running ([hub](../hub/README.md)). Doing that from a phone takes owners, which there aren't yet.
+remembers it, and what it leaves behind goes with it. The demo has `home` and `careful`; any app can have all five, and so does a hub, whose owners can change
+the policy while it's running, from their phones ([hub](../hub/README.md#its-owners)).
 
 **The door** ([`door.js`](../src/access/door.js)) is where someone waits who is connected, but not in. "Ask" means that the one that has come shows a number, and
 somebody where it wants to go types it in: the person who holds that device, or for a hub without a screen, anyone who's in. The number
@@ -271,13 +271,13 @@ A policy says which of them is enough.
 |---|---|---|
 | For | two phones; a hub with a screen; any device an owner checks in person | a device with no screen, keyboard or button, such as a hub on a shelf |
 | The code | live on a screen; a hub's is used once and expires | printed on a sticker or NFC tag, valid until an owner rotates it |
-| The device needs | a screen for its code, or a camera | a long-lived key and certificate, backed up; a 128-bit link secret; a fixed UDP port; the sticker, and an owner card kept apart |
+| The device needs | a screen for its code, or a camera | a long-lived key and certificate, backed up; a 128-bit link secret; a fixed UDP port; the sticker |
 | People | someone at each device, or an owner standing with the new one | nobody at the device; an owner's phone somewhere, to set the policy and receive notices |
 | The phone trusts the device because | DTLS matches the fingerprint in the code | the same |
 | The device trusts the phone because | a person scanned its code, or typed the phone's approval code on a screen the device trusts: its own, or an owner's phone | the phone proved it knows the printed secret, with an HMAC over both fingerprints |
-| Guarantees | these two devices, both ways; a fresh code; a person's deliberate approval | the device is the one on the sticker; whoever linked has seen the sticker and is on the network; owners are told and can undo it |
+| Guarantees | these two devices, both ways; a fresh code; a person's deliberate approval | the device is the one on the sticker; whoever linked has seen the sticker and is on the network; owners see who it was and can undo it |
 | Does not guarantee | anything without a person at hand | freshness (a photo works until rotation), who holds the phone, or that anyone approved it |
-| May grant | any role: owner, signer, approver of others | member only: never owner, signer or approver |
+| May grant | any role: owner, signer, approver of others | to the first one, who is setting it up, all of it; from then on member only |
 | Undo | remove the device | remove the device; rotate the sticker if it leaked |
 
 Both models assume the phone is on the same network (pairing is LAN-only by default) and runs the
@@ -326,17 +326,14 @@ the phone changes networks.
   by its own key from then on, so only the sticker admits new phones. A printed short number for
   typing would be guessable, and would need a PAKE and an attempt limit.
 - **What a scan grants is the device's policy** (above). With `home`, the default, anyone who
-  scans the sticker is a member, and every owner's phone should be told ("Pixel 8 linked with the
-  sticker": keep or remove; not built yet). With `careful` each new phone waits until somebody checks it in person,
+  scans the sticker is a member. Owners see that on their phones, and can throw somebody out. With `careful` each new phone waits until somebody checks it in person,
   which makes it a verified one. With `closed` the sticker does nothing until an owner opens the device for a
   while.
-- **Ownership never comes from the sticker.** It comes from the owner card, a second printed code
-  kept in a drawer, or from an existing owner verifying a phone in person. Whoever sets up a
-  headless device scans the owner card first; the card also reclaims the device if every owner's
-  phone is lost. The hub's setup command writes the sticker and the owner card as one printable
-  page.
+- **The first one that gets in is the owner.** Whoever sets a device up has its code before anybody else. This used to say that an owner needs a card, a second printed code that is kept in a drawer. But that's two codes
+  to tell apart, and sooner or later the wrong one is on the wall. So there is one code, and what it grants depends on when: once everything, and from then on what the policy says. An owner can make others owners, too. So it's best
+  to have been in before the code goes up on a wall, and that's how it comes about if a phone prints it. If all their phones are lost, whoever can type something on the device itself says who owns it.
 - **Recovery needs no screen.** If a photo of the sticker gets around, an owner rotates the link
-  secret and prints a new sticker; linked phones are unaffected.
+  secret and prints a new sticker; linked phones are unaffected. (Not built yet.)
 
 A printed code should link to the loader (the HTTPS host, with the device's code in the URL
 fragment, which browsers never send to that host; the loader should take it out of the address bar
