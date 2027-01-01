@@ -73,6 +73,8 @@ test('what it has NetworkManager do is all taken back, also if that goes wrong',
   assert.ok(line('device set wlan0 managed yes') > 0 && line('redirect to :8480') > 0 && line('connection add save no') > line('redirect') && line('connection up') > line('connection add'), good.done.join('\n'));
   assert.match(good.done[line('connection add')], /ssid Kitchen 802-11-wireless\.mode ap .*wifi-sec\.psk abcd-2345-wxyz .*ipv4\.method shared ipv4\.addresses 198\.18\.7\.1\/24/);
   assert.ok(await wifi.check());
+  await wifi.again('02:00:00:00:00:01');
+  assert.deepEqual(good.done.slice(-2), ['wpa_cli -i wlan0 deauthenticate 02:00:00:00:00:01', 'iw dev wlan0 station del 02:00:00:00:00:01']);
   const after = async (it, close) => { const from = it.done.length; await close(); return it.done.slice(from).join('\n'); }, all = /connection down.*\n.*connection delete.*\n.*delete table inet pair2peer_hub/;
   assert.match(await after(good, wifi.close), all);
   assert.ok(!fs.existsSync(config));

@@ -404,7 +404,8 @@ export class Pair2Peer extends Emitter {
     // Anybody may take the code of a hub's own Wi-Fi for one that is meant for us.
     const wifi = wifiIn(input);
     if (wifi) {
-      if (this.#session && !this.#trouble) this.emit('news', { kind: 'invalid', wifi });
+      if (!this.#session || this.#trouble) return Promise.resolve('ignored');
+      this.emit('news', { kind: 'invalid', wifi });
       return Promise.resolve('invalid');
     }
     try { bytes = typeof input === 'string' ? linkToCode(input) ?? textToCode(input) : scanToCode(input); } catch { bytes = new Uint8Array(0); }

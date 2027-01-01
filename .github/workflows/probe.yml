@@ -25,7 +25,7 @@ jobs:
         run: |
           set +e
           [ "$RUNNER_OS" = Windows ] && export CHROME_PATH="C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" || export CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-          for t in join policies offline; do echo "--- $t"; V=$V node hub/test/$t.mjs 2>&1 | tail -30; done
+          for t in join policies offline; do echo "--- $t"; V=$V node hub/test/$t.mjs > /tmp/$t.txt 2>&1; grep -n "^ok\|^FAIL\|median\|rror\|expected\|FAILED\|found after\|in .* ms" /tmp/$t.txt | cut -c1-400 | head -60; done; true
       - shell: bash
         run: |
           set +e

@@ -57,7 +57,7 @@ test('package: without WebRTC it says that it\'s no use here, and leaves it at t
   assert.deepEqual([p.state, p.code, p.trouble, happened], ['unable', null, null, ['change']]);
   p.resume();
   await p.renew();
-  assert.deepEqual([await p.scan('something'), p.invite(), p.state, happened], ['ignored', null, 'unable', ['change']]);
+  assert.deepEqual([await p.scan('something'), await p.scan('WIFI:S:Home;;'), p.invite(), p.state, happened], ['ignored', 'ignored', null, 'unable', ['change']]);
   p.stop();
 });
 
@@ -77,6 +77,9 @@ test('words: for every state, everything that can happen and every reason, by th
     assert.ok(['info', 'turn', 'warn', 'error'].includes(tone));
   }
   assert.equal(say.news({ kind: 'old', minutes: 200, sure: true }).text, 'That code is more than 3 hours old, so nobody answers there. Ask them for a new one.');
+  // The code of a hub's own Wi-Fi: what it's for when we show it, and whose job it is when we read it.
+  assert.match(say.state({ ...p, state: 'ready', connected: true, code: { wifi: 'Kitchen' } }).text, /joins the Wi-Fi “Kitchen”/);
+  assert.match(say.news({ kind: 'invalid', wifi: 'Kitchen' }).text, /the Wi-Fi “Kitchen”.*camera app.*Chess comes up/);
   assert.deepEqual(['no', 'number', 'closed'].map(why => say.news({ kind: 'refused', ours: false, why, name: 'Hall' }).text),
     ['They didn\'t let this device in.', 'That was the wrong number too often. Try again.', 'The Hall lets nobody new in.']);
 
