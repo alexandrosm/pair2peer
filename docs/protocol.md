@@ -623,6 +623,30 @@ there, which they can if the hub can. If not, its code is the same with another 
 
 Somebody who can change what goes over this network can change that page, and with it whatever it does. The Wi-Fi's own encryption is all there is against that.
 
+### 1.10 From elsewhere, with the same code
+
+Since 4.15 ([`hub/outside.mjs`](../hub/outside.mjs), [`hub/router.mjs`](../hub/router.mjs)). A hub's code is also good for a phone that isn't in its network, such as a visitor's with mobile data. There
+are two ways, and the phone tries both.
+
+**The router passes calls on.** The hub asks it to, for its one port, by PCP (RFC 6887), NAT-PMP (RFC 6886) and UPnP (`AddPortMapping`), all at once. The first that says yes counts, if the address is one of the public
+internet. It asks again every half an hour, and takes it back when it stops. Then the code has a second address, as one that is *seen from outside* (`srflx`, section 2), and the phone whispers there as well (1.3). Since such a code can be
+answered from anywhere, the reply has an ICE ufrag and a password of its own, and by those the hub knows the phone again, whatever port its router gives it.
+
+**Letters.** If that fails, or the code has no such address, the phone writes `hi` as in 1.6, with the password in the code. The hub listens wherever it gets through, all the time. It waits for 0.3 s whether the
+phone calls it directly, too, and otherwise says `ok { now: true }`. Then the phone makes its offer, and the hub answers with the addresses of its one port: at home, as the router or a STUN server sees it, and in IPv6.
+It calls the phone at all the addresses that this one names, from that port, so the routers on both sides let the other one in. There's no relay in this: the phone names none, and the hub has none.
+
+At home a phone may reach the hub in both ways at once, directly and around by the router. To the hub these are two paths of one connection.
+
+**Which code.** Whoever shows the hub's code to others, which every member can, gets one for that with a password that is good for five to ten minutes: `shows`, in `hello` and in a `way` message whenever there's a new one.
+`code`, the one that the member itself comes back with, is for good, like the one that is printed on the hub. Both open the same doors, but not from elsewhere: who calls from there with the permanent one may have it from an old picture. That's the
+fact `away` ([design](design.md#connecting-and-getting-in)), and the policy says what it means. Members who are asked about such a phone are told (`door { away: true }`, 5.2).
+
+**Coming back.** `hello { away: true }` says that a hub can be reached like this. A phone that has been in shows it in its list (`nearby`, with `found: 'away'`) when it can't find it in its network. It doesn't connect by itself: who
+is out with friends and opens the app may not want to have them all at home.
+
+**What the servers learn.** Those that pass letters on learn the hub's address, for as long as it's on, and that of whoever writes, but not what. The STUN server learns the hub's address. `--here` turns all of it off.
+
 ## 2. Code format v3
 
 A code is a bit string packed most-significant-bit first, padded with zero bits to a whole number
@@ -834,7 +858,7 @@ JSON object with a string `type`, or bytes. These are about the connection itsel
 | `door` | `promise`, `mine`, `value`, `in`, … | somebody has to make sure who this is, before anything else (5.2) |
 | `members`, `signal` | `members: [{ fp, name, hub, code, far }]`, … | how a group forms (`src/group/group.js`) |
 | `moved` | | the last message over this connection; the rest comes over a direct one (1.5) |
-| `way` | `relay`, `ask`, `saw`, `use`, `back`, `place`, `serves` | about a connection through a relay (1.5): is there one; look for a direct way now; what this device saw when there was none; someone here wants to use the relay; a code to come back with. And where it can be called from now on (1.4), since 4.13. From a hub: where codes should lead from now on (1.9), since 4.14 |
+| `way` | `relay`, `ask`, `saw`, `use`, `back`, `place`, `serves`, `shows` | about a connection through a relay (1.5): is there one; look for a direct way now; what this device saw when there was none; someone here wants to use the relay; a code to come back with. And where it can be called from now on (1.4), since 4.13. From a hub: where codes should lead from now on (1.9), since 4.14, and which code to show (1.10), since 4.15 |
 | `app` | `data` | something from the app |
 
 Everything else belongs to the app, and arrives there as it was sent: bytes, and objects that have a `type` of their own, as long as it isn't one of these. Whatever else an app sends goes inside an `app` message. That list

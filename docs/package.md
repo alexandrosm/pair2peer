@@ -136,7 +136,8 @@ p.on('door', door => {                                              // somebody 
 `change` comes whenever anything may look different, so the simplest app draws everything again from `p.state`, `p.code`, `p.devices`, `p.doors`, `p.nearby` and `p.trouble`.
 
 - **The second scan.** Mostly one is enough. If it isn't, `p.state` is `scanned` on the device that was scanned: now it has to scan the other one. So have a camera at hand on both.
-- **Hubs** in the network are in `p.nearby`: `p.join(hub)`. A [hub](../hub/README.md) is a computer that's always there, and can hand out your page where there's no internet.
+- **Hubs** in the network are in `p.nearby`: `p.join(hub)`. A [hub](../hub/README.md) is a computer that's always there, and can hand out your page where there's no internet. One that the device has been in before is in the list
+  as `found: 'away'` when it isn't in this network, and can be joined from there.
 - **Somebody who isn't here**: `p.invite()` returns a link. It lets in one device, from anywhere, for a week.
 - **Only a relay in between.** If two devices can't reach each other directly, they meet through a relay on the internet, find out why, and go on looking for a direct way. Your app doesn't get such a
   device until there is one, or until somebody on both has said to use it all the same: it's in `p.pending`, `say.way(device)` says what's in the way, and `device.useRelay()` is the yes. With

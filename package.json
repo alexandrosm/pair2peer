@@ -29,7 +29,7 @@
     "lab": "node lab/v3-codec/harness.mjs",
     "lab:sizes": "node lab/v3-codec/sizes.mjs",
     "lab:rediscovery": "node lab/rediscovery/sweep-headless.mjs",
-    "test:hub": "node scripts/build.mjs && node hub/test/offline.mjs && node hub/test/policies.mjs && node hub/test/join.mjs",
+    "test:hub": "node scripts/build.mjs && node hub/test/offline.mjs && node hub/test/policies.mjs && node hub/test/join.mjs && node hub/test/elsewhere.mjs",
     "test:browsers": "node test/browsers/browsers.mjs",
     "test:versions": "node test/browsers/versions.mjs",
     "test:parts": "node test/browsers/parts.mjs",

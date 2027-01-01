@@ -68,7 +68,7 @@ export async function decodeWhisper(username, secret, hubFp) {
 /** Send the reply in `sdp` to the offer `info`. Resolves when it's on its way; closes after itself. */
 export async function whisper(info, sdp, ms = 4000) {
   const reply = parseSDP(sdp), username = await encodeWhisper({ ...reply, ports: portsIn(reply) }, info.pwd, info.fp);
-  const urls = info.cands.filter(c => c.kind === 'host').map(c => `turn:${c.addr}:${c.port}?transport=udp`);
+  const urls = info.cands.filter(c => c.kind !== 'relay').map(c => `turn:${c.addr}:${c.port}?transport=udp`);      // at home, and where its router passes calls on
   await withNew({ iceServers: [{ urls, username, credential: 'pair2peer' }], iceTransportPolicy: 'relay' }, async pc => {
     pc.createDataChannel('x');
     await pc.setLocalDescription();

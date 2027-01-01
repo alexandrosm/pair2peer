@@ -197,11 +197,11 @@ export class Group extends EventTarget {
     return sent;
   }
 
-  /** Say goodbye and close everything. The group is done after this. */
-  leave() {
+  /** Say goodbye and close everything. The group is done after this. `closing`: not because somebody wants to, so they may come back. */
+  leave({ closing = false } = {}) {
     this.#closed = true;
     clearTimeout(this.#timer);
-    this.send({ type: 'bye' });
+    this.send({ type: 'bye', ...(closing && { closing }) });
     for (const id of [...this.#calls.keys()]) this.#cancel(id);
     const links = this.links;
     this.#links.clear();

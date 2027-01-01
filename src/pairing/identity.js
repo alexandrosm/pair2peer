@@ -106,12 +106,12 @@ export class Identity {
 
   find(fp) { return this.peers.find(p => sameBytes(p.fp, fp)) ?? null; }
 
-  /** Remember a device we are connected to, and how to reach it again. Resolves to true if it is new. */
-  async remember(fp, name, place = null, code = null, checked = false) {
+  /** Remember a device we are connected to, and how to reach it again. `away`: with its code, also from other networks. Resolves to true if it is new. */
+  async remember(fp, name, place = null, code = null, checked = false, away = false) {
     if (!this.kept || fp?.length !== 32) return false;
     const before = this.find(fp);
     const places = [...(place ? [place] : []), ...(before?.places ?? []).filter(p => p.from !== place?.from)].slice(0, MAX_PLACES);
-    this.peers = [{ fp, name, lastSeen: Date.now(), places, code, checked: checked || !!before?.checked }, ...this.peers.filter(p => !sameBytes(p.fp, fp))].slice(0, MAX_PEERS);
+    this.peers = [{ fp, name, lastSeen: Date.now(), places, code, checked: checked || !!before?.checked, away }, ...this.peers.filter(p => !sameBytes(p.fp, fp))].slice(0, MAX_PEERS);
     await this.#save();
     return !before;
   }

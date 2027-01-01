@@ -1,6 +1,9 @@
 // Hubs take no scan. One that we know is called as soon as we're here, since it's always there, and its code always works. And we look for others: hubs
 // tell anyone in their network that they're here (nameplate.js). Whether they let us in is up to them.
 //
+// One that we know and that isn't here may still be reached from wherever we are (session.js). But we don't do that by ourselves: whoever is out with friends and opens this may not
+// want to have them all at home.
+//
 // We look as long as our code is on screen, less and less often, and not while somebody is connecting: it takes connections of its own.
 
 import { pageFrom } from '../codec/link.js';
@@ -20,20 +23,21 @@ export class Hubs {
   #calling = null;               // { id, at, heard, close }
   #found = new Map();            // id -> { id, name, code, found, at }
   #looking = null;               // { timer, stop }
-  #times = 0;
+  #times = 0;                    // that we've looked
   #home = pageFrom();            // where this page is from, until we've found the hub there
 
   /**
    * What it needs from whoever is in charge. `session()`: a new PairingSession. `take(session, detail)`: it's connected to a hub. `mayLook()`: is it the
-   * time for that? `known()`: hubs that we know and that aren't here, as { id, name, fp, code }. `present(id)`: is that one here? `changed()`.
-   * `join(hub)`: join this one of our list, without being told.
+   * time for that? `known()`: hubs that we know and that aren't here, as { id, name, fp, code, away }. `present(id)`: is that one here? `mayWrite()`: can one that isn't in our network be reached?
+   * `changed()`. `join(hub)`: join this one of our list, without being told.
    */
   constructor(on) { this.#on = on; }
 
-  /** Those in this network that we could join, as { id, name, code, found }. `found`: what they'd do about us, 'ask' or 'guest'. */
+  /** Those that we could join, as { id, name, code, found }. `found`: what they'd do about us, 'ask' or 'guest'. Or 'away': we know that one, but it isn't in our network. */
   get list() {
     for (const [id, { at }] of this.#found) if (performance.now() - at > KEEP_MS || this.#on.present(id)) this.#found.delete(id);
-    return [...this.#found.values()].filter(({ id }) => id !== this.#calling?.id);
+    const away = this.#times && this.#on.mayWrite() ? this.#on.known().filter(h => h.away && !this.#found.has(h.id)).map(({ id, name, code }) => ({ id, name, code, found: 'away' })) : [];
+    return [...this.#found.values(), ...away].filter(({ id }) => id !== this.#calling?.id);
   }
   /** What it called itself when we found it, or null. */
   nameOf(id) { return this.#found.get(id)?.name ?? null; }
@@ -88,6 +92,8 @@ export class Hubs {
         this.#on.changed();
       } }).catch(err => console.warn('Could not look for hubs:', err));
     }
-    if (mine === this.#looking) mine.timer = setTimeout(() => this.#look(), LOOK_MS[Math.min(++this.#times, LOOK_MS.length - 1)]);
+    if (mine !== this.#looking) return;
+    mine.timer = setTimeout(() => this.#look(), LOOK_MS[Math.min(++this.#times, LOOK_MS.length - 1)]);
+    this.#on.changed();
   }
 }

@@ -246,7 +246,7 @@ class Box {
 
 /** Fires `change` when `up` or `gaveUp` does. */
 export class Mail extends EventTarget {
-  #servers; #most; #Socket;
+  #servers; #most; #Socket; #log;
   #lines = new Set();
   #boxes = new Set();
   #bad = new Map();              // url -> { times, until }
@@ -254,11 +254,12 @@ export class Mail extends EventTarget {
   #timer = null; #linger = null; #ping = null;
   #up = false; #downAt = 0; #gaveUp = false;
 
-  constructor({ servers = SERVERS, lines = LINES, Socket = globalThis.WebSocket } = {}) {
+  constructor({ servers = SERVERS, lines = LINES, Socket = globalThis.WebSocket, log = console.log } = {}) {
     super();
     this.#servers = servers;
     this.#most = lines;
     this.#Socket = Socket;
+    this.#log = log;
     globalThis.addEventListener?.('online', () => { this.#bad.clear(); this.#gaveUp = false; this.wake(); });
     globalThis.document?.addEventListener('visibilitychange', () => { if (!document.hidden) this.wake(); });
   }
@@ -373,7 +374,7 @@ export class Mail extends EventTarget {
     this.#lines.delete(line);
     // One that was good may have been idle for too long, or the network was gone. Then call it again.
     if (!line.good || (!line.lost && performance.now() - line.since < SHORT_MS)) this.#mark(line.url);
-    console.log(`Mail: ${new URL(line.url).host}: ${why}`);
+    this.#log(`Mail: ${new URL(line.url).host}: ${why}`);
     this.#tell();
     this.#tend();
   }
