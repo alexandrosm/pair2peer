@@ -66,10 +66,11 @@ try {
   }
   await a.context.close();
 
+  let its = link;
   if (radio) {
     sh('sudo modprobe mac80211_hwsim radios=2; sleep 2');
     const again = npx('install', '--name', 'Spark', '--wifi', 'Kitchen', '--offline'), [code] = /^WIFI:.*$/m.exec(again) ?? [], [, address] = /http:\/\/([\d.]+)/.exec(again), [, password] = /password is (\S+)/.exec(again);
-    assert.ok(code, again);
+    assert.ok(its = code, again);
     const wifi = () => sh('iw dev wlan0 info');
     assert.match(wifi(), /ssid Kitchen[\s\S]*type AP/);
     say('with a Wi-Fi of its own');
@@ -88,7 +89,7 @@ try {
   // The same again, for a newer version. It remembers what it's called, and its code is the same one.
   t = Date.now();
   const once = npx('install');
-  assert.ok(once.includes(link) && /^Spark is on\./m.test(once), once);
+  assert.ok(once.includes(its) && /^Spark is on\./m.test(once), once);
   say('installed once more, and its code is the same one', t);
 
   assert.match(npx('uninstall'), /doesn't start with this computer any more/);
