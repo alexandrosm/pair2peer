@@ -1,7 +1,7 @@
 // A hub: a member of the group with abilities no browser page can have (see src/group/capabilities.js). It runs on a computer that stays on, and
 // cli.mjs is how somebody there starts it.
 //
-//   reachable   one code that always works, in its network and from anywhere else: print it, or let any member show it
+//   reachable   one code that always works, in its network and from anywhere else: print it, or let any member show it. If it makes a Wi-Fi of its own (wifi.mjs), that one's code is the only one
 //   serve       hands out the app, so that phones need no internet for it
 //   store       keeps the drawing when everyone has left, and across restarts
 //
@@ -35,8 +35,10 @@ import { addressFor, findRoute, isHere, lanAddress } from './address.mjs';
 import { hangNameplate } from './nameplate.mjs';
 import { Outside } from './outside.mjs';
 import { People } from './people.mjs';
+import { Portal } from './portal.mjs';
 import { mountStore } from './store.mjs';
 import { filesIn, handOut, openWeb, watchInternet } from './web.mjs';
+import { wifiText } from './wifi.mjs';
 
 export const APP = 'https://alexandrosm.github.io/pair2peer/';
 export const WEB_PORTS = Array.from({ length: 10 }, (_, i) => 8080 + i);
@@ -77,9 +79,10 @@ function identity(dir) {
  * `app`: where the app is on the web, or null if that's nowhere. `files`: the folder with the app that the hub hands out itself, on one of `webPorts`, or null.
  * `id`: what that app goes by, for phones that have it from elsewhere (`app` in docs/package.md), or null if they needn't know.
  * `internet`: can phones get there from here? Otherwise it finds out. `outside`: can phones that aren't in this network reach it? If so, that's an object with what to use for that, or {}
- * (outside.mjs). `changed()`: its link is another one now, or somebody has come or gone.
+ * (outside.mjs). `wifi`: the Wi-Fi that it has made, if it has, from wifiOf() (wifi.mjs), and with that `ports` from openPorts() (portal.mjs). `changed()`: its link is another one now, or somebody has
+ * come or gone.
  */
-export async function startHub({ address = null, port = 4434, state = './state', app = APP, files = null, id = 'pair2peer', webPorts = WEB_PORTS, internet = null, outside = null, name = `Hub ${os.hostname()}`, plate = true, log = console.log, changed = () => {} } = {}) {
+export async function startHub({ address = null, port = 4434, state = './state', app = APP, files = null, id = 'pair2peer', webPorts = WEB_PORTS, internet = null, outside = null, wifi = null, name = `Hub ${os.hostname()}`, plate = true, log = console.log, changed = () => {} } = {}) {
   await findRoute();
   const refused = new Map();     // id of someone who has been told no -> until when that holds
   const me = identity(state), people = new People(state);
@@ -88,6 +91,7 @@ export async function startHub({ address = null, port = 4434, state = './state',
     return refused.size < MOST_REFUSED ? it : { ...it, ...(it.found === 'ask' && { found: 'no' }), away: 'no' };
   };
   const ours = () => address ?? lanAddress() ?? '127.0.0.1';
+  const netOf = at => at.slice(0, at.lastIndexOf('.')), inOurs = at => !!wifi && !!at && netOf(at) === netOf(wifi.address);
   const codeFor = (at, pwd, out = null) => encodeSDP(sdpOf({ ...me, pwd, setup: 'actpass', places: [{ address: at, port }, ...out ? [{ ...out, outside: true }] : []] }), 'offer');
   const cardWord = cardPwd(me.fp);
   // Passwords for codes on screens: the one that they show now, and the one before it. Whoever has one of these has just seen it, and not on some old picture.
@@ -105,19 +109,21 @@ export async function startHub({ address = null, port = 4434, state = './state',
   // place of any other connection to them. A phone that has got here in two ways at once says nothing on the one that it doesn't need.
   function onOpen(caller) {
     let left = null;
-    const { channel, close } = caller, quiet = setTimeout(close, QUIET_MS, 'it said nothing');
+    const { channel, from, close } = caller, quiet = setTimeout(close, QUIET_MS, 'it said nothing'), inside = from.find(inOurs);
+    if (inside) portal.opened(inside);
     channel.addEventListener('message', ({ data }) => { clearTimeout(quiet); left = take(caller, data); }, { once: true });
-    return reason => { clearTimeout(quiet); left?.(reason); };
+    return reason => { clearTimeout(quiet); left?.(reason); if (inside) portal.closed(inside); };
   }
   function take({ reply, pwd, from, channel, close }, word) {
-    // (If this computer has never met anybody, it's being set up, and then somebody is sitting in front of it.)
-    const near = from.find(address => isHere(address)) ?? null, code = pwd !== cardWord, away = !near && !fresh.includes(pwd) && people.list.length > 0;
+    // Nobody gets into our own Wi-Fi without its code, and that's the one that counts there. (If this computer has never met anybody, it's being set up, and then somebody is sitting in front of it.)
+    const near = from.find(inOurs) ?? from.find(address => isHere(address)) ?? null, code = pwd !== cardWord || inOurs(near), away = !near && !fresh.includes(pwd) && people.list.length > 0;
     const id = toHex(reply.fp), early = [], facts = () => ({ known: refused.get(id) > Date.now() ? 'no' : people.known(id), code, away });
     let link = null, visitor = null;
     const before = visitors.get(id);
     if (before) { gone(before); before.close('replaced'); }
     const letIn = (as, by) => {
-      arriving = { as, by, at: addressFor(near ?? ours()), apart: as === 'guest' && !!policy().apart };
+      arriving = { as, by, at: addressFor(near ?? ours()), near: !!near, apart: as === 'guest' && !!policy().apart };
+      if (inOurs(near)) portal.arrived(near, as);
       link = group.add({ fp: reply.fp, channel, early, close: () => close('replaced') });
     };
     // Where everybody has to be checked, somebody has to be the first: whoever has set it up, and has the code.
@@ -188,7 +194,7 @@ export async function startHub({ address = null, port = 4434, state = './state',
     group.send({
       type: 'hello', app: 'pair2peer', version: 'hub', device: name, keeps: true, kind: 'hub', can: [...Object.keys(EVERYONE), 'reachable', 'store', ...web ? ['serve'] : []], apps: ['draw'], as: link.as,
       code: codeToText(link.as === 'member' ? codeFor(at ?? ours(), me.pwd, out?.at) : codeFor(at ?? ours(), cardWord)),       // a guest gets nothing that it could let others in with
-      serves: serves(at), shows: shows(link), away: !!out,
+      serves: serves(at), shows: shows(link), ...(wifi && link.near && { wifi: wifiText(wifi) }), away: !!out,
     }, [link]);
     store.joined(link);
   });
@@ -227,7 +233,7 @@ export async function startHub({ address = null, port = 4434, state = './state',
   const web = pages && await openWeb({ ports: webPorts, answer }).catch(err => void log(`The hub can't hand out the app itself: ${err.message}`));
   const net = app && internet === null ? await watchInternet(app, tellWhere) : { can: !!app && internet !== false, close() {} };
   /** Where we hand it out, for a phone that has reached us at this address of ours. */
-  const pageAt = (at = null) => (web ? [at, ours()].map(a => a && lanBase(web.port === 80 ? a : `${a}:${web.port}`)).find(Boolean) ?? null : null);
+  const pageAt = (at = null) => (pages && inOurs(at) ? lanBase(wifi.address) : web ? [at, ours()].map(a => a && lanBase(web.port === 80 ? a : `${a}:${web.port}`)).find(Boolean) ?? null : null);
   /** What such a phone has to know: where its codes should lead, if that isn't the web. */
   const serves = at => (net.can || !id ? null : { app: id, at: pageAt(at) });
   function tellWhere() {
@@ -237,6 +243,12 @@ export async function startHub({ address = null, port = 4434, state = './state',
 
   // ---------- how they get here ----------
 
+  // In our own Wi-Fi the page comes up by itself, with the code in its address.
+  const portal = wifi && new Portal({
+    ports: wifi.ports, files: pages ?? new Map(), page: () => new URL(codeToLink(codeFor(wifi.address, me.pwd), lanBase(wifi.address))).href, ask: wifi.ask, check: wifi.check, internet: internet !== false,
+    known: wifi.known, remember: all => wifi.remember?.(all), again: mac => wifi.again?.(mac), log,
+  });
+  await portal?.look();
   const hear = async text => {
     for (const pwd of words()) {
       const reply = await decodeWhisper(text, pwd, me.fp);
@@ -264,16 +276,21 @@ export async function startHub({ address = null, port = 4434, state = './state',
     get code() { return codeFor(ours(), me.pwd); },
     /** That as a link, to the app on the web, or if phones can't get there from here, to the one that the hub hands out. */
     get link() { return codeToLink(this.code, (!net.can && pageAt()) || app || pageAt()); },
-    /** The same for a screen: a code that is good for some minutes only, and also says where phones from elsewhere can call us, if that's known. */
+    /** What to print: that, or if it has a Wi-Fi of its own, the code of that one. There's never a second one. */
+    get label() { return wifi ? wifiText(wifi) : this.link; },
+    /** The link for a screen: a code that is good for some minutes only, and also says where phones from elsewhere can call us, if that's known. */
     get shows() { return codeToLink(codeFor(ours(), out ? fresh[0] : me.pwd, out?.at), (!net.can && pageAt()) || app || pageAt()); },
     /** Does it lead here? */
     get hands() { return !net.can && !!web; },
+    /** Are the phones in our own Wi-Fi online? Null if there's no such Wi-Fi. */
+    get online() { return portal?.online ?? null; },
     get web() { return web?.port ?? null; },
     /** The version of the app on the web, if we know. */
     get newest() { return net.version ?? null; },
     async close() {
       for (const timer of [look, moving, renew]) clearInterval(timer);
       net.close();
+      portal?.close();
       web?.close();
       sign?.close();
       group.leave({ closing: true });       // whoever is here comes back when we do

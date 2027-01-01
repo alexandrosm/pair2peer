@@ -15,7 +15,7 @@
 // it's hidden, closed or opened again.
 
 import { decode } from './codec/sdp-codec-v3.js';
-import { codeToLink, invitationToLink, lanBase, linkToCode, scanToCode } from './codec/link.js';
+import { codeToLink, invitationToLink, lanBase, linkToCode, scanToCode, wifiIn } from './codec/link.js';
 import { codeToText, textToCode } from './codec/text.js';
 import { decide, policyOf } from './access/policy.js';
 import { AtDoor } from './access/at-door.js';
@@ -58,6 +58,7 @@ const MAIL_MS = 4000;            // how long to wait for a line to one of the se
 const STILL_OPEN = 2;            // ports that others know of. If there are fewer left, we tell them others
 const HEARD_MS = 1000;           // how long to wait for a name before an app decides about its owner
 const DECIDE_MS = 2 * 60000;     // and how long that may take
+const MOST_WIFI = 300;           // letters in the code of a Wi-Fi
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const isHubs = code => { try { return decode(code).ufrag === HUB_UFRAG; } catch { return false; } };
@@ -65,6 +66,7 @@ const isLink = code => { try { return isInvitation(decode(code)); } catch { retu
 const homeOf = code => (code ? decode(code).cands.filter(c => c.kind === 'host').map(c => c.addr) : []);
 /** Where a hub says that it hands out this app, as a base for links, or null if that's another one or the address isn't one at home. */
 const atHome = (serves, app) => { try { return serves.app === app ? lanBase(new URL(serves.at).host) : null; } catch { return null; } };
+const wifiOf = text => (typeof text === 'string' && text.length < MOST_WIFI && wifiIn(text) ? text : null);
 const asList = x => (Array.isArray(x) ? x : [x]);
 const now = it => (typeof it === 'function' ? it() : it);
 
@@ -205,12 +207,16 @@ export class Pair2Peer extends Emitter {
 
   // ---------- what there is ----------
 
-  /** The code to show, or null: { kind, text, link, bytes, qr }. `qr`: what goes into the picture. A link if it's an 'offer', bytes if it's an 'answer'. */
+  /**
+   * The code to show, or null: { kind, text, link, bytes, qr, wifi }. `qr`: what goes into the picture. A link if it's an 'offer', bytes if it's an 'answer'. Or the code for joining a Wi-Fi, whose name is
+   * `wifi`: that's of a hub that has one of its own, and then it's enough to join that.
+   */
   get code() {
     if (!this.#shown || !this.#session) return null;
     // With a hub among us, it's that one's: it always works, whatever browser this is.
     const { kind } = this.#shown, { hub } = this.#group ?? {}, bytes = (kind === 'offer' && (hub?.shows ?? hub?.code)) || this.#shown.bytes, link = kind === 'offer' ? codeToLink(bytes, this.base) : null;
-    return { kind, bytes, text: codeToText(bytes), link, qr: link ?? bytes };
+    const wifi = (kind === 'offer' && hub?.wifi) || null;
+    return { kind, bytes, text: codeToText(bytes), link, qr: wifi ?? link ?? bytes, wifi: wifi && wifiIn(wifi) };
   }
   /**
    * How it stands with the next device. `starting`: there's a code in a moment. `ready`: scan it. `scanned`: somebody has, and now it's our turn to scan. `answered`: we
@@ -395,6 +401,13 @@ export class Pair2Peer extends Emitter {
    */
   scan(input) {
     let bytes;
+    // Anybody may take the code of a hub's own Wi-Fi for one that is meant for us.
+    const wifi = wifiIn(input);
+    if (wifi) {
+      if (!this.#session || this.#trouble) return Promise.resolve('ignored');
+      this.emit('news', { kind: 'invalid', wifi });
+      return Promise.resolve('invalid');
+    }
     try { bytes = typeof input === 'string' ? linkToCode(input) ?? textToCode(input) : scanToCode(input); } catch { bytes = new Uint8Array(0); }
     return this.#accept(bytes);
   }
@@ -621,7 +634,7 @@ export class Pair2Peer extends Emitter {
   }
 
   #tellCode() {
-    const { code } = this, told = code && `${code.text} ${code.link}`;
+    const { code } = this, told = code && `${code.text} ${code.link} ${code.wifi}`;
     if (!code || told === this.#told) return;
     this.#told = told;
     this.emit('code', code);
@@ -979,6 +992,7 @@ export class Pair2Peer extends Emitter {
       if (link.hub) {
         if (msg.serves !== undefined) link.serves = atHome(msg.serves, this.#o.app);
         if (msg.shows !== undefined) link.shows = codeOf(msg.shows, link.id);
+        if (msg.wifi !== undefined) link.wifi = wifiOf(msg.wifi);
         this.#tellCode();
       }
       if (msg.place && link.hello) {
@@ -999,7 +1013,7 @@ export class Pair2Peer extends Emitter {
   }
 
   #onHello(link, hello) {
-    const { type, app = 'pair2peer', version, device, keeps, kind, can, code, relay, asks, door, rolls, place, as, serves, shows, ...about } = hello;
+    const { type, app = 'pair2peer', version, device, keeps, kind, can, code, relay, asks, door, rolls, place, as, serves, shows, wifi, ...about } = hello;
     // Only a device whose own code we used can be a hub: anyone can say they are one.
     const hub = kind === 'hub' && link.byCode;
     if (!hub && app !== this.#o.app) return this.#part(link, link.via ? null : { kind: 'other-app', app: cleanName(app), name: cleanName(device) });     // at a hub that's nobody's fault
@@ -1008,6 +1022,7 @@ export class Pair2Peer extends Emitter {
       version: String(version || 'unknown').slice(0, 40), hub, can: believe(can, hub), code: hub ? codeOf(code, link.id) : null,
       serves: hub ? atHome(serves, this.#o.app) : null,                    // without internet a hub hands out the app itself, and then the codes lead there
       shows: hub ? codeOf(shows, link.id) : null,                          // a code to show that is good for some minutes only. Whoever has that is here, and not elsewhere with an old picture
+      wifi: hub ? wifiOf(wifi) : null,                                     // the code of its own Wi-Fi, if it has one and we're there. That's the one to show then
       joins: !!kind,                                          // or it can't be introduced to anyone
       relay: typeof relay === 'boolean' ? relay : null,       // does it have one? Null: it doesn't know of such things
       asks: asks === true,                                    // does it ask someone before it uses one for the app?
