@@ -1099,6 +1099,8 @@ window.pair2peer = {
   get waiting() { return p.session?.waiting ?? false; },
   /** The servers out there that letters go through right now (net/mail.js). */
   get mail() { return p.letters; },
+  /** What is in the picture: a link, or the code of a hub's own Wi-Fi. */
+  get shown() { return p.code?.qr ?? null; },
   /** To our code, or once we've answered someone, to our reply. */
   get link() { return p.session?.code ? codeToLink(p.group?.hub?.code ?? p.session.code, p.base) : null; },
   get peers() { return p.known.map(({ name, fp }) => ({ name, fp: bytesToFp(fp) })); },

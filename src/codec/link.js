@@ -79,6 +79,12 @@ export function scanToCode(bytes) {
 
 export const scanToText = bytes => (bytes.length <= 2000 ? String.fromCharCode(...bytes) : '');
 
+/** The name of a Wi-Fi, if this is the code for joining it, or null. Every phone's camera app knows what to do with one. Only a page can't do anything about it. */
+export function wifiIn(text) {
+  const name = /^WIFI:(?:(?:\\.|[^\\])*?;)?S:((?:\\.|[^\\;])+);/is.exec(typeof text === 'string' ? text.trim() : new TextDecoder().decode(text))?.[1];
+  return name?.replace(/\\(.)/gs, '$1') ?? null;
+}
+
 // ---------- a computer on the same network that hands out the app, such as a hub ----------
 
 // Only IPv4 addresses that lead nowhere on the internet, the private ones and 198.18.0.0/15: a link must not be able to point our codes at some website.

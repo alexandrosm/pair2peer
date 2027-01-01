@@ -48,7 +48,7 @@ say('the hub is on:', hub.label, 'online:', hub.online);
 
 const image = `system-images;android-${api};google_apis;x86_64`;
 execSync(`echo no | "${sdk}/cmdline-tools/latest/bin/avdmanager" create avd -n phone -k "${image}" --device pixel_7`, { stdio: ['ignore', 'ignore', 'pipe'] });
-const emulator = spawn(path.join(sdk, 'emulator/emulator'), ['-avd', 'phone', '-no-window', '-no-audio', '-no-boot-anim', '-gpu', 'swiftshader_indirect', '-no-snapshot', '-no-metrics', '-wifi-tap', TAP], { stdio: ['ignore', 'pipe', 'pipe'] });
+const emulator = spawn(path.join(sdk, 'emulator/emulator'), ['-avd', 'phone', '-no-window', '-no-audio', '-no-boot-anim', '-gpu', 'swiftshader_indirect', '-no-snapshot', '-no-metrics', ...(process.env.EMU ?? `-feature -WiFiPacketStream -wifi-tap ${TAP}`).split(' ').filter(Boolean)], { stdio: ['ignore', 'pipe', 'pipe'] });
 running.push(emulator);
 let said = '';
 for (const s of [emulator.stdout, emulator.stderr]) s.on('data', d => { said += d; });
@@ -56,6 +56,7 @@ emulator.once('exit', code => { say(`the emulator ended (${code}):\n${said.slice
 adb('start-server');
 for (const until = Date.now() + 400000; on('getprop sys.boot_completed').trim() !== '1';) { if (Date.now() > until) { say(said.slice(-3000)); end(1); } await sleep(1000); }
 say('it has started:', on('getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.build.version.security_patch').trim().split(/\s+/).join(' | '));
+if (process.env.V) say(said.slice(0, 7000));
 for (const name of ['com.android.chrome', 'com.google.android.webview']) say(name, on(`dumpsys package ${name} | grep -m1 versionName`).trim());
 
 const shot = name => {
