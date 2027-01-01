@@ -73,7 +73,7 @@ await check('home: who has the code is in, and lets in someone who has only foun
   await join(b);
   const number = await shows(b);
   await asked(a);
-  assert.match(await ask(a, () => document.querySelector('#door-title').textContent), /^(Linux computer|Mac) wants to join Spark$/);
+  assert.match(await ask(a, () => document.querySelector('#door-title').textContent), /^(Linux computer|Mac|Windows PC) wants to join Spark$/);
   await until(b, () => /^Someone who's connected to Spark types it in/.test(document.querySelector('#gate-about').textContent));
   assert.deepEqual([await atHub(b), hub.group.size, hub.visitors.size], [false, 1, 1]);
   await type(a, number === '0000' ? '0001' : '0000');
