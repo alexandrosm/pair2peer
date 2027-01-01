@@ -11,7 +11,7 @@ import { Scanner, drawCode } from './qr/index.js';
 import { qrReader } from './qr/wasm.js';
 import { FrameReader, canShowFrames, isFrame, toFrames } from './qr/frames.js';
 import { codeToText, textToCode } from './codec/text.js';
-import { codeToLink, pageFrom } from './codec/link.js';
+import { codeToLink, pageFrom, wifiIn } from './codec/link.js';
 import { bytesToFp } from './codec/sdp-codec-v3.js';
 import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
 import { NO_NETWORK, RELAY } from './net/advice.js';
@@ -27,6 +27,7 @@ import { askForReports, reportOf } from './apps/reports.js';
 import { mountNotices } from './apps/notices.js';
 import { gateView, mountExposed, waysInWords } from './apps/gate.js';
 import { askForRelay, mountRelay } from './apps/relay.js';
+import { canPrint, printLabel } from './apps/label.js';
 import { openRoom } from './apps/room-view.js';
 import { fill, row } from './apps/rows.js';
 import { say } from './apps/say.js';
@@ -527,12 +528,19 @@ p.on('change', () => {
   showPhase();
 });
 
+/** A hub's code is good for years, also on paper. Guests have none that they could pass on. */
+function forHubs({ kind, links: [hub] }) {
+  if (kind !== 'one' || !hub?.hub || hub.guest || !(hub.wifi ?? hub.code) || !canPrint()) return [];
+  const onclick = () => printLabel({ name: hub.name, text: hub.wifi ?? codeToLink(hub.code, p.base), wifi: hub.wifi && wifiIn(hub.wifi) });
+  return [row({ image: 'print', name: 'Print its code', about: 'For a wall, or for the hub itself', 'data-key': 'print', onclick })];
+}
+
 /** Open this room, and maybe an app in it, and something in that. */
 async function visit(room, app = null, at = null) {
   await screens.reset();
   if (!room.links.length) return;
   here = room;
-  const view = openRoom({ room, screens, tools: { screens, uses, here: p.name }, onDisconnect: links => p.disconnect(links), onClose() { here = null; } });
+  const view = openRoom({ room, screens, tools: { screens, uses, here: p.name }, more: forHubs, onDisconnect: links => p.disconnect(links), onClose() { here = null; } });
   if (app) view.start(app, at);
 }
 

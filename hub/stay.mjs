@@ -156,6 +156,11 @@ const macos = {
 };
 
 const RUN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', reg = (...args) => execFileSync('reg', args, { stdio: 'ignore' });
+/** Windows lets nobody take away what is running. */
+const endIt = () => {
+  const which = `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*${PROGRAM}*--stays*' }`;
+  execFileSync('powershell', ['-NoProfile', '-Command', `${which} | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; while (${which}) { Start-Sleep -Milliseconds 100 }`], { stdio: 'ignore', timeout: 20000 });
+};
 /** Without a window of its own. */
 export const commandFor = ({ node, state }) => `conhost.exe --headless "${node}" "${path.win32.join(state, 'program', PROGRAM)}" --state "${state}" --stays`;
 const windows = {
@@ -168,7 +173,8 @@ const windows = {
   },
   uninstall({ state }) {
     try { reg('delete', RUN, '/v', NAME, '/f'); } catch { /* it wasn't there */ }
-    fs.rmSync(own(state), { recursive: true, force: true });
+    endIt();
+    fs.rmSync(own(state), { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   },
   isThere() { try { reg('query', RUN, '/v', NAME); return true; } catch { return false; } },
 };
