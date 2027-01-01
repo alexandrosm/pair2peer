@@ -5,7 +5,7 @@ permissions:
 jobs:
   mac:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -15,22 +15,33 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: |
-          set +e; sw_vers; NODE=$(which node); D=$PWD/probe; ls -la $NODE
-          echo "== by the runner"; node $D/x.mjs runner
-          echo "== by root"; sudo $NODE $D/x.mjs root
+          set +e; sw_vers; NODE=$(which node); D=$PWD/probe; mkdir -p /tmp/shots; chmod 755 ~ ; U=$(id -u)
           plist() { cat <<X
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict><key>Label</key><string>p2p.$1</string>$2<key>ProgramArguments</key><array><string>$NODE</string><string>$D/x.mjs</string><string>$1</string><string>4000</string></array><key>RunAtLoad</key><true/><key>StandardOutPath</key><string>/tmp/$1.txt</string><key>StandardErrorPath</key><string>/tmp/$1.txt</string></dict></plist>
+          <plist version="1.0"><dict><key>Label</key><string>p2p.$1</string>$2<key>ProgramArguments</key><array>$3</array><key>RunAtLoad</key><true/><key>StandardOutPath</key><string>/tmp/$1.txt</string><key>StandardErrorPath</key><string>/tmp/$1.txt</string></dict></plist>
           X
           }
-          plist daemon "<key>UserName</key><string>$USER</string>" | sed 's/^ *//' > /tmp/p2p.daemon.plist
-          sudo cp /tmp/p2p.daemon.plist /Library/LaunchDaemons/p2p.daemon.plist; sudo chown root:wheel /Library/LaunchDaemons/p2p.daemon.plist; sudo launchctl bootstrap system /Library/LaunchDaemons/p2p.daemon.plist
-          mkdir -p ~/Library/LaunchAgents; plist agent "" | sed 's/^ *//' > ~/Library/LaunchAgents/p2p.agent.plist; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/p2p.agent.plist
-          sleep 12
-          echo "== a daemon, as this user"; cat /tmp/daemon.txt
-          echo "== an agent"; cat /tmp/agent.txt
-          log show --last 2m --predicate 'eventMessage CONTAINS[c] "local network"' 2>/dev/null | tail -20 | cut -c1-300
-          npm ci > /dev/null 2>&1; npm ci --prefix hub > /dev/null 2>&1; node scripts/build.mjs | tail -1
-          export CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-          for t in policies offline; do echo "--- $t, by root"; sudo env "PATH=$PATH" "CHROME_PATH=$CHROME_PATH" node hub/test/$t.mjs > /tmp/$t.txt 2>&1; grep -n "^ok\|^FAIL\|median\|rror\|expected\|FAILED\|found after\|in .* ms" /tmp/$t.txt | cut -c1-300 | head -40; done; true
+          s() { for a in "$@"; do printf '<string>%s</string>' "$a"; done; }
+          daemon() { N=$1; plist "$N" "$2" "$3" | sed 's/^ *//' > /tmp/p2p.$N.plist; sudo cp /tmp/p2p.$N.plist /Library/LaunchDaemons/; sudo chown root:wheel /Library/LaunchDaemons/p2p.$N.plist; sudo launchctl bootstrap system /Library/LaunchDaemons/p2p.$N.plist; sleep 9; echo "== $N"; cat /tmp/$N.txt; }
+          sudo mkdir -p /opt/p2p; sudo cp "$NODE" /opt/p2p/node; sudo cp $D/x.mjs /opt/p2p/x.mjs; sudo chmod -R a+rX /opt/p2p
+          user() { echo "<key>UserName</key><string>$1</string>"; }
+          daemon asnobody "$(user nobody)" "$(s /opt/p2p/node /opt/p2p/x.mjs asnobody 0)"
+          daemon asdaemon "$(user daemon)" "$(s /opt/p2p/node /opt/p2p/x.mjs asdaemon 0)"
+          daemon asroot "" "$(s /opt/p2p/node /opt/p2p/x.mjs asroot 0)"
+          daemon dropsfirst "" "$(s /opt/p2p/node /opt/p2p/x.mjs dropsfirst 0 first)"
+          daemon dropslater "" "$(s /opt/p2p/node /opt/p2p/x.mjs dropslater 0 later)"
+          daemon bysudo "" "$(s /usr/bin/sudo -u runner /opt/p2p/node /opt/p2p/x.mjs bysudo 0)"
+          daemon bysu "" "$(s /usr/bin/su runner -c "/opt/p2p/node /opt/p2p/x.mjs bysu 0")"
+          screencapture -x /tmp/shots/1-before.png; echo "shot $?"
+          daemon asrunner "$(user runner)" "$(s /opt/p2p/node /opt/p2p/x.mjs asrunner 15000)"
+          screencapture -x /tmp/shots/2-daemon.png; sleep 8; cat /tmp/asrunner.txt
+          mkdir -p ~/Library/LaunchAgents; plist agent "" "$(s /opt/p2p/node /opt/p2p/x.mjs agent 60000)" | sed 's/^ *//' > ~/Library/LaunchAgents/p2p.agent.plist; launchctl bootstrap gui/$U ~/Library/LaunchAgents/p2p.agent.plist
+          sleep 8; screencapture -x /tmp/shots/3-agent.png
+          osascript -e 'tell application "System Events" to get name of every process whose visible is true' ; osascript -e 'tell application "System Events" to get name of every window of process "UserNotificationCenter"'
+          osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to get name of every button of window 1'
+          osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to click button "Allow" of window 1'
+          sleep 4; screencapture -x /tmp/shots/4-after.png; sleep 3; echo "== agent"; cat /tmp/agent.txt
+          echo "== by the runner, afterwards"; /opt/p2p/node $D/x.mjs runner 0
+          echo "== as a daemon, afterwards"; sudo launchctl kickstart -k system/p2p.asrunner; sleep 8; tail -2 /tmp/asrunner.txt
+          for f in /tmp/shots/*.png; do sips -Z 1000 $f --out ${f%.png}.jpg -s format jpeg -s formatOptions 50 > /dev/null; echo "@@ $(basename $f .png) $(base64 -i ${f%.png}.jpg | tr -d '\n')"; done; true
