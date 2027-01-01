@@ -31,7 +31,8 @@ Then the hub starts with the computer, and again if it should ever end. That's f
 
 - On **Linux** it's a service of systemd (`pair2peer-hub`), which starts before anybody signs in. Setting that up takes an administrator, once. The hub then runs as you, may write to nothing but its own folder, and has the small part that makes a Wi-Fi
   started as root only when it needs it. `journalctl -u pair2peer-hub` shows what it says.
-- On a **Mac** and on **Windows** it starts as soon as you sign in. It takes no administrator. (Windows starts it again only then, too.)
+- On a **Mac** it starts as soon as you sign in, and takes no administrator. The first time, the Mac asks whether “node” may find devices on local networks. Choose *Allow*: without that no phone gets an answer.
+- On **Windows** it also starts as soon as you sign in, without an administrator. (If it should end, Windows starts it again only then, too.)
 
 For a newer version, do the same again with its number at the end: `npx https://alexandrosm.github.io/pair2peer/hub.tgz?4.17.0 install`. It remembers the options.
 
@@ -125,6 +126,8 @@ The hub hands out the files in that folder instead of the demo, and its code lea
 ## If phones don't get there
 
 - Where there's no internet, they have to be in the same network. Guest Wi-Fi often keeps devices apart.
+- On a **Mac**, look in System Settings → Privacy & Security → Local Network whether *node* is switched on, or the program that you've typed the command in. (Apple's own Terminal needs nothing there.)
+- **Windows** asks once whether Node.js may be reached from the network. If somebody has said no to that, allow it under Windows Security → Firewall → *Allow an app through firewall*.
 - A firewall on the computer has to let in UDP on the ports 4434, 4435 and 5353 (that's how phones find the hub by themselves), and TCP on 8080 for the page. For its own Wi-Fi also UDP on 5301 and TCP on 8480. (With firewalld,
   on Fedora, it does that itself.)
 - From elsewhere it helps if the router opens ports by itself. Look for UPnP in its settings. (On a FRITZ!Box that's *Permit independent port sharing* for this computer.)
@@ -162,7 +165,8 @@ The hub's folder holds its key and its code. Printed codes depend on it, so keep
 - `test/elsewhere.mjs`: a hub at home, and a phone with mobile data. Each is in a network of its own, and the router at home is a real one (miniupnpd). That takes root, and without it nothing happens.
 - `test/wifi.mjs`: the hub's own Wi-Fi, and phones that join it, close the page, and come back. Likewise with root. Here there are cables instead of a radio, and a script instead of NetworkManager. On GitHub both are real, with radios that
   Linux pretends (`RADIO=1`).
-- `test/stays.mjs`: one command installs it, it comes back after being killed, and another command takes it away. On Linux, a Mac and Windows, on computers of GitHub's that are thrown away afterwards.
+- `test/stays.mjs`: one command installs it, it comes back after being killed, and another command takes it away. On Linux, Windows and a Mac, where it also says yes when macOS asks. That's for computers that are thrown away
+  afterwards, such as GitHub's. The first three run on all of these, too.
 - `test/android.mjs`: whole phones in that Wi-Fi, with Google's own Android 16 and 17 in the emulator, and mobile data on. Android brings up the app, somebody closes it, and gets back to it.
 
 `npm run test:browsers` in the project has all three join with one scan. With hub and phone on networks of their own, joined by a switch (December 2026, 6 tries each):

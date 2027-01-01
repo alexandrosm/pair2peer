@@ -51,7 +51,7 @@ const MAX_LISTED = 32;
 
 export const toHex = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
 const isId = s => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
-export const cleanName = s => String(s ?? '').replace(/[^\w .'-]/g, '').trim().slice(0, 30) || 'Device';
+export const cleanName = s => [...String(s ?? '').replace(/[^\p{L}\p{M}\p{N}_ .'-]/gu, '').trim()].slice(0, 30).join('') || 'Device';
 
 // May this one be somewhere else? What we know of the way to it is ways.js's business. Then others need an address of it
 // that is good from outside, too.

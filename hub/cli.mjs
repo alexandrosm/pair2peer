@@ -43,6 +43,8 @@ const HELP = `A hub: a computer that is always there for your phones. They conne
 ${policies()}
   ${ME} people               who has been in
   ${ME} throw-out "Pixel 8"  this one doesn't get in any more, whatever code it has
+  ${ME} take-back "Pixel 8"  and now it does again, like anybody else
+  ${ME} owner "Pixel 8"      this one can change all of that, too, from its phone. The first one that gets in can do so anyway
 
 For starting it:
   --name "Kitchen"     what it's called. It remembers that
@@ -77,7 +79,14 @@ const kept = name => { try { return JSON.parse(fs.readFileSync(path.join(state, 
 const given = { ...stays && kept('options.json'), ...typed };
 const aboutPolicy = () => `Who gets in${Object.hasOwn(POLICIES, String(people.policy)) ? ` (${people.policy})` : ''}: ${policyOf(people.policy).about}`;
 const when = at => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-const row = p => `  ${p.id.slice(0, 8)}  ${p.name.padEnd(24)} in since ${when(p.since)}, last seen ${when(p.seen)}`;
+const row = p => `  ${p.id.slice(0, 8)}  ${p.name.padEnd(24)} in since ${when(p.since)}, last seen ${when(p.seen)}${people.owners.some(o => o.id === p.id) ? ', owner' : ''}`;
+/** The one that somebody means with the words after the command. Otherwise it stops here, and says who there is. `out`: it has been thrown out. */
+function one(out = false) {
+  const which = rest.join(' '), them = which ? people.find(which, out) : [];
+  if (them.length === 1) return them[0];
+  const others = them.length ? them : people.list.filter(p => !!p.out === out);
+  return stop(others.length ? `${them.length ? 'More than one goes by that' : which ? 'Nobody goes by that' : 'Who'}? Say one of these, or what its line starts with:\n${others.map(row).join('\n')}` : out ? 'Nobody has been thrown out.' : 'Nobody has been in yet.');
+}
 
 /** Says what the code is, and what comes of it. `shown`: what the hub has kept about it, as in show() below. */
 function tell({ name, label, wifi, hands }, first = true) {
@@ -150,6 +159,7 @@ const commands = {
     const options = Object.keys(added).length || !again ? added : kept('options.json') ?? {};
     if (options.app) options.app = path.resolve(options.app);
     if (options.wifi !== undefined) await checkWifi(options.wifi);
+    if (typed.name) people.hub = typed.name;
     if (!again && !await isFree(Number(options.port ?? 4434))) stop('A hub is running on this computer already. End that one first, with Ctrl+C where it runs.');
     keep('options.json', options);
     fs.rmSync(path.join(state, 'shown.json'), { force: true });
@@ -181,26 +191,34 @@ const commands = {
   },
 
   'throw-out'() {
-    const which = rest.join(' '), them = which ? people.find(which) : [];
-    if (them.length === 1) {
-      people.throwOut(them[0].id);
-      stop(`${them[0].name} is out, and doesn't get in again, whatever code it has.`, 0);
-    }
-    const others = them.length ? them : people.list.filter(p => !p.out);
-    stop(others.length ? `${them.length ? 'More than one goes by that' : which ? 'Nobody goes by that' : 'Who'}? Say one of these, or what its line starts with:\n${others.map(row).join('\n')}` : 'Nobody has been in yet.');
+    const { id, name } = one();
+    people.throwOut(id);
+    stop(`${name} is out, and doesn't get in again, whatever code it has.`, 0);
+  },
+
+  'take-back'() {
+    const { id, name } = one(true);
+    people.takeBack(id);
+    stop(`${name} gets in again, like anybody else.`, 0);
+  },
+
+  owner() {
+    const { id, name } = one();
+    people.setOwner(id);
+    stop(`${name} is an owner now: on its phone it taps the hub to say who gets in, or to throw somebody out.`, 0);
   },
 
   async start() {
-    if (given.name) people.hub = given.name;
+    if (given.name && !(stays && people.hub)) people.hub = given.name;       // (somebody may have given it another one since it has been installed)
     const own = ['app', '../dist'].map(dir => fileURLToPath(new URL(dir, import.meta.url))).find(dir => fs.existsSync(path.join(dir, 'index.html')));
     const files = given.app ? path.resolve(given.app) : own ?? null;
     if (given.app && !fs.existsSync(path.join(files, 'index.html'))) stop(`There's no index.html in ${files}.`);
     const number = (name, usual) => { const n = given[name] === undefined ? usual : Number(given[name]); return Number.isInteger(n) && n > 0 && n < 65536 ? n : stop(`--${name} takes a port: a number below 65536.`); };
     const port = number('port', 4434);
-    let shown = null, said = null, blocked = false, hub = null, wifi = null;
+    let shown = null, said = null, hub = null, wifi = null;
     const end = async code => { await Promise.race([hub?.close(), new Promise(resolve => setTimeout(resolve, 3000))]); await wifi?.close(); process.exit(code); };
     if (given.wifi !== undefined) wifi = await makeWifi(given.wifi, why => { console.log(`\nThe Wi-Fi is gone. ${why}`); end(1); });
-    const name = people.hub ?? given.wifi ?? `Hub ${os.hostname().split('.')[0]}`;
+    const name = people.hub ?? given.wifi ?? `Hub ${os.hostname().split('.')[0]}`, isFirst = !people.list.length;
     // The code is another one if this computer gets another address, or if the internet comes or goes.
     const show = () => {
       if (!hub) return;
@@ -208,12 +226,12 @@ const commands = {
         said = hub.newest;
         console.log(`\nThere's a newer version, ${said}. To get it, ${stays ? '' : 'stop this one (Ctrl+C) and '}type\n  ${stays ? `npx ${PROGRAM}?${said} install` : byNpx ? `npx ${PROGRAM}?${said}` : `npm install -g ${PROGRAM}`}`);
       }
-      const first = shown === null, same = hub.label === shown, now = hub.blocked !== blocked;
-      if (same && !now) return;
-      const all = { name, label: shown = hub.label, wifi: wifi && { name: wifi.name, address: wifi.address, password: wifi.password }, hands: hub.hands && !given.offline && !given.app, blocked: blocked = hub.blocked };
-      keep('shown.json', all);
-      if (now) console.log(blocked ? BLOCKED : '\nNow phones get through.');
-      if (same) return;
+      const all = { name: hub.name, label: hub.label, wifi: wifi && { name: wifi.name, address: wifi.address, password: wifi.password }, hands: hub.hands && !given.offline && !given.app, blocked: hub.blocked };
+      if (JSON.stringify(all) === JSON.stringify(shown)) return;
+      const first = shown === null, before = shown;
+      keep('shown.json', shown = all);
+      if (all.blocked !== (before?.blocked ?? false)) console.log(all.blocked ? BLOCKED : '\nNow phones get through.');
+      if (all.label === before?.label) return;
       // What a service says ends up in a log, and the code is nobody's business there.
       if (stays) console.log(`${name} is on.`); else tell(all, first);
     };
@@ -230,7 +248,7 @@ const commands = {
     show();
     const canType = inTerminal && !wifi;
     if (hub.outside && !wifi && !stays) console.log(`Phones that aren't in this network can use it, too. Somebody who is in has to let those in.${canType ? ' Or press Enter for a code that does, for the next 5 minutes.' : ''}\n`);
-    console.log(`${aboutPolicy()}\nTo change that or anything else, see\n  ${ME} help\n`);
+    console.log(`${aboutPolicy()}\n${isFirst ? 'The first phone that gets in can change that, and see who has been here: tap the hub in the app. Or see' : 'To change that or anything else, tap the hub in the app, or see'}\n  ${ME} help\n`);
     // The code above is for good, so there may be pictures of it somewhere. This one somebody has to read right now.
     if (hub.outside && canType) process.stdin.on('data', () => console.log(`\nFor the next 5 minutes, from anywhere:\n\n${qrText(hub.shows)}\n`)).unref?.();
     // Say goodbye, and have the router close the way in. Twice: at once.
