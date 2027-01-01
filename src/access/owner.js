@@ -2,6 +2,7 @@
 // set it up, and can make others owners, too (hub/people.mjs). So that takes no second code either. The hub says whether it's us, and does what its owners want. Nobody else hears of it.
 //
 // Messages, over the connection to those that say `owns` in their hello: door { owner: { name, policy, about, policies, people } }, whenever something about that is new. door { owner: null }: it isn't us any more.
+// Everybody hears who has been thrown out: door { who, out: true }. Those who have it only from the hub drop it, too.
 // And back: door { owner: … } with { policy }, { name }, { out: id }, { back: id } or { own: id, yes }
 
 import { cleanName } from '../group/group.js';

@@ -1009,6 +1009,7 @@ export class Pair2Peer extends Emitter {
       return void this.#ways.receive(link, msg);
     }
     if (msg.type === 'door' && msg.owner !== undefined) return this.#onOwner(link, msg.owner);
+    if (msg.type === 'door' && msg.out === true) return this.#onOut(link, msg.who);
     if (msg.type === 'door') return msg.who === undefined ? this.#gate.receiveDoor(link, msg) : this.#onVisitor(link, msg);
     this.#deliver(link, msg);
   }
@@ -1151,6 +1152,14 @@ export class Pair2Peer extends Emitter {
     hub.manage = ownerOf(state, this.#group.id, wish => this.#group?.send({ type: 'door', owner: wish }, [hub]));
     if (hub.manage && isNew) this.emit('news', { kind: 'owner', name: hub.name });
     this.#changed();
+  }
+
+  /** A hub has thrown this one out. If we have it only from there, nobody answers for it any more. */
+  #onOut(hub, who) {
+    const link = hub.hub && this.links.find(l => l.id === who && l.via?.id === hub.id);
+    if (!link) return;
+    this.#wayBack.end(link);
+    this.#group.drop(link, `${hub.name} doesn't want it any more`);
   }
 
   /** One of the two doesn't want this. `news`: what to say about it. */

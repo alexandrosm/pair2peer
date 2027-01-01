@@ -14,6 +14,7 @@
 //
 // Messages, over the connection to a member: door { who, name, away }: someone is waiting, perhaps one that isn't in this network. door { who, left }: that wasn't its number, so many tries
 // left. door { who, gone }: it's settled, or they have left. And back: door { who, number }, or door { who, no }. Those for its owners are in src/access/owner.js.
+// And door { who, out }, to those that say `owns` in their hello: this one has been thrown out, and we don't answer for it any more.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -227,7 +228,12 @@ export async function startHub({ address = null, port = 4434, state = './state',
   /** What has come of it, or of what somebody has typed on this computer meanwhile. */
   function lookAround() {
     for (const visitor of [...visitors.values()]) visitor.look();
-    for (const link of group.links) if (people.known(link.id) === 'no') group.drop(link);
+    for (const link of group.links) {
+      if (people.known(link.id) !== 'no') continue;
+      group.drop(link);
+      // The others have it from us.
+      group.send({ type: 'door', who: link.id, out: true }, group.links.filter(l => l.owns));
+    }
     for (const [id, until] of refused) if (until < Date.now()) refused.delete(id);
     tellOwners();
   }

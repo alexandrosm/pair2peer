@@ -177,14 +177,14 @@ export class Group extends EventTarget {
     this.#reconcile();
   }
 
-  /** Say goodbye to this one, and stay with the others. */
-  drop(link) {
+  /** Say goodbye to this one, and stay with the others. `reason`: if it isn't that somebody here wants it so. */
+  drop(link, reason = LET_GO) {
     if (this.#links.get(link.id) !== link) return;
     this.send({ type: 'bye', only: true }, [link]);
     this.#left.set(link.id, Infinity);
     const { close } = link;
     link.close = () => setTimeout(close, BYE_MS);
-    this.remove(link, LET_GO);
+    this.remove(link, reason);
   }
 
   send(msg, to = this.links) {

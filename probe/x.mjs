@@ -1,28 +1,31 @@
-// Two phones in Chrome with its coming ban, one scan, and how long each step takes.
+// The part of hub/test/join.mjs that takes so long on Windows with the coming ban, with what the pages say.
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { startServer, launchBrowser, openApp, sleep } from '../test/e2e/helpers.mjs';
-const server = await startServer(), browser = await launchBrowser(['--force-fieldtrials=WebRTC-NoSdpMangleUfrag/Enabled/']);
-for (let i = 0; i < 4; i++) {
-  const t0 = Date.now(), logs = [], open = async name => { const d = await openApp(browser, server.url, { as: async p => { p.on('console', m => logs.push([Date.now(), name, m.text().slice(0, 170)])); } }); return d; };
-  const [a, b] = [await open('A'), await open('B')];
-  await sleep(1500);
-  const t = Date.now();
-  await b.page.evaluate(x => pair2peer.accept(x), await a.page.evaluate(() => Array.from(pair2peer.code)));
-  await Promise.all([a, b].map(d => d.page.waitForFunction(() => pair2peer.members.length === 1, { timeout: 40000 }))).then(() => console.log(`== try ${i + 1}: linked after ${Date.now() - t} ms`), () => console.log(`== try ${i + 1}: not linked after ${Date.now() - t} ms`));
-  await sleep(300);
-  for (const [at, who, text] of logs) console.log(`${String(at - t).padStart(7)} ${who} ${text}`);
-  await Promise.all([a, b].map(d => d.context.close()));
+import { startHub } from '../hub/hub.mjs';
+const server = await startServer(), state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
+const hub = await startHub({ state, port: 4434, app: server.url, log() {} });
+const browser = await launchBrowser(['--force-fieldtrials=WebRTC-NoSdpMangleUfrag/Enabled/']);
+for (let i = 0; i < 6; i++) {
+  const t = Date.now(), logs = [], say = (who, text) => logs.push([Date.now(), who, text]);
+  const open = async (name, hash = '') => openApp(browser, server.url + hash, { as: async p => { p.on('console', m => { const text = m.text(); if (!/^(Mail:|WebSocket)/.test(text)) say(name, text.slice(0, 200)); }); } });
+  const members = n => d => d.page.waitForFunction(k => pair2peer.members.length === k, { timeout: 45000 }, n);
+  const [a, b, c] = [await open('A'), await open('B'), await open('C')];
+  try {
+    say('-', 'B scans A');
+    await b.page.evaluate(x => pair2peer.accept(x), await a.page.evaluate(() => Array.from(pair2peer.code)));
+    await Promise.all([a, b].map(members(1))); say('-', 'A and B are linked');
+    await a.page.waitForFunction(() => pair2peer.phase === 'offering', { timeout: 12000 });
+    say('-', 'A scans the hub');
+    await a.page.evaluate(x => pair2peer.accept(x), Array.from(hub.code));
+    await Promise.all([a, b].map(members(2))); say('-', 'A and B are at the hub');
+    await a.page.waitForFunction(l => pair2peer.link === l, { timeout: 5000 }, hub.link);
+    const d = await open('D', new URL(await a.page.evaluate(() => pair2peer.link)).hash); say('-', 'D has the link');
+    await Promise.all([a, b, d].map(members(3))); say('-', 'all are linked');
+    await d.context.close();
+  } catch (err) { say('-', `FAILED ${err.message.split('\n')[0]}`); }
+  console.log(`== try ${i + 1}: ${Date.now() - t} ms`);
+  const slow = Date.now() - t > 9000;
+  if (slow || i === 0) for (const [at, who, text] of logs) console.log(`${String(at - t).padStart(7)} ${who} ${text}`);
+  await Promise.all([a, b, c].map(x => x.context.close()));
 }
-// How long does it take to open sockets here?
-const page = await browser.newPage();
-await page.goto(server.url);
-console.log(await page.evaluate(async () => {
-  const out = [];
-  for (const n of [1, 8, 32, 64]) {
-    const t = performance.now(), pcs = Array.from({ length: n }, () => new RTCPeerConnection());
-    await Promise.all(pcs.map(async pc => { pc.createDataChannel('x'); const done = new Promise(r => { pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && r(); }); await pc.setLocalDescription(); await done; }));
-    out.push(`${n} connections with sockets: ${Math.round(performance.now() - t)} ms`);
-    pcs.forEach(pc => pc.close()); await new Promise(r => setTimeout(r, 500));
-  }
-  return out;
-}));
-await browser.close(); await server.close(); process.exit();
+await browser.close(); await hub.close(); await server.close(); process.exit();

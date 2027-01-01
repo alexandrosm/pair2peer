@@ -251,6 +251,70 @@ await check('thrown out: it is gone at once, and doesn\'t get in again, whatever
   await close(a);
 });
 
+await check('its owner: the first one says who gets in, throws somebody out, takes that back and shares it. Nobody else can', async () => {
+  await start();
+  const [a, b] = [await open(), await open()], tap = async (d, css) => { await until(d, x => document.querySelector(x), css); await ask(d, x => document.querySelector(x).click(), css); };
+  const rows = d => ask(d, () => [...document.querySelectorAll('#room-apps [data-key]')].map(r => r.dataset.key)), back = async d => { await ask(d, () => history.back()); await sleep(200); };
+  const enterHub = async d => { await tap(d, '#devices [data-kind=one]:has(small)'); await until(d, () => document.querySelector('#room-apps [data-key=draw]')); };
+  await scan(a);
+  await isIn(a);
+  await status(a, 'You were the first one at Spark');
+  await scan(b);
+  await Promise.all([a, b].map(d => isIn(d, 2)));
+  for (const d of [a, b]) await enterHub(d);
+  await until(a, () => document.querySelector('[data-key=people] small')?.textContent === '2, and all of them are here');
+  assert.deepEqual([await rows(a), await rows(b)], [['draw', 'print', 'policy', 'people', 'name'], ['draw', 'print']]);
+  // Whatever its app says.
+  const [first, second] = hub.people.list.map(p => p.id).reverse(), linkOf = id => hub.group.links.find(l => l.id === id), says = (id, owner) => hub.group.dispatchEvent(new CustomEvent('message', { detail: { link: linkOf(id), msg: { type: 'door', owner } } }));
+  for (const wish of [{ policy: 'closed' }, { out: first }, { own: second }, { name: 'Mine' }]) says(second, wish);
+  says(first, { policy: 'whatever' });
+  assert.deepEqual([hub.people.policy, hub.name, hub.people.owners.map(p => p.id), hub.group.size], ['home', 'Spark', [first], 2]);
+
+  await tap(a, '[data-key=policy]');
+  await tap(a, '#policies [data-key=party]');
+  await until(a, () => document.querySelector('#policies [aria-checked=true]')?.dataset.key === 'party');
+  assert.equal(hub.people.policy, 'party');
+  const c = await open();
+  await join(c);
+  await isIn(c, 3);
+  assert.equal(hub.group.links.find(l => ![first, second].includes(l.id)).as, 'guest');
+  await close(c);
+  await back(a);
+
+  await tap(a, '[data-key=people]');
+  await tap(a, `#people [data-key="${second}"]`);
+  await tap(a, '#throw-out');
+  await until(b, () => !pair2peer.members.length);
+  await until(a, () => document.querySelector('#person-about').textContent === 'It has been thrown out.');
+  await scan(b);
+  await status(b, "didn't let this device in");
+  await tap(a, '#throw-out');                          // now it takes that back, and there's nothing more to say about a stranger
+  await until(a, () => document.querySelector('#people') && !document.querySelector('#person-about'));
+  await sleep(500);
+  await scan(b);
+  await isIn(b, 2);
+  await tap(a, `#people [data-key="${second}"]`);
+  await tap(a, '#share');
+  await enterHub(b);
+  await until(b, () => document.querySelector('[data-key=policy]'));
+  assert.deepEqual(hub.people.owners.map(p => p.id).sort(), [first, second].sort());
+  await back(a);
+  await back(a);
+
+  await tap(a, '[data-key=name]');
+  await until(a, () => document.querySelector('#hub-name')?.value === 'Spark');
+  await ask(a, () => { document.querySelector('#hub-name').value = 'Küche'; document.querySelector('.person button').click(); });
+  await until(a, () => document.querySelector('#screen-title').textContent === 'Küche' && document.querySelector('#room-apps'));
+  await until(b, () => document.querySelector('#screen-title').textContent === 'Küche');
+  const d = await open();
+  await until(d, () => document.querySelector('#nearby button')?.textContent.includes('Küche'));
+  // Somebody types it on that computer meanwhile.
+  hub.people.setOwner(second, false);
+  await until(b, () => !document.querySelector('[data-key=policy]'));
+  assert.deepEqual([a, b, c, d].map(x => x.errors), [[], [], [], []]);
+  await close(a, b, d);
+});
+
 await check('moved: a code with an old address finds it all the same, closed or not', async () => {
   for (const [policy, address] of [['home', ADDRESS.replace(/\d+$/, n => (Number(n) + 77) % 250)], ['closed', '10.77.1.5']]) {
     await start({ address });
