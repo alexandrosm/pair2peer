@@ -31,7 +31,7 @@ import { decide, mayLetIn, policyOf } from '../src/access/policy.js';
 import { decodeMessage, encodeMessage } from '../src/net/protocol.js';
 import { openFront, sdpOf } from './front.mjs';
 import { makeKeys } from './keys.mjs';
-import { addressFor, findRoute, isHere, lanAddress } from './address.mjs';
+import { addressFor, findRoute, isHere, lanAddress, mayTalk } from './address.mjs';
 import { hangNameplate } from './nameplate.mjs';
 import { Outside } from './outside.mjs';
 import { People } from './people.mjs';
@@ -51,6 +51,7 @@ const WAIT_MS = 10 * 60000;      // how long somebody may wait, and how long a n
 const LOOK_MS = 3000;            // how often to look whether the policy or the list has been changed
 const MOVED_MS = 20000;          // and whether this computer has got another address
 const SHUT_MS = 500;             // for the last words to get there
+const ALLOWED_MS = 1000;         // how often to look whether somebody has allowed us to talk to phones
 const FRESH_MS = 5 * 60000;      // for how long a code is on a screen. The one before it is good for as long again
 
 export { lanAddress } from './address.mjs';
@@ -270,6 +271,8 @@ export async function startHub({ address = null, port = 4434, state = './state',
   }).catch(err => log(`Phones need the code, because they can't find the hub by themselves: ${err.message}`));
   let last = ours();
   const moving = setInterval(async () => { await findRoute(); if (ours() !== last) { last = ours(); out?.look(); changed(); } }, MOVED_MS);
+  let blocked = !await mayTalk();
+  const asking = blocked && setInterval(async () => { if (!blocked || !await mayTalk()) return; blocked = false; clearInterval(asking); changed(); }, ALLOWED_MS);
   return {
     name, group, store, people, visitors, outside: out,
     /** For phones on this network. It's good for as long as the hub has its key, wherever it is. */
@@ -285,10 +288,12 @@ export async function startHub({ address = null, port = 4434, state = './state',
     /** Are the phones in our own Wi-Fi online? Null if there's no such Wi-Fi. */
     get online() { return portal?.online ?? null; },
     get web() { return web?.port ?? null; },
+    /** Does this computer keep us from talking to phones until somebody allows it? (A Mac) */
+    get blocked() { return blocked; },
     /** The version of the app on the web, if we know. */
     get newest() { return net.version ?? null; },
     async close() {
-      for (const timer of [look, moving, renew]) clearInterval(timer);
+      for (const timer of [look, moving, renew, asking]) clearInterval(timer);
       net.close();
       portal?.close();
       web?.close();

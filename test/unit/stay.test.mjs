@@ -22,9 +22,8 @@ test('the hub runs as whoever has set it up, and only the part for the Wi-Fi as 
 });
 
 test('likewise for a Mac and for Windows', () => {
-  const node = lastingNode('/opt/homebrew/Cellar/node@22/22.11.0/bin/node'), plist = plistFor({ user: 'x', node, state: '/Users/x/a & b' });
+  const node = lastingNode('/opt/homebrew/Cellar/node@22/22.11.0/bin/node'), plist = plistFor({ node, state: '/Users/x/a & b' });
   assert.equal(lastingNode('/usr/local/bin/node'), '/usr/local/bin/node');
-  assert.ok(plist.includes('<key>UserName</key><string>x</string>'), plist);
   assert.ok(plist.includes('<array><string>/opt/homebrew/opt/node@22/bin/node</string><string>/Users/x/a &#38; b/program/pair2peer-hub.mjs</string><string>--state</string><string>/Users/x/a &#38; b</string></array>'), plist);
   assert.equal(commandFor({ node: 'C:\\Program Files\\nodejs\\node.exe', state: 'C:\\Users\\x y\\hub' }), 'conhost.exe --headless "C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\x y\\hub\\program\\pair2peer-hub.mjs" --state "C:\\Users\\x y\\hub" --stays');
 });

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, execSync } from 'node:child_process';
+import { execFileSync, execSync, spawn } from 'node:child_process';
 import { launchBrowser, openApp, sleep, startServer } from '../../test/e2e/helpers.mjs';
 import { linkToCode } from '../../src/codec/link.js';
 
@@ -20,6 +20,11 @@ const say = (text, t) => console.log(`ok   ${text}${t ? ` (${Date.now() - t} ms)
 /** Those of the hub, as one text. With Node 20 there are two (cli.mjs). */
 const pid = () => (platform === 'win32' ? sh('powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \\"Name=\'node.exe\'\\" | Where-Object { $_.CommandLine -like \'*--stays*\' }).ProcessId"') : sh('pgrep -f "[p]air2peer-hub.mjs --state"')).split(/\s+/).join();
 
+// A Mac asks whether the hub may talk to others in the network. There's nobody at GitHub's, so this presses the button.
+const allow = platform === 'darwin' && spawn('sh', ['-c', `while sleep 1; do osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to click button "Allow" of window 1' && echo pressed; done`], { stdio: ['ignore', 'pipe', 'ignore'] });
+let pressed = 0;
+if (allow) allow.stdout.on('data', () => pressed++);
+
 let t = Date.now(), failed = null;
 const web = await startServer(), browser = await launchBrowser();
 try {
@@ -28,6 +33,7 @@ try {
   assert.ok(link, said);
   assert.match(said, /^Spark is on\.[\s\S]*From now on it starts with this computer/m);
   say('one command installs it, and it is on', t);
+  if (/only once you've allowed that/.test(said)) { await sleep(100); assert.ok(pressed); say('this Mac has asked whether it may talk to phones, and somebody has said yes'); }
   assert.ok(fs.readdirSync(state).includes('shown.json'));
   if (platform !== 'win32') assert.equal(fs.statSync(path.join(state, 'shown.json')).mode & 0o77, 0);
   assert.ok(npx('code').includes(link));
@@ -79,6 +85,12 @@ try {
     sh('sudo ip netns del phone');
   }
 
+  // The same again, for a newer version. It remembers what it's called, and its code is the same one.
+  t = Date.now();
+  const once = npx('install');
+  assert.ok(once.includes(link) && /^Spark is on\./m.test(once), once);
+  say('installed once more, and its code is the same one', t);
+
   assert.match(npx('uninstall'), /doesn't start with this computer any more/);
   await until('end of it', () => !pid(), 10000);
   assert.ok(fs.existsSync(path.join(state, 'key.pem')), 'its key stays');
@@ -91,9 +103,10 @@ try {
   failed = err;
   console.log(`FAIL ${err.stack}`);
   if (platform === 'linux') console.log(sh('systemctl status pair2peer-hub.service --no-pager; journalctl -u pair2peer-hub -u pair2peer-hub-wifi@* -u pair2peer-hub-wifi.socket --no-pager | tail -60'));
-  if (platform === 'darwin') console.log(sh(`cat "${state}/log.txt"; launchctl print system/io.github.alexandrosm.pair2peer-hub | head -40`));
+  if (platform === 'darwin') console.log(sh(`cat "${state}/log.txt"; launchctl print gui/$(id -u)/io.github.alexandrosm.pair2peer-hub | head -40`));
   try { npx('uninstall'); } catch { /* then it isn't there */ }
 }
+allow?.kill?.();
 await browser.close();
 await web.close();
 process.exit(failed ? 1 : 0);

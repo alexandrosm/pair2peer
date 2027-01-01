@@ -86,6 +86,9 @@ function tell({ name, label, wifi, hands }, first = true) {
   else if (hands) console.log("There's no internet here, so phones get the app from this computer.\n");
 }
 
+// (A Mac, see mayTalk() in address.mjs.)
+const BLOCKED = '\nYour Mac lets the hub talk to phones only once you\'ve allowed that. When it asks whether “node” may find devices on local networks, choose Allow.\n(If you haven\'t typed this in Terminal, but in another program, it asks about that one.) No question there? Then switch it on in System Settings → Privacy & Security → Local Network.';
+
 const inTerminal = process.stdin.isTTY && process.stdout.isTTY;
 /** Could it make a Wi-Fi of its own? Otherwise it stops here. If this computer would have to leave another one for that, somebody has to agree. */
 async function checkWifi(name) {
@@ -150,11 +153,13 @@ const commands = {
     if (!again && !await isFree(Number(options.port ?? 4434))) stop('A hub is running on this computer already. End that one first, with Ctrl+C where it runs.');
     keep('options.json', options);
     fs.rmSync(path.join(state, 'shown.json'), { force: true });
-    if (process.platform !== 'win32' && process.getuid() !== 0 && inTerminal) console.log('To start with the computer it needs an administrator, once. This may ask for your password.');
+    if (process.platform === 'linux' && process.getuid() !== 0 && inTerminal) console.log('To start with the computer it needs an administrator, once. This may ask for your password.');
     try { stay.install({ from: path.dirname(fileURLToPath(import.meta.url)), state, wifi: options.wifi !== undefined }); } catch (err) { stop(err.message); }
-    for (const end = Date.now() + 40000; !kept('shown.json'); await new Promise(resolve => setTimeout(resolve, 200))) if (Date.now() > end) stop(`It has been installed, but doesn't start.${stay.log ? ` What it says about that:\n  ${stay.log}` : ''}`);
+    const until = async (is, ms) => { for (const end = Date.now() + ms; !is(); await new Promise(resolve => setTimeout(resolve, 200))) if (Date.now() > end) return false; return true; };
+    if (!await until(() => kept('shown.json'), 40000)) stop(`It has been installed, but doesn't start.${stay.log ? ` What it says about that:\n  ${stay.log}` : ''}`);
+    if (kept('shown.json').blocked) { console.log(BLOCKED); await until(() => !kept('shown.json')?.blocked, 120000); }
     tell(kept('shown.json'));
-    stop(`From now on it starts with this computer${process.platform === 'win32' ? ', as soon as you sign in' : ''}. To see the code again:\n  ${ME} code\n`, 0);
+    stop(`From now on it starts with this computer${process.platform === 'linux' ? '' : ', as soon as you sign in'}. To see the code again:\n  ${ME} code\n`, 0);
   },
 
   uninstall() {
@@ -192,7 +197,7 @@ const commands = {
     if (given.app && !fs.existsSync(path.join(files, 'index.html'))) stop(`There's no index.html in ${files}.`);
     const number = (name, usual) => { const n = given[name] === undefined ? usual : Number(given[name]); return Number.isInteger(n) && n > 0 && n < 65536 ? n : stop(`--${name} takes a port: a number below 65536.`); };
     const port = number('port', 4434);
-    let shown = null, said = null, hub = null, wifi = null;
+    let shown = null, said = null, blocked = false, hub = null, wifi = null;
     const end = async code => { await Promise.race([hub?.close(), new Promise(resolve => setTimeout(resolve, 3000))]); await wifi?.close(); process.exit(code); };
     if (given.wifi !== undefined) wifi = await makeWifi(given.wifi, why => { console.log(`\nThe Wi-Fi is gone. ${why}`); end(1); });
     const name = people.hub ?? given.wifi ?? `Hub ${os.hostname().split('.')[0]}`;
@@ -203,9 +208,12 @@ const commands = {
         said = hub.newest;
         console.log(`\nThere's a newer version, ${said}. To get it, ${stays ? '' : 'stop this one (Ctrl+C) and '}type\n  ${stays ? `npx ${PROGRAM}?${said} install` : byNpx ? `npx ${PROGRAM}?${said}` : `npm install -g ${PROGRAM}`}`);
       }
-      if (hub.label === shown) return;
-      const first = shown === null, all = { name, label: shown = hub.label, wifi: wifi && { name: wifi.name, address: wifi.address, password: wifi.password }, hands: hub.hands && !given.offline && !given.app };
+      const first = shown === null, same = hub.label === shown, now = hub.blocked !== blocked;
+      if (same && !now) return;
+      const all = { name, label: shown = hub.label, wifi: wifi && { name: wifi.name, address: wifi.address, password: wifi.password }, hands: hub.hands && !given.offline && !given.app, blocked: blocked = hub.blocked };
       keep('shown.json', all);
+      if (now) console.log(blocked ? BLOCKED : '\nNow phones get through.');
+      if (same) return;
       // What a service says ends up in a log, and the code is nobody's business there.
       if (stays) console.log(`${name} is on.`); else tell(all, first);
     };

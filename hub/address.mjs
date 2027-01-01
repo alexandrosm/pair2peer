@@ -2,6 +2,7 @@
 
 import dgram from 'node:dgram';
 import os from 'node:os';
+import { PLATE } from '../src/pairing/nameplate.js';
 
 // Networks that are only inside of this computer, or that go elsewhere: containers, virtual machines and VPNs.
 const VIRTUAL = /^(docker|br-|veth|virbr|vmnet|vboxnet|lxc|lxd|podman|cni|flannel|utun|tun|tap|wg|ppp|zt|tailscale|ham|awdl|llw|vEthernet|VirtualBox|VMware)/i;
@@ -45,6 +46,16 @@ export const findRoute = () => new Promise(resolve => {
   const socket = dgram.createSocket('udp4'), end = address => { route = address; try { socket.close(); } catch { /* it never opened */ } resolve(address); };
   socket.once('error', () => end(null));
   socket.connect(53, '192.0.2.1', () => end(socket.address().address));
+});
+
+/**
+ * May we talk to others on this network? On a Mac somebody has to allow that, unless the hub has been started in Apple's own Terminal (TN3179). Until then the system says that there's no way there. The first try
+ * is what makes it ask, and so it has to be one that no others mind: an empty message to where hubs listen.
+ */
+export const mayTalk = () => new Promise(resolve => {
+  if (process.platform !== 'darwin' || !nets().length) return resolve(true);
+  const socket = dgram.createSocket('udp4');
+  socket.send(new Uint8Array(1), PLATE.port, PLATE.group, err => { socket.close(); resolve(err?.code !== 'EHOSTUNREACH'); });
 });
 
 /** The address that phones at home should call, or null if this computer is on no network. */
