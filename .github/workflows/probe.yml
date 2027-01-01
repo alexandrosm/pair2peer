@@ -6,6 +6,10 @@ jobs:
   radio:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        firewall: ['', 'ufw', 'firewalld']
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -13,28 +17,16 @@ jobs:
       - run: npm ci > /dev/null && npm ci --prefix hub > /dev/null && node scripts/build.mjs | tail -2
       - run: |
           sudo apt-get update -qq
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq network-manager wpasupplicant iw dnsmasq-base nftables udhcpc > /dev/null 2>&1
-          sudo env "PATH=$PATH" CHROME_PATH=/usr/bin/google-chrome RADIO=1 node hub/test/wifi.mjs
-      - if: always()
-        run: sudo env "PATH=$PATH" CHROME_PATH=/usr/bin/google-chrome node hub/test/wifi.mjs
-  android:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        api: ['36', '37.2']
-        online: ['', '1']
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with: { node-version: 22 }
-      - run: npm ci > /dev/null && npm ci --prefix hub > /dev/null && node scripts/build.mjs | tail -2
-      - run: |
-          sudo apt-get update -qq; sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq dnsmasq-base nftables libpulse0 libnss3 libxcb-cursor0 libxkbfile1 libxkbcommon-x11-0 > /dev/null 2>&1
-          (yes | sudo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator "system-images;android-${{ matrix.api }};google_apis;x86_64" > /tmp/sdk.log 2>&1) || tail -c 600 /tmp/sdk.log
-      - run: sudo env "PATH=$PATH" "ANDROID_HOME=$ANDROID_HOME" "JAVA_HOME=$JAVA_HOME" "ONLINE=${{ matrix.online }}" THEN=probe/x.mjs SHOTS=/tmp/shots node hub/test/android.mjs ${{ matrix.api }}
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq network-manager wpasupplicant iw dnsmasq-base nftables udhcpc ${{ matrix.firewall }} > /dev/null 2>&1
+          ls -la /run/wpa_supplicant; systemctl cat wpa_supplicant | grep ExecStart
+      - if: matrix.firewall == 'ufw'
+        run: sudo ufw allow 22/tcp; sudo ufw --force enable; sudo ufw status verbose; sudo iptables -S INPUT | head -20
+      - if: matrix.firewall == 'firewalld'
+        run: sudo systemctl start firewalld; sudo firewall-cmd --state; sudo firewall-cmd --info-zone=nm-shared; sudo systemctl restart NetworkManager; nmcli general
+      - run: sudo env "PATH=$PATH" CHROME_PATH=/usr/bin/google-chrome RADIO=1 node hub/test/wifi.mjs
       - if: always()
         run: |
-          sudo apt-get install -y -qq imagemagick > /dev/null 2>&1
-          for f in /tmp/shots/*.png; do sudo chmod a+r "$f"; convert "$f" -resize 400x -quality 55 "/tmp/$(basename "$f" .png).jpg" || continue; echo "SHOT $(basename "$f" .png) $(base64 -w0 "/tmp/$(basename "$f" .png).jpg")"; done
+          sudo modprobe mac80211_hwsim radios=1; sleep 2; W=$(ls /sys/class/net | grep wlan | head -1)
+          (echo "{\"name\":\"x\",\"password\":\"abcd-2345-wxyz\",\"address\":\"198.18.7.1\"}"; sleep 12) | sudo node hub/wifi-root.mjs &
+          sleep 9; ls -la /run/wpa_supplicant; sudo wpa_cli -i $W status; sudo wpa_cli -i $W deauthenticate 02:00:00:00:09:00; sudo nft list ruleset | grep -v "^#" | head -60; sudo iptables -S | head -40; sudo firewall-cmd --info-zone=nm-shared || true
+          wait; sudo nft list tables; true

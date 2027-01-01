@@ -37,7 +37,7 @@ test('its password and its address stay what they are, since printed codes depen
 });
 
 /** A computer with these radios. `fails`: what NetworkManager won't do. */
-function computer(radios, { route = '', fails = null, lacks = [] } = {}) {
+function computer(radios, { route = '', fails = null, lacks = [], firewall = '' } = {}) {
   const done = [];
   return { done, run: async (program, args) => {
     const line = [program, ...args].join(' ');
@@ -48,6 +48,8 @@ function computer(radios, { route = '', fails = null, lacks = [] } = {}) {
     if (line.includes('WIFI-PROPERTIES.AP')) return `WIFI-PROPERTIES.AP:${radios.find(r => line.endsWith(r.device)).able === false ? 'no' : 'yes'}`;
     if (line.startsWith('ip ')) return route;
     if (line.includes('GENERAL.STATE')) return 'GENERAL.STATE:activated';
+    if (line === 'iptables -w -S INPUT') return firewall;
+    if (program === 'firewall-cmd' && firewall === 'firewalld') return 'running\n';
     if (program === 'firewall-cmd') throw Object.assign(new Error('not found'), { code: 'ENOENT' });
     return '';
   } };
@@ -71,12 +73,30 @@ test('what it has NetworkManager do is all taken back, also if that goes wrong',
   assert.ok(line('device set wlan0 managed yes') > 0 && line('redirect to :8480') > 0 && line('connection add save no') > line('redirect') && line('connection up') > line('connection add'), good.done.join('\n'));
   assert.match(good.done[line('connection add')], /ssid Kitchen 802-11-wireless\.mode ap .*wifi-sec\.psk abcd-2345-wxyz .*ipv4\.method shared ipv4\.addresses 198\.18\.7\.1\/24/);
   assert.ok(await wifi.check());
-  await wifi.close();
-  assert.ok(!fs.existsSync(config) && /connection delete/.test(good.done.at(-2)) && /delete table inet pair2peer_hub/.test(good.done.at(-1)));
+  await wifi.again('02:00:00:00:00:01');
+  assert.deepEqual(good.done.slice(-2), ['wpa_cli -i wlan0 deauthenticate 02:00:00:00:00:01', 'iw dev wlan0 station del 02:00:00:00:00:01']);
+  const after = async (it, close) => { const from = it.done.length; await close(); return it.done.slice(from).join('\n'); }, all = /connection down.*\n.*connection delete.*\n.*delete table inet pair2peer_hub/;
+  assert.match(await after(good, wifi.close), all);
+  assert.ok(!fs.existsSync(config));
   const bad = computer([{ device: 'wlan0' }], { fails: 'connection up' });
   await assert.rejects(openWifi({ ...what, run: bad.run }), /no can do/);
-  assert.ok(!fs.existsSync(config) && /delete table/.test(bad.done.at(-1)));
+  assert.ok(!fs.existsSync(config) && all.test(bad.done.slice(bad.done.findIndex(l => l.includes('connection up'))).join('\n')));
   await assert.rejects(openWifi({ ...what, run: computer([{ device: 'wlan0' }], { lacks: ['nft'] }).run }), { code: 'NO_RULES' });
+});
+
+test('a firewall of the computer lets in what phones need there, and only from there', async t => {
+  const what = { name: 'Kitchen', password: 'abcd-2345-wxyz', address: '198.18.7.1', config: path.join(folder(t), 'hub.conf'), wait: 0 }, its = (it, part) => it.done.filter(l => l.includes(part));
+  const none = computer([{ device: 'wlan0' }], { firewall: '-P INPUT ACCEPT\n-A INPUT -i wlan0 -p udp -m udp --dport 67 -j nm-sh-in-wlan0\n' });
+  await openWifi({ ...what, run: none.run });
+  assert.deepEqual([its(none, '-I INPUT'), its(none, 'add-port')], [[], []]);
+  const ufw = computer([{ device: 'wlan0' }], { firewall: '-P INPUT DROP\n-A INPUT -j ufw-before-logging-input\n' }), wifi = await openWifi({ ...what, run: ufw.run });
+  const added = its(ufw, '-I INPUT'), from = ufw.done.length;
+  assert.deepEqual(added, ['iptables -w -I INPUT -i wlan0 -p udp -m multiport --dports 67,4434,4435,5353,5301 -j ACCEPT', 'iptables -w -I INPUT -i wlan0 -p tcp -m multiport --dports 8080:8089,5301,8480 -j ACCEPT']);
+  await wifi.close();
+  assert.deepEqual(ufw.done.slice(from).filter(l => l.startsWith('iptables')), added.map(l => l.replace('-I', '-D')));
+  const fedora = computer([{ device: 'wlan0' }], { firewall: 'firewalld' });
+  await openWifi({ ...what, run: fedora.run });
+  assert.deepEqual(its(fedora, 'add-port').map(l => l.split('--add-port=')[1]), ['67/udp', '4434/udp', '4435/udp', '5353/udp', '5301/udp', '8080-8089/tcp', '5301/tcp', '8480/tcp']);
 });
 
 const ask = (name, type = 1) => Buffer.concat([Buffer.from([0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0]), ...name.split('.').map(l => Buffer.from([l.length, ...Buffer.from(l)])), Buffer.from([0, 0, type, 0, 1])]);

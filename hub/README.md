@@ -137,12 +137,15 @@ The hub's folder holds its key and its code. Printed codes depend on it, so keep
 
 ## Tests
 
-`npm run test:hub` runs all of these in Chrome, and so does every change on GitHub. With `BROWSER=firefox` or `webkit` the first two also run in those. Nothing here has run with real phones yet.
+`npm run test:hub` runs all of these in Chrome, and so does every change on GitHub. With `BROWSER=firefox` or `webkit` most of them also run in those. Real Android has been through the last one. An iPhone hasn't been through any.
 
 - `test/offline.mjs`: one scan where there's no internet, and the phone has the app and is in.
 - `test/policies.mjs`: every policy, a hub that has moved, one that throws somebody out, and phones that get there twice at once. (`STRICT=1`: with Chrome's coming ban on changed ICE credentials.)
 - `test/join.mjs`: the same phones over and over, several at once, and a hub that starts again. With that ban, too.
-- `test/elsewhere.mjs`: a hub at home, and a phone with mobile data. Each is in a network of its own, and the router at home is a real one (miniupnpd). That takes root, so it isn't part of the others.
+- `test/elsewhere.mjs`: a hub at home, and a phone with mobile data. Each is in a network of its own, and the router at home is a real one (miniupnpd). That takes root, and without it nothing happens.
+- `test/wifi.mjs`: the hub's own Wi-Fi, and phones that join it, close the page, and come back. Likewise with root. Here there are cables instead of a radio, and a script instead of NetworkManager. On GitHub both are real, with radios that
+  Linux pretends (`RADIO=1`).
+- `test/android.mjs`: whole phones in that Wi-Fi, with Google's own Android 16 and 17 in the emulator, and mobile data on. Android brings up the app, somebody closes it, and gets back to it.
 
 `npm run test:browsers` in the project has all three join with one scan. With hub and phone on networks of their own, joined by a switch (December 2026, 6 tries each):
 
@@ -153,7 +156,7 @@ The hub's folder holds its key and its code. Printed codes depend on it, so keep
 | Firefox | 1.1 to 1.3 s | 0.1 to 0.2 s | 0.6 to 0.7 s |
 | WebKit | 2.7 to 2.9 s | 0.5 to 0.6 s | 1.3 to 2.4 s |
 
-Without internet, from the scan to being in, the app included: Chrome 0.6 to 0.9 s, Firefox 1.6 s, WebKit 0.7 s.
+Without internet, from the scan to being in, the app included: Chrome 0.6 to 0.9 s, Firefox 1.6 s, WebKit 0.7 s. In the hub's own Wi-Fi, from the moment that the phone has looked whether it's online: Chrome 0.4 to 0.7 s.
 
 From elsewhere, in Chrome, likewise (January 2027, in imitated networks that take no time themselves; over the real internet every step takes some tens of milliseconds more):
 

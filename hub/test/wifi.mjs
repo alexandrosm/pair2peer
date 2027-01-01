@@ -1,4 +1,5 @@
-// The hub's own Wi-Fi: a phone joins it, and then? In Chrome, or in Firefox or WebKit (test/browsers has them): BROWSER=firefox. It's started as people start it, by its command line.
+// The hub's own Wi-Fi: a phone joins it, and then? In Chrome, or in Firefox or WebKit (test/browsers has them): BROWSER=firefox. Then without what is about Android's window, since that's Chrome inside. The hub is
+// started as people start it, by its command line.
 //
 //   npm run build && (cd hub && npm install) && sudo env "PATH=$PATH" node hub/test/wifi.mjs [part of a scenario's name…]      V=1 for logs
 //
@@ -104,14 +105,19 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
 
   const until = (page, fn, arg, timeout = 15000) => (isChrome ? page.waitForFunction(fn, { timeout, polling: 20 }, arg) : page.waitForFunction(fn, arg, { timeout, polling: 20 })).catch(err => { throw new Error(`${String(fn).slice(0, 90)}: ${err.message.split('\n')[0]}`); });
   /** A browser on that phone, or that window. `again`: what the last one there has kept. (Chrome asks first before it opens an http address on the web. Android's window doesn't, so it starts where that is led to.) */
-  const browse = async (ns, { ua = WINDOW, url = CHECK, again = null } = {}) => {
-    const [, to] = check(ns, url, ua);
+  const browse = async (ns, { ua = isChrome ? WINDOW : which === 'webkit' ? IPHONE : undefined, url = CHECK, again = null } = {}) => {
+    const [, to] = check(ns, url, ua ?? 'Firefox');
     const program = isChrome ? process.env.CHROME_PATH || '/usr/bin/google-chrome' : other.executablePath(), run = path.join(tmp, `browser-${ns}.sh`), profile = again ?? fs.mkdtempSync(path.join(tmp, 'phone-'));
     fs.writeFileSync(run, `#!/bin/sh\nexec ip netns exec ${ns} ${program} "$@"\n`, { mode: 0o755 });
     const b = isChrome ? await puppeteer.launch({ executablePath: run, pipe: true, userDataDir: profile, args: ['--headless=new', '--no-sandbox', '--no-proxy-server', `--user-agent=${ua}`] })
       : await other.launchPersistentContext(profile, { executablePath: run, userAgent: ua, ...(which === 'firefox' && { firefoxUserPrefs: { 'network.proxy.type': 0 } }) });
     browsers.push(b);
     const page = isChrome ? (await b.pages())[0] : b.pages()[0] ?? await b.newPage(), t = Date.now();
+    // (Two iPhones look each other up by name. There's nobody here who would answer to that, so put in the address.)
+    if (which === 'webkit') await page.addInitScript(ip => {
+      const { get } = Object.getOwnPropertyDescriptor(RTCPeerConnection.prototype, 'localDescription');
+      Object.defineProperty(RTCPeerConnection.prototype, 'localDescription', { get() { const d = get.call(this); return d && { type: d.type, sdp: d.sdp.replace(/[\w-]+\.local/g, ip) }; } });
+    }, within(ns, 'ip -4 -br addr show wlan0').trim().split(/\s+/)[2].split('/')[0]);
     if (process.env.V) page.on('console', m => console.log(`       ${ns} ${((Date.now() - t) / 1000).toFixed(1)} ${m.text().slice(0, 200)}`));
     await page.goto(to || url);
     const isIn = (n = 1, ms = 15000) => until(page, k => window.pair2peer?.members.filter(m => m.open).length === k, n, ms).then(() => Date.now() - t);
@@ -120,7 +126,7 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
 
   let failed = 0, isOnline = false;
   const wanted = process.argv.slice(2), check1 = async (name, online, fn) => {
-    if (wanted.length && !wanted.some(w => name.includes(w))) return;
+    if ((wanted.length && !wanted.some(w => name.includes(w))) || (!isChrome && /Android|page again/.test(name))) return;
     isOnline = online;
     wire(online);
     for (const old of [state, path.join(tmp, 'iw')]) fs.rmSync(old, { recursive: true, force: true });
@@ -155,7 +161,7 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
     assert.equal(await a.ask(() => pair2peer.shown), hub.code);
     await until(a.page, () => document.querySelector('#status').textContent.includes('Wi-Fi “Kitchen; "1"”'));
     join('wb', hub);
-    const b = await browse('wb', { ua: IPHONE, url: 'http://captive.apple.com/hotspot-detect.html' });
+    const b = await browse('wb', { ...which !== 'firefox' && { ua: IPHONE }, url: 'http://captive.apple.com/hotspot-detect.html' });
     await Promise.all([a.isIn(2), b.isIn(2)]);
     assert.equal(check('wa')[0], '302', 'it needs that page for as long as there is no internet');
     // Somebody closes the window, and comes back by the notification.

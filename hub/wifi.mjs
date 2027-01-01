@@ -13,7 +13,7 @@ const PROFILE = 'pair2peer hub', TABLE = 'pair2peer_hub';
 const CONFIG = '/etc/NetworkManager/dnsmasq-shared.d/pair2peer-hub.conf';
 /** Where things are at the hub's address in there. Phones come to the ports 53 and 80, and only root may use those, so they're led on from there to `names` and `pages`. `ask`: dnsmasq, which knows names. */
 export const PORTS = { names: 5301, pages: 8480, ask: 5300 };
-const OPEN = { udp: '67, 4434, 4435, 5353', tcp: '8080-8089' };           // what else of this computer phones may use: an address, the hub, its nameplate, and the app
+const opens = ({ names, pages }) => ({ udp: ['67', '4434', '4435', '5353', names], tcp: ['8080-8089', names, pages] });           // what phones may use of this computer: an address, the hub, its nameplate, the app, and names
 const AT_HOME = '10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15';
 const READY_MS = 15000;          // for a radio that has just been turned on, or when the computer has just started
 const LETTERS = 'abcdefghjkmnpqrstuvwxyz23456789', MOST_NAME = 32;       // (without those that look like others)
@@ -83,8 +83,8 @@ export const rules = (device, { address, internet = true, ports = PORTS }) => `t
     iifname != "${device}" accept
     ct state established,related accept
     meta l4proto { icmp, igmp } accept
-    udp dport { ${OPEN.udp}, ${ports.names} } accept
-    tcp dport { ${OPEN.tcp}, ${ports.names}, ${ports.pages} } accept
+    udp dport { ${opens(ports).udp.join(', ')} } accept
+    tcp dport { ${opens(ports).tcp.join(', ')} } accept
     drop
   }
   chain forward { type filter hook forward priority filter - 5; policy accept;
@@ -103,13 +103,16 @@ dhcp-lease-max=240
  */
 export async function openWifi({ name, password, address, internet = true, ports = PORTS, run = call, config = CONFIG, wait = READY_MS }) {
   const nmcli = (...args) => run('nmcli', args), nft = text => run('nft', [text]);
+  await nmcli('radio', 'wifi', 'on').catch(() => {});
+  const { device, state } = await pickRadio({ run, wait }), open = Object.entries(opens(ports));
+  // A firewall of this computer would keep the phones from all of it. ufw (Ubuntu) and others use these rules,
+  const letIn = how => Promise.all(open.map(([kind, list]) => run('iptables', ['-w', how, 'INPUT', '-i', device, '-p', kind, '-m', 'multiport', '--dports', list.join().replaceAll('-', ':'), '-j', 'ACCEPT'])));
   const clean = async () => {
     for (const what of ['down', 'delete']) await nmcli('--wait', '10', 'connection', what, PROFILE).catch(() => {});
     await nft(`delete table inet ${TABLE}`).catch(() => {});
+    await letIn('-D').catch(() => {});
     fs.rmSync(config, { force: true });
   };
-  await nmcli('radio', 'wifi', 'on').catch(() => {});
-  const { device, state } = await pickRadio({ run, wait });
   await clean();                 // in case the last time it didn't get to that
   try {
     if (state === 'unmanaged') await nmcli('device', 'set', device, 'managed', 'yes');
@@ -120,9 +123,10 @@ export async function openWifi({ name, password, address, internet = true, ports
     await nmcli('connection', 'add', 'save', 'no', 'type', 'wifi', 'ifname', device, 'con-name', PROFILE, 'autoconnect', 'no', 'ssid', name, '802-11-wireless.mode', 'ap', '802-11-wireless.band', 'bg',
       'wifi-sec.key-mgmt', 'wpa-psk', 'wifi-sec.psk', password, 'wifi-sec.proto', 'rsn', 'wifi-sec.pairwise', 'ccmp', 'wifi-sec.group', 'ccmp', 'wifi-sec.pmf', 'disable',
       'ipv4.method', 'shared', 'ipv4.addresses', `${address}/24`, 'ipv6.method', 'disabled');
-    // firewalld (Fedora) lets such a network have addresses and names, and nothing else.
+    if (/^-P INPUT DROP|-j (ufw\S*|DROP|REJECT)/m.test(await run('iptables', ['-w', '-S', 'INPUT']).catch(() => ''))) await letIn('-I').catch(() => {});
+    // and firewalld (Fedora) lets a network like this have addresses and names, and nothing else. It forgets this by itself.
     if (await run('firewall-cmd', ['--state']).then(out => /^running/.test(out), () => false)) {
-      for (const [kind, list] of Object.entries({ udp: `${OPEN.udp}, ${ports.names}`, tcp: `${OPEN.tcp}, ${ports.names}, ${ports.pages}` })) for (const port of list.split(', ')) await run('firewall-cmd', ['--zone=nm-shared', `--add-port=${port}/${kind}`]).catch(() => {});
+      for (const [kind, list] of open) for (const port of list) await run('firewall-cmd', ['--zone=nm-shared', `--add-port=${port}/${kind}`]).catch(() => {});
     }
     await nmcli('--wait', '60', 'connection', 'up', PROFILE);
   } catch (err) {
@@ -135,8 +139,11 @@ export async function openWifi({ name, password, address, internet = true, ports
       if (/:activated$/m.test(await nmcli('-t', '-f', 'GENERAL.STATE', 'connection', 'show', PROFILE).catch(() => ''))) return true;
       return nmcli('--wait', '60', 'connection', 'up', PROFILE).then(() => true, () => false);
     },
-    /** Have this phone join once more: it loses the Wi-Fi, and comes back by itself. */
-    again: mac => run('iw', ['dev', device, 'station', 'del', mac]).catch(() => {}),
+    /** Have this phone join once more: it's told that it has lost the Wi-Fi, and comes back by itself. (If we can't tell it so, it finds out when it sends the next thing.) */
+    async again(mac) {
+      const told = await run('wpa_cli', ['-i', device, 'deauthenticate', mac]).catch(() => '');
+      if (!/^OK/m.test(told)) await run('iw', ['dev', device, 'station', 'del', mac]).catch(() => {});
+    },
     close: clean,
   };
 }

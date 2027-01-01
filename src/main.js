@@ -119,7 +119,7 @@ function showPhase() {
 }
 
 // (Nobody vouches for the address of a computer at home, such as a hub, and then a page may not use the camera.)
-const NO_CAMERA_HERE = pageFrom() ? 'This page came without the internet, so it can\'t use the camera. Let the other phone scan the code above.' : 'The browser only allows the camera on secure (https://) pages.';
+const NO_CAMERA_HERE = pageFrom() ? 'This page comes from the hub and not from the web, so it can\'t use the camera. Let the other phone scan the code above.' : 'The browser only allows the camera on secure (https://) pages.';
 
 function cameraProblem(err) {
   switch (err?.name) {
