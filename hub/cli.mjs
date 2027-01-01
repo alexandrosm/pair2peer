@@ -16,7 +16,7 @@ const VERSION = typeof __P2P_VERSION__ === 'undefined' ? null : __P2P_VERSION__;
 // How it was started, for when we say what else there is to type.
 const byNpx = process.env.npm_command === 'exec', ME = !VERSION ? 'npm run hub --' : byNpx ? `npx ${PROGRAM}` : 'pair2peer-hub';
 const isNewer = (a, b) => { const [x, y] = [a, b].map(v => /^(\d+)\.(\d+)\.(\d+)$/.exec(v ?? '')?.slice(1).map(Number)), at = x?.findIndex((n, i) => n !== y?.[i]) ?? -1; return !!y && at >= 0 && x[at] > y[at]; };
-const OPTIONS = { name: 'string', state: 'string', app: 'string', link: 'string', address: 'string', port: 'string', web: 'string', offline: 'boolean', help: 'boolean' };
+const OPTIONS = { name: 'string', state: 'string', app: 'string', link: 'string', address: 'string', port: 'string', web: 'string', here: 'boolean', offline: 'boolean', help: 'boolean' };
 const policies = () => Object.entries(POLICIES).map(([name, { about }]) => `    ${name.padEnd(8)} ${about}`).join('\n');
 const HELP = `A hub: a computer that is always there for your phones. They connect to it with one scan, find it again by themselves, and meet there.
 
@@ -28,7 +28,8 @@ ${policies()}
 
 For starting it:
   --name "Kitchen"     what it's called. It remembers that
-  --offline            phones get the app from this computer, even where there's internet
+  --here               only for phones in this network. Otherwise the same code is good from anywhere, and the hub asks the router to let them through
+  --offline            without the internet altogether. Phones get the app from this computer
   --app <folder>       hand out a web page of your own instead of the demo
   --link <address>     and where that page is on the web, if it is
   --state <folder>     where it keeps its key, and who has been in. Otherwise that's ~/.pair2peer-hub
@@ -104,14 +105,20 @@ const commands = {
     try {
       hub = await startHub({
         name, port, state, files, address: given.address ?? null, app: given.app ? given.link ?? null : given.link ?? APP, id: given.app ? null : 'pair2peer',
-        webPorts: given.web ? [number('web')] : WEB_PORTS, internet: given.offline ? false : null, changed: show,
+        webPorts: given.web ? [number('web')] : WEB_PORTS, internet: given.offline ? false : null, outside: given.here || given.offline ? null : {}, changed: show,
       });
     } catch (err) {
       if (err.code !== 'EADDRINUSE') throw err;
       stop(`A hub is running on this computer already, or something else uses port ${port}. In that case choose another one, such as --port ${port + 6}.`);
     }
     show();
+    const canType = process.stdin.isTTY && process.stdout.isTTY;
+    if (hub.outside) console.log(`Phones that aren't in this network can use it, too. Somebody who is in has to let those in.${canType ? ' Or press Enter for a code that does, for the next 5 minutes.' : ''}\n`);
     console.log(`${aboutPolicy()}\nTo change that or anything else, see\n  ${ME} help\n`);
+    // The code above is for good, so there may be pictures of it somewhere. This one somebody has to read right now.
+    if (hub.outside && canType) process.stdin.on('data', () => console.log(`\nFor the next 5 minutes, from anywhere:\n\n${qrText(hub.shows)}\n`)).unref?.();
+    // Say goodbye, and have the router close the way in. Twice: at once.
+    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { hub.close().finally(() => process.exit(0)); });
   },
 };
 

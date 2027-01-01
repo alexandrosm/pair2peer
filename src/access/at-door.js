@@ -10,7 +10,7 @@ export class AtDoor {
   device = null;
   /** That hub, or null. */
   hub = null;
-  #at = null;                    // for a hub: { name, tries, over, enter, refuse }
+  #at = null;                    // for a hub: { name, away, tries, over, enter, refuse }
 
   constructor(link) {
     this.key = link?.id;
@@ -30,6 +30,8 @@ export class AtDoor {
 
   /** What the other one is called. */
   get name() { return this.#at?.name ?? this.device.name; }
+  /** Is it somewhere else, and not in the hub's network? Then it has read its code there, or has an old picture of it. */
+  get away() { return !!this.#at?.away; }
   /** Is it up to somebody here? Then ask for the number that it shows, and hand it to enter(). */
   get asks() { return this.#at ? !this.#at.over : !!this.#asks?.asking && this.#asks.outcome === null; }
   /** Are we the one that waits? */

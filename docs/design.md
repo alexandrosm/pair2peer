@@ -77,7 +77,7 @@ more. (`src/group/`)
 | `invite` | everyone, while the page is open | shows a code that lets others in; stays on screen for the next one |
 | `introduce` | everyone | connects the members it is linked to with each other |
 | `state` | everyone | gives newcomers the current drawing |
-| `reachable` | hub only | one code that always works: printed, or shown by any member |
+| `reachable` | hub only | one code that always works, from anywhere: printed, or shown by any member |
 | `store` | hub only | keeps things when everyone has left |
 | `serve` | hub only | hands out the app where there's no internet, and then everybody's codes lead there ([protocol 1.9](protocol.md#19-without-internet-a-hub-that-hands-out-the-app)) |
 | `run` | hub only, not built yet | runs programs and models |
@@ -101,7 +101,8 @@ hub's code instead of its own, which works in one scan even where knocking doesn
 own code was used to reach it. An introduction is one member's word: the code that comes through it
 must carry the fingerprint it named, but whether that device belongs is for the members to trust each
 other on. Every member can add others, so a group is as careful as its least careful member. The
-hub's code is of the *printed* kind (below): whoever has seen it and is on the network can join, as far as the hub's policy goes.
+hub's code is of the *printed* kind (below): whoever has seen it and is on the network can join, as far as the hub's policy goes. From elsewhere that takes a code from a screen, or somebody who types in a number
+([protocol 1.10](protocol.md#110-from-elsewhere-with-the-same-code)).
 
 **Limits.** Eight devices, because everyone links to everyone. Beyond that messages should go through
 a hub, which would be another hub-only ability.
@@ -222,17 +223,17 @@ was in, and a setting that asked for more did so by making it harder to connect.
 
 **The facts** ([`policy.js`](../src/access/policy.js)). Someone has our code (`code`: from a screen, a sticker or a link). We went to it (`read`). A
 member brings it along (`via`). It has been in before (`known`), and somebody has made sure of it back then, or has thrown it out. Somebody has just
-read the number on its screen (`number`). And if none of that is so, it has only found us in the network.
+read the number on its screen (`number`). It isn't in our network, and may have our code from an old picture (`away`, only at a hub: [protocol 1.10](protocol.md#110-from-elsewhere-with-the-same-code)). And if none of that is so, it has only found us in the network.
 
 **The policies** say what these are good for. Everyone decides about those who come to them, and nobody else does.
 
-| | has the code | has only found us | known | for |
-|---|---|---|---|---|
-| `home` | member | ask | member | a household. What the app does, too |
-| `party` | member | guest | member | anyone who's here, for as long as they stay |
-| `exhibit` | guest | guest | member | visitors of a thing that stands somewhere. They don't meet each other |
-| `careful` | ask | ask | member, if somebody made sure | where others may see the code. In the app: *Settings → Check new devices* |
-| `closed` | no | no | member | nobody new. Strangers don't find it either |
+| | has the code | has it, but is away | has only found us | known | for |
+|---|---|---|---|---|---|
+| `home` | member | ask | ask | member | a household. What the app does, too |
+| `party` | member | guest | guest | member | anyone who's here, for as long as they stay |
+| `exhibit` | guest | guest | guest | member | visitors of a thing that stands somewhere. They don't meet each other |
+| `careful` | ask | ask | ask | member, if somebody made sure | where others may see the code. In the app: *Settings → Check new devices* |
+| `closed` | no | no | no | member | nobody new. Strangers don't find it either |
 
 A policy is no more than these few answers, so whoever builds something on this can give their own, such as one where the code makes guests and nobody else gets in. If it makes no
 sense, nobody new gets in. Or an app gives a function, which gets the facts and the name, and may ask somebody or look something up before it answers. The device waits at the door meanwhile, and
@@ -306,7 +307,7 @@ where a careless tap is right a third of the time; if a prompt does offer choice
 of these".
 
 **Expiry matters for the hub, not for two phones.** A hub admits whoever scanned it, so its
-on-screen code should expire. So does a phone by default, but each code
+on-screen code expires: since 4.15 members show one that is good for five to ten minutes, and only that one is enough from elsewhere. So does a phone by default, but each code
 admits one device and is on screen only while its owner is pairing. Where new devices are checked, a
 photo of a code gets nobody in. What does go stale is the address: a code is redrawn when
 the phone changes networks.

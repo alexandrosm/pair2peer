@@ -60,6 +60,12 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome
 
+      - name: Phones that are elsewhere, with routers in between
+        run: |
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq miniupnpd nftables > /dev/null
+          sudo env "PATH=$PATH" CHROME_PATH=/usr/bin/google-chrome node hub/test/elsewhere.mjs
+
   build:
     name: Build
     needs: [test, hub]

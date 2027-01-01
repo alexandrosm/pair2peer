@@ -286,11 +286,12 @@ async function acceptCode(scanned) {
   return p.scan(scanned);
 }
 
+const HUB_IS = { guest: 'Nearby. Tap to join as a guest', ask: 'Nearby. Tap to ask to be let in', away: 'Not in this network. Tap to reach it from here' };
 function showNearby() {
   const hubs = p.nearby;
   $('nearby').hidden = !hubs.length;
   fill($('nearby'), hubs.map(hub => row({
-    image: 'hub', name: hub.name, about: hub.found === 'guest' ? 'Nearby. Tap to join as a guest' : 'Nearby. Tap to ask to be let in', 'data-key': hub.id, onclick: () => p.join(hub),
+    image: 'hub', name: hub.name, about: HUB_IS[hub.found], 'data-key': hub.id, onclick: () => p.join(hub),
   })));
 }
 
@@ -305,7 +306,7 @@ p.on('trouble', trouble => {
   const { title, text, steps, allow } = say.trouble(trouble);
   $('trouble-title').textContent = title;
   $('trouble-text').textContent = text;
-  const step = textContent => Object.assign(document.createElement('li'), { textContent }), relay = relayFor(settings, trouble.kind === 'outside'), ours = !!settings.relay;
+  const step = textContent => Object.assign(document.createElement('li'), { textContent }), relay = trouble.hub ? null : relayFor(settings, trouble.kind === 'outside'), ours = !!settings.relay;      // (a hub uses none)
   $('trouble-steps').replaceChildren(...steps.filter(text => !relay || text !== RELAY).map(step));
   // That should have helped. So what about it?
   if (relay && !trouble.early) {

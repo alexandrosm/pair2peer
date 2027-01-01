@@ -49,7 +49,7 @@ import { isInvitation } from './invitations.js';
 import { findNearby } from './nearby.js';
 import { isCard } from './nameplate.js';
 import { HUB_UFRAG, whisper } from './whisper.js';
-import { answersEarly, askWhereWeAre, letIn, once } from '../net/relay.js';
+import { answersEarly, askWhereWeAre, letIn, once, withoutRelay } from '../net/relay.js';
 import { diagnose, lookAround, traffic } from '../net/trouble.js';
 import { Meeting, breathe, getWord, giveWord, placeFrom, portRange, portsOf, waitingCreds } from './meet.js';
 import { newConnection } from './room.js';
@@ -728,9 +728,10 @@ export class PairingSession extends EventTarget {
     const guest = (again && this.#reply.guest) || this.#guestAt(info);   // the same one if we make the reply anew
     if (this.#reply) this.#reply.guest = null;
     this.#drop(this.#reply);
-    const servers = once([...this.#iceServers, ...askWhereWeAre(info)]), waits = answersEarly(info.cands);
+    // A hub hears us wherever we call from, so there it doesn't matter.
+    const hub = info.ufrag === HUB_UFRAG, servers = hub ? [] : once([...this.#iceServers, ...askWhereWeAre(info)]), waits = answersEarly(info.cands);
     const old = info.compact && minutesSince(info.made) >= OLD_MIN;
-    const reply = this.#reply = this.#open({ code: null, to: bytes, info, since, fp: info.fp, old, knocks, byName, waits, hub: info.ufrag === HUB_UFRAG, guest }, servers);
+    const reply = this.#reply = this.#open({ code: null, to: bytes, info, since, fp: info.fp, old, knocks, byName, waits, hub, guest }, servers);
     const { pc, until } = reply;
     pc.addEventListener('datachannel', e => this.#watchChannel(reply, e.channel));
     this.#noteTraffic(reply);
@@ -941,12 +942,14 @@ export class PairingSession extends EventTarget {
     });
   }
 
-  // Calls on whoever made this code. Null if they don't expect letters.
+  // Calls on whoever made this code. Null if they don't expect letters. A hub does, wherever there's internet, but only from those who have its code, and not if all we know is its card.
+  // And it never goes through a relay.
   #guestAt(info, invited = false) {
-    if (!this.#mail || info.derived || info.ufrag === HUB_UFRAG || (info.fpAlg !== 'sha-256' && !info.compact) || !(this.#knocking || invited)) return null;
+    const hub = info.ufrag === HUB_UFRAG;
+    if (!this.#mail || info.derived || (info.fpAlg !== 'sha-256' && !info.compact) || !(hub ? !isCard(info) : this.#knocking || invited)) return null;
     const mine = () => (this.#reply?.guest === guest && !this.#link && !this.#closed ? this.#reply : null);
     const guest = new Guest({
-      mail: this.#mail, secret: info.pwd, certificate: this.#certificate, servers: this.#afar,
+      mail: this.#mail, secret: info.pwd, certificate: this.#certificate, servers: hub ? () => withoutRelay(this.#afar()) : this.#afar, ...(hub && { tries: 1 }),
       who: info.compact ? null : { fp: info.fp }, identify: cert => isAbout(info, cert),
       on: {
         heard: now => {
@@ -1000,10 +1003,11 @@ export class PairingSession extends EventTarget {
       const path = iceUp(reply.pc), sign = this.#knocker?.answered > 0;
       const since = path || sign || !reply.knocks ? reply.heard : reply.knockedAt ?? reply.heard;
       const left = since + (path ? PATH_MS : sign ? SIGN_MS : NO_SIGN_MS) - performance.now();
-      if (left > 0 && !reply.hopeless) return void (reply.afarTimer = setTimeout(() => this.#goOn(reply), Math.min(left, 250)));
+      if (left > 0 && (path || !reply.hopeless)) return void (reply.afarTimer = setTimeout(() => this.#goOn(reply), Math.min(left, 250)));
       console.log('No direct way so far, so we try the internet as well');
       // This one is over, so that there's only one connection that both can go on with. Closing all that knocked would take a while.
       for (const timer of ['lookTimer', 'callTimer']) clearTimeout(reply[timer]);
+      reply.tried = attemptOf(reply);                                       // Firefox says nothing of a connection that is closed
       reply.pc.close();
       reply.drop();
     }
@@ -1013,9 +1017,9 @@ export class PairingSession extends EventTarget {
 
   async #onLost(reply) {
     if (!reply) return;
-    const found = diagnose(await lookAround(reply.pc ? attemptOf(reply) : { ours: [], theirs: [], seen: null }));
+    const found = diagnose(await lookAround(reply.tried ?? (reply.pc ? attemptOf(reply) : { ours: [], theirs: [], seen: null })));
     if (reply !== this.#reply || this.#link || this.#closed) return;
-    this.#emit('trouble', { ...found, kind: 'outside', inside: found.kind, link: reply.invited ? reply.to : null });
+    this.#emit('trouble', { ...found, kind: 'outside', inside: found.kind, hub: !!reply.hub, link: reply.invited ? reply.to : null });
     this.#withdrawReply();
   }
 
@@ -1193,8 +1197,8 @@ export class PairingSession extends EventTarget {
         this.#emit('retry', { reason: "it isn't the device whose code we have", failures: ++this.#failures, both: false });
         return this.#withdrawReply();        // and trying again wouldn't change that
       }
-      // They may be about to take someone else, who has scanned their code as well. If it's one that writes letters, it says which one it takes.
-      if (connection.heard && !await getWord({ channel, early })) return;
+      // They may be about to take someone else, who has scanned their code as well. If it's one that writes letters, it says which one it takes. (A hub takes everybody.)
+      if (connection.heard && !connection.hub && !await getWord({ channel, early })) return;
       if (this.#closed || this.#link || !who || (connection !== this.#offer && connection !== this.#reply)) return;
       const use = () => {
         if (this.#closed || this.#link || channel.readyState !== 'open') return;

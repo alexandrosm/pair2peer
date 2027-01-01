@@ -20,8 +20,25 @@ export function nets(all = interfaces()) {
 function interfaces() { try { return os.networkInterfaces(); } catch { return {}; } }
 
 const toNumber = address => address.split('.').reduce((n, x) => n * 256 + Number(x), 0);
+const netOf = (them, all) => all.find(({ address, netmask }) => (toNumber(address) & toNumber(netmask)) === (toNumber(them) & toNumber(netmask)));
+/** Is this one on a network that we're on? */
+export const isHere = (them, all = nets()) => (them.includes(':') ? global6().some(ours => sameNet6(ours, them)) : them.startsWith('127.') || !!netOf(them, all));
 /** Ours on the network that this one is on. */
-export const addressFor = (them, all = nets()) => all.find(({ address, netmask }) => (toNumber(address) & toNumber(netmask)) === (toNumber(them) & toNumber(netmask)))?.address ?? all[0]?.address ?? null;
+export const addressFor = (them, all = nets()) => ((them.includes(':') ? null : netOf(them, all)) ?? all[0])?.address ?? null;
+
+// ---------- IPv6 ----------
+
+/** An address as its bytes: 4 of them, or 16. */
+export function bytesOf(address) {
+  if (!address.includes(':')) return address.split('.').map(Number);
+  const [front, back = []] = address.split('%')[0].split('::').map(half => (half ? half.split(':') : [])), groups = [...front, ...Array(8 - front.length - back.length).fill('0'), ...back];
+  return groups.flatMap(g => [parseInt(g, 16) >> 8, parseInt(g, 16) & 255]);
+}
+/** One that anybody may call: not a name, and not one that is only good on the computer itself or next to it. */
+export const isPlain = address => /^\d+(\.\d+){3}$/.test(address) || /^[23][\da-f]{3}:[\da-f:]+$/i.test(address);
+/** Those of this computer that anybody may call. They stay what they are on the way, but routers let in only what answers somebody inside. */
+export const global6 = (all = interfaces()) => Object.entries(all).filter(([name]) => !VIRTUAL.test(name)).flatMap(([, its]) => its.filter(i => i.family === 'IPv6' && !i.internal && isPlain(i.address)).map(i => i.address));
+const sameNet6 = (a, b) => bytesOf(a).slice(0, 8).join() === bytesOf(b).slice(0, 8).join();
 
 /** Finds out which of our addresses this computer uses to get out of here. That's the one on the network at home, unless a VPN is in between. Nothing is sent. */
 export const findRoute = () => new Promise(resolve => {

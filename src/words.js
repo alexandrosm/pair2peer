@@ -29,7 +29,8 @@ const STATE = {
   answered: ({ camera, facing }) => (!camera ? 'Almost there. Let the other phone scan this code'
     : facing ? 'Got it. Stay face to face: their camera has to see this code too' : 'Got it. Now let their camera see this code'),
   scanned: () => 'Your turn: point this phone at their screen',
-  hub: () => 'The hub doesn\'t answer. Is this device on the same Wi-Fi as the hub? Join it, then scan again.',
+  hub: ({ away }) => (away ? 'The hub doesn\'t answer. Is it on, and online? If not, this device has to be on the same Wi-Fi.'
+    : 'The hub doesn\'t answer. Is this device on the same Wi-Fi as the hub? Join it, then scan again.'),
   connecting: () => 'Connecting…',
   waiting: ({ us }) => `Waiting for the other device. It connects as soon as ${us} is open there`,
   alone: () => 'This device isn\'t online. The link works as soon as it is',
@@ -46,7 +47,7 @@ const NEWS = {
   gone: ({ link }) => words(link ? 'Someone else has used that link. Ask them for a new one.' : 'That code has just been used. Scan the new one on their screen.', 'warn', 8000),
   old: ({ minutes, sure }) => (sure ? words(`That code is more than ${age(minutes)} old, so nobody answers there. Ask them for a new one.`, 'warn', 12000)
     : words(`That code is more than ${age(minutes)} old. If it's only a picture, ask them for a new one.`, 'warn', 8000)),
-  slow: ({ anywhere }) => (anywhere ? words('Still connecting…', 'info', 10000)
+  slow: ({ anywhere, hub }) => (anywhere ? words(hub ? 'Still connecting… It\'s quicker on the Wi-Fi that the hub is on.' : 'Still connecting…', 'info', 10000)
     : words('Still connecting… Both devices need to be on the same network; guest Wi-Fi often keeps devices apart.', 'warn', 10000)),
   retry: ({ both, failures, anywhere }) => words(both ? 'It didn\'t connect. Looking for the reason…'
     : `That attempt didn't connect, so here is a fresh code.${failures >= 2 && !anywhere ? ' Are both devices on the same Wi-Fi?' : ''}`, 'warn', 6000),
@@ -78,7 +79,7 @@ export function wordsFor({ app: us = 'this app', settings = false } = {}) {
       const { state, connected, max, single, devices } = p, waits = p.doors.find(d => d.asks && d.device);
       if (waits) return words(`${waits.name} is waiting. What number does it show?`, 'turn');
       if (state === 'no-network') return words(p.phase === 'offering' ? NO_NETWORK.title : `${NO_NETWORK.title}. ${NO_NETWORK.text}`, 'warn');
-      return words(STATE[state]?.({ connected, camera, facing, max, single, devices, us }) ?? '', TURN.includes(state) ? 'turn' : state === 'unable' ? 'warn' : 'info');
+      return words(STATE[state]?.({ connected, camera, facing, max, single, devices, us, away: p.online && p.internet }) ?? '', TURN.includes(state) ? 'turn' : state === 'unable' ? 'warn' : 'info');
     },
 
     /** What has just happened, as { text, tone, ms }. */
@@ -95,7 +96,7 @@ export function wordsFor({ app: us = 'this app', settings = false } = {}) {
     /** Who waits at a door, as { title, text, no }. `no`: what a button says that turns it away. Null if it's us who wait. */
     door(door) {
       const { name, hub, device } = door;
-      if (door.asks && hub) return { title: `${name} wants to join ${hub.name}`, text: 'It shows a number. Type that in to let it in.', no: 'Don\'t let it in' };
+      if (door.asks && hub) return { title: `${name} wants to join ${hub.name}`, text: `${door.away ? 'It isn\'t in this network. ' : ''}It shows a number. Type that in to let it in.`, no: 'Don\'t let it in' };
       if (door.asks) return {
         title: `${name} wants to connect`, no: 'Don\'t connect',
         text: door.canShow ? `It ${door.hasCode ? 'has your code' : 'has been here before'}, and shows a number now. Type that in to connect it.`

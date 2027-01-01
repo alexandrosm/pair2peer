@@ -181,6 +181,7 @@ export class Pair2Peer extends Emitter {
       mayLook: () => !this.#paused && !globalThis.document?.hidden && this.#onScreen && !this.#linkCode && !this.#inHub && this.phase === 'offering',
       known: () => (this.connected ? [] : this.#friends.filter(p => p.code && !this.#leftUs.has(p.id))),
       present: id => this.#present(id),
+      mayWrite: () => !!this.#mail && !this.#alone,
       changed: () => this.#tell(),
       join: hub => this.join(hub),
     });
@@ -208,7 +209,7 @@ export class Pair2Peer extends Emitter {
   get code() {
     if (!this.#shown || !this.#session) return null;
     // With a hub among us, it's that one's: it always works, whatever browser this is.
-    const { kind } = this.#shown, bytes = (kind === 'offer' && this.#group?.hub?.code) || this.#shown.bytes, link = kind === 'offer' ? codeToLink(bytes, this.base) : null;
+    const { kind } = this.#shown, { hub } = this.#group ?? {}, bytes = (kind === 'offer' && (hub?.shows ?? hub?.code)) || this.#shown.bytes, link = kind === 'offer' ? codeToLink(bytes, this.base) : null;
     return { kind, bytes, text: codeToText(bytes), link, qr: link ?? bytes };
   }
   /**
@@ -238,7 +239,7 @@ export class Pair2Peer extends Emitter {
   get connected() { return !!this.#group?.size; }
   /** Everyone who waits to get in, here or at a hub that we're in, or where we wait ourselves. */
   get doors() { return [...this.links.map(link => link.atDoor).filter(d => d.asks || d.waits), ...this.#visitors.values()]; }
-  /** Hubs in this network that we could join, as { id, name, found }. `found`: 'guest', or 'ask' if somebody there has to let us in. */
+  /** Hubs that we could join, as { id, name, found }. `found`: 'guest', or 'ask' if somebody there has to let us in. 'away': we've been in that one before, and it isn't in this network. */
   get nearby() { return this.#inHub ? [] : this.#hubs.list; }
   /** The devices that we remember, as { id, name, lastSeen }, the last one first. */
   get known() { return (this.#known?.peers ?? []).map(({ fp, name, lastSeen }) => ({ id: toHex(fp), fp, name, lastSeen })); }
@@ -591,7 +592,7 @@ export class Pair2Peer extends Emitter {
       console.log(`That code is at least ${minutes} minutes old`);
       this.emit('news', { kind: 'old', minutes, sure });
     });
-    on('slow', () => this.emit('news', { kind: 'slow', anywhere: this.anywhere }));
+    on('slow', () => this.emit('news', { kind: 'slow', anywhere: this.anywhere, hub: s.toHub }));
     on('retry', ({ reason, failures, both }) => {
       console.warn('Pairing attempt failed:', reason);
       this.#scanned = false;
@@ -975,8 +976,9 @@ export class Pair2Peer extends Emitter {
     if (['knock-proof', 'meet'].includes(msg.type)) return;   // about how to connect, and we have
     if (msg.type === 'way') {
       if (typeof msg.back === 'string') this.#wayBack.receive(link, msg.back);
-      if (msg.serves !== undefined && link.hub) {
-        link.serves = atHome(msg.serves, this.#o.app);
+      if (link.hub) {
+        if (msg.serves !== undefined) link.serves = atHome(msg.serves, this.#o.app);
+        if (msg.shows !== undefined) link.shows = codeOf(msg.shows, link.id);
         this.#tellCode();
       }
       if (msg.place && link.hello) {
@@ -997,7 +999,7 @@ export class Pair2Peer extends Emitter {
   }
 
   #onHello(link, hello) {
-    const { type, app = 'pair2peer', version, device, keeps, kind, can, code, relay, asks, door, rolls, place, as, serves, ...about } = hello;
+    const { type, app = 'pair2peer', version, device, keeps, kind, can, code, relay, asks, door, rolls, place, as, serves, shows, ...about } = hello;
     // Only a device whose own code we used can be a hub: anyone can say they are one.
     const hub = kind === 'hub' && link.byCode;
     if (!hub && app !== this.#o.app) return this.#part(link, link.via ? null : { kind: 'other-app', app: cleanName(app), name: cleanName(device) });     // at a hub that's nobody's fault
@@ -1005,6 +1007,7 @@ export class Pair2Peer extends Emitter {
     Object.assign(link, {
       version: String(version || 'unknown').slice(0, 40), hub, can: believe(can, hub), code: hub ? codeOf(code, link.id) : null,
       serves: hub ? atHome(serves, this.#o.app) : null,                    // without internet a hub hands out the app itself, and then the codes lead there
+      shows: hub ? codeOf(shows, link.id) : null,                          // a code to show that is good for some minutes only. Whoever has that is here, and not elsewhere with an old picture
       joins: !!kind,                                          // or it can't be introduced to anyone
       relay: typeof relay === 'boolean' ? relay : null,       // does it have one? Null: it doesn't know of such things
       asks: asks === true,                                    // does it ask someone before it uses one for the app?
@@ -1033,7 +1036,7 @@ export class Pair2Peer extends Emitter {
     const ours = s?.addresses ?? [], isNew = !known.find(fp)?.places?.length;
     const place = far ? null : link.hub ? { from: ours[0] } : placeOf(hello.place, ours);
     link.placed = !!place;
-    await known.remember(fp, name, place, link.hub ? link.code : null, this.#sure.has(link.id) || (s?.shown.read && !s.shown.found && !link.via));
+    await known.remember(fp, name, place, link.hub ? link.code : null, this.#sure.has(link.id) || (s?.shown.read && !s.shown.found && !link.via), link.hub && hello.away === true);
     this.emit('remembered', { device: link, first: !!place && isNew });
     this.#tell();
   }
@@ -1093,7 +1096,7 @@ export class Pair2Peer extends Emitter {
   }
 
   /** Someone is waiting to be let in at a hub that we're in, and it asks everybody who is. */
-  #onVisitor(hub, { who, name, left, gone }) {
+  #onVisitor(hub, { who, name, away, left, gone }) {
     if (!hub.hub || typeof who !== 'string') return;
     const key = `${hub.id} ${who}`;
     let visitor = this.#visitors.get(key);
@@ -1103,7 +1106,7 @@ export class Pair2Peer extends Emitter {
       visitor.tries = left;
     } else if (!visitor) {
       const say = msg => this.#group?.send({ type: 'door', who, ...msg }, [hub]);
-      visitor = AtDoor.at(hub, { key, name: cleanName(name), enter: number => say({ number }), refuse: () => { say({ no: true }); this.#endVisit(key); } });
+      visitor = AtDoor.at(hub, { key, name: cleanName(name), away: away === true, enter: number => say({ number }), refuse: () => { say({ no: true }); this.#endVisit(key); } });
       this.#visitors.set(key, visitor);
     }
     this.emit('door', visitor);

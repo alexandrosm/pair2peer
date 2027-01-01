@@ -42,13 +42,13 @@ class Try {
   #say; #trusts; #onOver; #told = false; #found = []; #sending = null; #waiting = []; #timers = []; #over = false;
   answered = false;              // have they said anything?
 
-  /** `waits`: it's up to the other one whether this is the one. */
-  constructor({ no, config, say, trusts = () => true, waits = false, onOpen, onOver }) {
+  /** `waits`: it's up to the other one whether this is the one. `open(config)`: makes a connection. */
+  constructor({ no, config, say, trusts = () => true, waits = false, open = newSocket, onOpen, onOver }) {
     this.no = no;
     this.#say = say;
     this.#trusts = trusts;
     this.#onOver = onOver;
-    this.socket = newSocket(config);
+    this.socket = open(config);
     const { pc, channel } = this.socket;
     pc.addEventListener('icecandidate', ({ candidate }) => { if (this.#told && / udp /i.test(candidate?.candidate)) this.#tell(candidate); });
     const look = () => { if (pc.iceConnectionState === 'failed' || pc.connectionState === 'failed') this.close('nothing gets through'); };
@@ -132,19 +132,21 @@ const tryIt = options => {
 
 /** Waits for guests. */
 export class Host {
-  #box; #config; #card; #admits; #on; #closed = false;
+  #box; #config; #card; #admits; #on; #open; #closed = false;
   #guests = new Map();           // who has said hi -> { at: when that was, fp: who it is, if their code tells }
   #tries = new Map();            // guest -> the one going on
 
   /**
    * `secret`: the password in the code. `card`: resolves to our certificate to show, in base64, or null. `servers()`: ICE servers. `admits(fp)`: may this one come in? If null, it doesn't even get an answer.
-   * `on`: hi(code), the reply of whoever has scanned ours, or null, returns whether that may lead to a direct connection; trying();
+   * `open(config)`: makes a connection, where that isn't a browser's (hub/front.mjs).
+   * `on`: hi(code), the reply of whoever has scanned ours, or null, returns whether that may lead to a direct connection, or resolves to that; trying();
    * open(socket, fp), returns whether it's the one; over(why): that one didn't work.
    */
-  constructor({ mail, secret, certificate, card = null, servers, admits = () => true, on }) {
+  constructor({ mail, secret, certificate, card = null, servers, admits = () => true, open, on }) {
     this.#config = () => ({ iceServers: servers(), ...(certificate && { certificates: [certificate] }) });
     this.#card = card;
     this.#admits = admits;
+    this.#open = open;
     this.#on = on;
     this.#box = mail.open(secret, { greeting: () => ({ type: 'here' }), onLetter: letter => this.#read(letter) });
   }
@@ -157,14 +159,15 @@ export class Host {
   /** Is someone connecting this way? */
   get busy() { return this.#tries.size > 0; }
 
-  #read({ type, from, ...letter }) {
+  async #read({ type, from, ...letter }) {
     if (type === 'hi') {
       const now = performance.now();
       let code = null, fp = null;
       try { code = textToCode(letter.code); ({ fp } = decode(code)); } catch { /* it has none, or not a good one */ }
-      const maybe = this.#on.hi(fp && code);
-      if (now - (this.#guests.get(from)?.at ?? -Infinity) > NOT_SO_FAST_MS) this.#ok(from, !maybe);
+      const before = this.#guests.get(from)?.at ?? -Infinity;
       this.#guests.set(from, { at: now, fp });
+      const maybe = await this.#on.hi(fp && code);
+      if (now - before > NOT_SO_FAST_MS && !this.#closed) this.#ok(from, !maybe);
       return;
     }
     const known = this.#tries.get(from);
@@ -178,7 +181,7 @@ export class Host {
     this.#tries.delete(from);
     if (this.#tries.size >= MOST) return;
     const attempt = tryIt({
-      no: letter.no, config: this.#config(), say: l => this.#box.send({ ...l, to: from }),
+      no: letter.no, config: this.#config(), say: l => this.#box.send({ ...l, to: from }), open: this.#open,
       onOpen: socket => {
         this.#tries.delete(from);
         this.#guests.delete(from);
@@ -204,7 +207,7 @@ export class Host {
 
 /** Calls on a host. */
 export class Guest {
-  #box; #config; #who; #identify; #on;
+  #box; #config; #who; #identify; #tries; #on;
   #host = null; #ready = false; #hailing = false; #code = null; #again = null; #times = 0; #hailedAt = -Infinity;
   #going = false; #try = null; #no = 0; #failures = 0; #closed = false;
 
@@ -212,12 +215,13 @@ export class Guest {
    * `secret`: the password in the code. `who`: the host by its certificate, as { fp, sha1 }, or null if the code doesn't say enough. Then the host
    * shows it, and `identify(certificate)` resolves to who that is, or to null if the code is about another one. `on`: heard(now): the host is there. open(socket). gone(): someone
    * else has used the code. silent(): the host was there, but isn't any more; we keep saying hi. lost(why): it doesn't work, neither directly nor
-   * over the internet.
+   * over the internet, in so many `tries`.
    */
-  constructor({ mail, secret, who, identify = async () => null, certificate, servers, on }) {
+  constructor({ mail, secret, who, identify = async () => null, certificate, servers, tries = TRIES, on }) {
     this.#config = () => ({ iceServers: servers(), ...(certificate && { certificates: [certificate] }) });
     this.#who = who;
     this.#identify = identify;
+    this.#tries = tries;
     this.#on = on;
     this.#box = mail.open(secret, { greeting: () => (this.#hailing ? { type: 'hi', ...(this.#code && { code: this.#code }) } : null), onLetter: letter => this.#read(letter) });
   }
@@ -260,7 +264,7 @@ export class Guest {
           this.hail(this.#code);
           return this.#on.silent();
         }
-        if (++this.#failures % TRIES) this.go();
+        if (++this.#failures % this.#tries) this.go();
         else this.#on.lost(why);
       },
     });

@@ -68,14 +68,14 @@ export async function hangNameplate({ dir, fp, read, log = console.log }) {
   const files = Object.fromEntries(Object.entries(plateKeys()).map(([name, pem]) => { const file = path.join(dir, `${name}.pem`); fs.writeFileSync(file, pem); return [name, file]; }));
   let readers = 0;
   const front = await openFront({
-    port: PLATE.port, shared: true, me: { ...files, fp: PLATE.fp, ufrag: PLATE.ufrag }, pwds: [PLATE.pwd],
+    port: PLATE.port, shared: true, me: { ...files, fp: PLATE.fp, ufrag: PLATE.ufrag }, pwds: () => [PLATE.pwd],
     hear(text) {
       const call = decodeCall(text);
       return call && readers < MOST && call.means(fp, read(null).found === 'no') ? { reply: call.reply, pwd: PLATE.pwd } : null;
     },
-    onOpen({ channel, phone, close }) {
+    onOpen({ channel, from: [address], close }) {
       readers++;
-      channel.send(JSON.stringify({ type: 'nameplate', ...read(addressFor(phone.address)) }));
+      channel.send(JSON.stringify({ type: 'nameplate', ...read(addressFor(address)) }));
       const timer = setTimeout(close, READ_MS, 'it has read it');
       return () => { readers--; clearTimeout(timer); };
     },

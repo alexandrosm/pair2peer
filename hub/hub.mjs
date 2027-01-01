@@ -1,18 +1,18 @@
 // A hub: a member of the group with abilities no browser page can have (see src/group/capabilities.js). It runs on a computer that stays on, and
 // cli.mjs is how somebody there starts it.
 //
-//   reachable   one code that always works: print it, or let any member show it
+//   reachable   one code that always works, in its network and from anywhere else: print it, or let any member show it
 //   serve       hands out the app, so that phones need no internet for it
 //   store       keeps the drawing when everyone has left, and across restarts
 //
 // How it's put together. Connecting is one thing: phones get here with the code that is printed on the hub, or find it by themselves
-// (front.mjs, nameplate.mjs), and all that comes of it is an encrypted line to a phone with a certain key. Whether that phone is in, and as what,
+// (front.mjs, nameplate.mjs, and outside.mjs for those that are elsewhere), and all that comes of it is an encrypted line to a phone with a certain key. Whether that phone is in, and as what,
 // is another: that depends on the policy (src/access/policy.js) and on what is known about the phone (people.mjs). It's decided here.
 //
 // If the policy says that someone has to make sure first, the phone waits at the door (src/access/door.js). This computer may have no screen, so
 // the hub asks the phones of those who are in.
 //
-// Messages, over the connection to a member: door { who, name }: someone is waiting. door { who, left }: that wasn't its number, so many tries
+// Messages, over the connection to a member: door { who, name, away }: someone is waiting, perhaps one that isn't in this network. door { who, left }: that wasn't its number, so many tries
 // left. door { who, gone }: it's settled, or they have left. And back: door { who, number }, or door { who, no }
 
 import fs from 'node:fs';
@@ -31,8 +31,9 @@ import { decide, mayLetIn, policyOf } from '../src/access/policy.js';
 import { decodeMessage, encodeMessage } from '../src/net/protocol.js';
 import { openFront, sdpOf } from './front.mjs';
 import { makeKeys } from './keys.mjs';
-import { addressFor, findRoute, lanAddress } from './address.mjs';
+import { addressFor, findRoute, isHere, lanAddress } from './address.mjs';
 import { hangNameplate } from './nameplate.mjs';
+import { Outside } from './outside.mjs';
 import { People } from './people.mjs';
 import { mountStore } from './store.mjs';
 import { filesIn, handOut, openWeb, watchInternet } from './web.mjs';
@@ -48,8 +49,11 @@ const WAIT_MS = 10 * 60000;      // how long somebody may wait, and how long a n
 const LOOK_MS = 3000;            // how often to look whether the policy or the list has been changed
 const MOVED_MS = 20000;          // and whether this computer has got another address
 const SHUT_MS = 500;             // for the last words to get there
+const FRESH_MS = 5 * 60000;      // for how long a code is on a screen. The one before it is good for as long again
 
 export { lanAddress } from './address.mjs';
+
+const newWord = () => randomBytes(18).toString('base64');
 
 // ---------- identity: made once, then kept, because printed codes depend on it ----------
 
@@ -61,7 +65,7 @@ function identity(dir) {
     fs.writeFileSync(key, made.key, { mode: 0o600 });
     fs.writeFileSync(cert, made.cert);
   }
-  if (!fs.existsSync(secret)) fs.writeFileSync(secret, JSON.stringify({ pwd: randomBytes(18).toString('base64') }), { mode: 0o600 });
+  if (!fs.existsSync(secret)) fs.writeFileSync(secret, JSON.stringify({ pwd: newWord() }), { mode: 0o600 });
   const fp = hexToBytes(new X509Certificate(fs.readFileSync(cert)).fingerprint256);
   return { key, cert, fp, ufrag: HUB_UFRAG, pwd: JSON.parse(fs.readFileSync(secret, 'utf8')).pwd };
 }
@@ -72,22 +76,29 @@ function identity(dir) {
  * `address`: what the code says. Otherwise that's this computer's address by then. `plate`: can phones find it without a code, as far as the policy lets them?
  * `app`: where the app is on the web, or null if that's nowhere. `files`: the folder with the app that the hub hands out itself, on one of `webPorts`, or null.
  * `id`: what that app goes by, for phones that have it from elsewhere (`app` in docs/package.md), or null if they needn't know.
- * `internet`: can phones get there from here? Otherwise it finds out. `changed()`: its link is another one now, or somebody has come or gone.
+ * `internet`: can phones get there from here? Otherwise it finds out. `outside`: can phones that aren't in this network reach it? If so, that's an object with what to use for that, or {}
+ * (outside.mjs). `changed()`: its link is another one now, or somebody has come or gone.
  */
-export async function startHub({ address = null, port = 4434, state = './state', app = APP, files = null, id = 'pair2peer', webPorts = WEB_PORTS, internet = null, name = `Hub ${os.hostname()}`, plate = true, log = console.log, changed = () => {} } = {}) {
+export async function startHub({ address = null, port = 4434, state = './state', app = APP, files = null, id = 'pair2peer', webPorts = WEB_PORTS, internet = null, outside = null, name = `Hub ${os.hostname()}`, plate = true, log = console.log, changed = () => {} } = {}) {
   await findRoute();
   const refused = new Map();     // id of someone who has been told no -> until when that holds
   const me = identity(state), people = new People(state);
-  const policy = () => { const it = policyOf(people.policy); return refused.size >= MOST_REFUSED && it.found === 'ask' ? { ...it, found: 'no' } : it; };
+  const policy = () => {
+    const it = policyOf(people.policy);
+    return refused.size < MOST_REFUSED ? it : { ...it, ...(it.found === 'ask' && { found: 'no' }), away: 'no' };
+  };
   const ours = () => address ?? lanAddress() ?? '127.0.0.1';
-  const codeFor = (at, pwd) => encodeSDP(sdpOf('offer', { ...me, pwd, setup: 'actpass', candidate: `${at} ${port}` }), 'offer');
+  const codeFor = (at, pwd, out = null) => encodeSDP(sdpOf({ ...me, pwd, setup: 'actpass', places: [{ address: at, port }, ...out ? [{ ...out, outside: true }] : []] }), 'offer');
   const cardWord = cardPwd(me.fp);
+  // Passwords for codes on screens: the one that they show now, and the one before it. Whoever has one of these has just seen it, and not on some old picture.
+  let fresh = [newWord(), newWord()];
+  const words = () => [me.pwd, ...fresh, cardWord];
   const group = new Group({ fp: me.fp });
   const store = mountStore(path.join(state, 'drawing.json'), { links: () => group.links, me: () => group.id, send: (msg, links) => group.send(msg, links) });
 
   // ---------- who gets in ----------
 
-  const visitors = new Map();    // id -> someone who is waiting: { id, name, known, door, told, by, since, look(), close(reason) }
+  const visitors = new Map();    // id -> someone who is waiting: { id, name, known, away, door, told, by, since, look(), close(reason) }
   let arriving = null;           // what the group doesn't know about the one that it is taking in right now
 
   // Someone is connected. `pwd` says which code they go by: the one that is printed here, or our card. It counts from their first word on, and then it takes the
@@ -98,19 +109,21 @@ export async function startHub({ address = null, port = 4434, state = './state',
     channel.addEventListener('message', ({ data }) => { clearTimeout(quiet); left = take(caller, data); }, { once: true });
     return reason => { clearTimeout(quiet); left?.(reason); };
   }
-  function take({ reply, pwd, phone, channel, close }, word) {
-    const id = toHex(reply.fp), early = [], facts = () => ({ known: refused.get(id) > Date.now() ? 'no' : people.known(id), code: pwd === me.pwd });
+  function take({ reply, pwd, from, channel, close }, word) {
+    // (If this computer has never met anybody, it's being set up, and then somebody is sitting in front of it.)
+    const near = from.find(address => isHere(address)) ?? null, code = pwd !== cardWord, away = !near && !fresh.includes(pwd) && people.list.length > 0;
+    const id = toHex(reply.fp), early = [], facts = () => ({ known: refused.get(id) > Date.now() ? 'no' : people.known(id), code, away });
     let link = null, visitor = null;
     const before = visitors.get(id);
     if (before) { gone(before); before.close('replaced'); }
     const letIn = (as, by) => {
-      arriving = { as, by, at: addressFor(phone.address), apart: as === 'guest' && !!policy().apart };
+      arriving = { as, by, at: addressFor(near ?? ours()), apart: as === 'guest' && !!policy().apart };
       link = group.add({ fp: reply.fp, channel, early, close: () => close('replaced') });
     };
     // Where everybody has to be checked, somebody has to be the first: whoever has set it up, and has the code.
     const first = facts().code && policy().code === 'ask' && !people.list.length, as = first ? 'member' : decide(policy(), facts());
     if (as === 'member' || as === 'guest') { early.push(word); letIn(as, facts().code ? 'code' : null); } else {
-      visitor = { id, name: 'Device', known: false, told: new Set(), close, since: Date.now() };
+      visitor = { id, name: 'Device', known: false, away, told: new Set(), close, since: Date.now() };
       const settle = (as, by = null) => {
         channel.removeEventListener('message', hear);
         gone(visitor);
@@ -148,7 +161,7 @@ export async function startHub({ address = null, port = 4434, state = './state',
   function ask(visitor) {
     if (!visitor.known || !visitor.door.number || visitors.get(visitor.id) !== visitor) return;
     const all = members();
-    for (const link of all) if (!visitor.told.has(link)) group.send({ type: 'door', who: visitor.id, name: visitor.name }, [link]);
+    for (const link of all) if (!visitor.told.has(link)) group.send({ type: 'door', who: visitor.id, name: visitor.name, ...(visitor.away && { away: true }) }, [link]);
     if (visitor.asked !== all.length) visitor.door.tell(visitor.asked = all.length);
     visitor.told = new Set(all);
   }
@@ -174,8 +187,8 @@ export async function startHub({ address = null, port = 4434, state = './state',
     group.setApart(link, apart);
     group.send({
       type: 'hello', app: 'pair2peer', version: 'hub', device: name, keeps: true, kind: 'hub', can: [...Object.keys(EVERYONE), 'reachable', 'store', ...web ? ['serve'] : []], apps: ['draw'], as: link.as,
-      code: codeToText(codeFor(at ?? ours(), link.as === 'member' ? me.pwd : cardWord)),       // a guest gets nothing that it could let others in with
-      serves: serves(at),
+      code: codeToText(link.as === 'member' ? codeFor(at ?? ours(), me.pwd, out?.at) : codeFor(at ?? ours(), cardWord)),       // a guest gets nothing that it could let others in with
+      serves: serves(at), shows: shows(link), away: !!out,
     }, [link]);
     store.joined(link);
   });
@@ -225,30 +238,47 @@ export async function startHub({ address = null, port = 4434, state = './state',
   // ---------- how they get here ----------
 
   const hear = async text => {
-    for (const pwd of [me.pwd, cardWord]) {
+    for (const pwd of words()) {
       const reply = await decodeWhisper(text, pwd, me.fp);
       if (reply) return { reply, pwd };
     }
     return null;
   };
-  const front = await openFront({ port, me, pwds: [me.pwd, cardWord], hear, onOpen });
+  const front = await openFront({ port, me, pwds: words, hear, onOpen });
+  const out = outside && new Outside({ front, port, ours, onOpen, log, changed: tellCode, ...outside });
+  out?.listen([me.pwd, ...fresh]);
+  out?.look();
+  /** What a member shows to others: a code that is fresh, if that makes a difference. */
+  function shows(link) { return out && link.as === 'member' ? codeToText(codeFor(link.ours ?? ours(), fresh[0], out.at)) : null; }
+  function tellCode() { for (const link of group.links) if (link.as === 'member') group.send({ type: 'way', shows: shows(link) }, [link]); }
+  const renew = out && setInterval(() => { fresh = [newWord(), fresh[0]]; out.listen([me.pwd, ...fresh]); tellCode(); }, FRESH_MS);
   const sign = plate && await hangNameplate({
     dir: path.join(state, 'nameplate'), fp: me.fp, log,
     read: at => ({ name, code: codeToText(codeFor(at ?? ours(), cardWord)), found: policy().found, serves: pageAt(at) }),
   }).catch(err => log(`Phones need the code, because they can't find the hub by themselves: ${err.message}`));
   let last = ours();
-  const moving = setInterval(async () => { await findRoute(); if (ours() !== last) { last = ours(); changed(); } }, MOVED_MS);
+  const moving = setInterval(async () => { await findRoute(); if (ours() !== last) { last = ours(); out?.look(); changed(); } }, MOVED_MS);
   return {
-    name, group, store, people, visitors,
+    name, group, store, people, visitors, outside: out,
     /** For phones on this network. It's good for as long as the hub has its key, wherever it is. */
     get code() { return codeFor(ours(), me.pwd); },
     /** That as a link, to the app on the web, or if phones can't get there from here, to the one that the hub hands out. */
     get link() { return codeToLink(this.code, (!net.can && pageAt()) || app || pageAt()); },
+    /** The same for a screen: a code that is good for some minutes only, and also says where phones from elsewhere can call us, if that's known. */
+    get shows() { return codeToLink(codeFor(ours(), out ? fresh[0] : me.pwd, out?.at), (!net.can && pageAt()) || app || pageAt()); },
     /** Does it lead here? */
     get hands() { return !net.can && !!web; },
     get web() { return web?.port ?? null; },
     /** The version of the app on the web, if we know. */
     get newest() { return net.version ?? null; },
-    close() { clearInterval(look); clearInterval(moving); net.close(); web?.close(); sign?.close(); group.leave(); setTimeout(() => front.close(), 200); },
+    async close() {
+      for (const timer of [look, moving, renew]) clearInterval(timer);
+      net.close();
+      web?.close();
+      sign?.close();
+      group.leave({ closing: true });       // whoever is here comes back when we do
+      await Promise.all([out?.close(), new Promise(resolve => setTimeout(resolve, 200))]);
+      front.close();
+    },
   };
 }
