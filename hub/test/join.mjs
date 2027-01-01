@@ -11,7 +11,8 @@ import { startHub } from '../hub.mjs';
 const server = await startServer();
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
 const quiet = { state, port: 4434, app: server.url, log() {} };
-const members = n => d => d.page.waitForFunction(k => pair2peer.members.length === k, { timeout: 15000 }, n);
+// (Opening hundreds of sockets for each of four phones takes GitHub's Windows a while.)
+const members = n => d => d.page.waitForFunction(k => pair2peer.members.length === k, { timeout: process.platform === 'win32' ? 45000 : 15000 }, n);
 let hub = await startHub(quiet);
 const same = String(hub.code);
 const check = async (name, fn) => { const t = Date.now(); await fn(); console.log(`ok  ${name} (${Date.now() - t} ms)`); };
