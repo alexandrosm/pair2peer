@@ -103,8 +103,9 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
   const check = (ns, url = CHECK, ua = WINDOW) => within(ns, `curl -s -m 5 --noproxy '*' -o /dev/null -w '%{http_code} %{redirect_url}' -A '${ua}' ${url}`).trim().split(' ');
 
   const until = (page, fn, arg, timeout = 15000) => (isChrome ? page.waitForFunction(fn, { timeout, polling: 20 }, arg) : page.waitForFunction(fn, arg, { timeout, polling: 20 })).catch(err => { throw new Error(`${String(fn).slice(0, 90)}: ${err.message.split('\n')[0]}`); });
-  /** A browser on that phone, or that window. `again`: what the last one there has kept. */
+  /** A browser on that phone, or that window. `again`: what the last one there has kept. (Chrome asks first before it opens an http address on the web. Android's window doesn't, so it starts where that is led to.) */
   const browse = async (ns, { ua = WINDOW, url = CHECK, again = null } = {}) => {
+    const [, to] = check(ns, url, ua);
     const program = isChrome ? process.env.CHROME_PATH || '/usr/bin/google-chrome' : other.executablePath(), run = path.join(tmp, `browser-${ns}.sh`), profile = again ?? fs.mkdtempSync(path.join(tmp, 'phone-'));
     fs.writeFileSync(run, `#!/bin/sh\nexec ip netns exec ${ns} ${program} "$@"\n`, { mode: 0o755 });
     const b = isChrome ? await puppeteer.launch({ executablePath: run, pipe: true, userDataDir: profile, args: ['--headless=new', '--no-sandbox', '--no-proxy-server', `--user-agent=${ua}`] })
@@ -112,7 +113,7 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
     browsers.push(b);
     const page = isChrome ? (await b.pages())[0] : b.pages()[0] ?? await b.newPage(), t = Date.now();
     if (process.env.V) page.on('console', m => console.log(`       ${ns} ${((Date.now() - t) / 1000).toFixed(1)} ${m.text().slice(0, 200)}`));
-    await page.goto(url);
+    await page.goto(to || url);
     const isIn = (n = 1) => until(page, k => window.pair2peer?.members.filter(m => m.open).length === k, n).then(() => Date.now() - t);
     return { page, profile, isIn, ask: (fn, arg) => page.evaluate(fn, arg), close: () => b.close() };
   };

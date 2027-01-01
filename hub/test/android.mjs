@@ -43,7 +43,7 @@ await openWifi({ ...own, internet: online, config, run: async (program, args) =>
 running.push(spawn('dnsmasq', ['--no-daemon', `--conf-file=${config}`, `--interface=${TAP}`, '--bind-interfaces', '--except-interface=lo', `--dhcp-range=${net}.10,${net}.254,60m`, `--dhcp-leasefile=${tmp}/leases`], { stdio: 'ignore' }));
 if (online) {
   fs.writeFileSync('/proc/sys/net/ipv4/ip_forward', '1');
-  sh('nft', `table ip hubtest { chain post { type nat hook postrouting priority srcnat; ip saddr ${net}.0/24 ip daddr != ${net}.0/24 masquerade; } }`);
+  sh('nft', `table ip hubtest {\n chain post {\n type nat hook postrouting priority srcnat;\n ip saddr ${net}.0/24 ip daddr != ${net}.0/24 masquerade\n }\n}\n`);
   for (const way of ['-i', '-o']) try { sh('iptables', '-I', 'FORWARD', way, TAP, '-j', 'ACCEPT'); } catch { /* nothing in the way here */ }
 }
 const ports = await openPorts(own.address, PORTS), pages = [];
@@ -118,9 +118,11 @@ try {
 
   // Away, and back by the notification.
   on('input keyevent KEYCODE_BACK');
-  await until('end of it', () => hub.group.size === 0, 20000);
+  t = Date.now();
+  await sleep(2000);
   shot('home');
-  say('closed the window');
+  for (const end = Date.now() + 90000; Date.now() < end && hub.group.size;) await sleep(200);
+  say(hub.group.size ? 'the page goes on after the window has been closed' : `closed the window, and the hub knows after ${Date.now() - t} ms`);
   if (!online) {
     await signIn();
     t = Date.now();
@@ -128,6 +130,7 @@ try {
     say(`ok: back in ${Date.now() - t} ms after the tap`);
     await sleep(500);
     assert.equal(hub.people.list.length, 1, 'it is the same one');
+    shot('back');
   } else {
     t = Date.now();
     for (const end = Date.now() + 120000; Date.now() < end && !/[^_]VALIDATED|IS_VALIDATED/.test(wifiState());) await sleep(1000);

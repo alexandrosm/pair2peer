@@ -104,7 +104,7 @@ dhcp-lease-max=240
 export async function openWifi({ name, password, address, internet = true, ports = PORTS, run = call, config = CONFIG, wait = READY_MS }) {
   const nmcli = (...args) => run('nmcli', args), nft = text => run('nft', [text]);
   const clean = async () => {
-    await nmcli('--wait', '10', 'connection', 'delete', PROFILE).catch(() => {});
+    for (const what of ['down', 'delete']) await nmcli('--wait', '10', 'connection', what, PROFILE).catch(() => {});
     await nft(`delete table inet ${TABLE}`).catch(() => {});
     fs.rmSync(config, { force: true });
   };

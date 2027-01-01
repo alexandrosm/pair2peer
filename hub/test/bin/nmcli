@@ -9,7 +9,12 @@ case " $* " in
   *" connection up "*)
     address=$(after ipv4.addresses); ip=${address%/*}; net=${ip%.*}
     ip addr replace "$address" dev "$device"; ip link set "$device" up
-    nft "table ip pretend { chain post { type nat hook postrouting priority srcnat; ip saddr $net.0/24 ip daddr != $net.0/24 masquerade; } }"
+    nft "table ip pretend {
+      chain post {
+        type nat hook postrouting priority srcnat;
+        ip saddr $net.0/24 ip daddr != $net.0/24 masquerade
+      }
+    }"
     echo 1 > /proc/sys/net/ipv4/ip_forward
     dnsmasq --conf-file=/dev/null --no-hosts --bind-interfaces --except-interface=lo --clear-on-reload --strict-order "--listen-address=$ip" "--dhcp-range=$net.10,$net.254,60m" --dhcp-lease-max=50 \
       "--dhcp-leasefile=$at/leases" "--pid-file=$at/dnsmasq.pid" --conf-dir=/etc/NetworkManager/dnsmasq-shared.d || { echo 'Error: dnsmasq did not start' >&2; exit 4; }
