@@ -6,7 +6,7 @@
 import dgram from 'node:dgram';
 import http from 'node:http';
 import { createRequire } from 'node:module';
-import { lanAddress } from '../super-hub/hub.mjs';
+import { lanAddress } from '../../hub/hub.mjs';
 const require = createRequire(new URL('../../test/browsers/x.js', import.meta.url));
 const { chromium, firefox, webkit } = require('playwright-core');
 const [which = 'firefox', connections = 32, each = 64] = process.argv.slice(2).map((a, i) => (i ? Number(a) : a));

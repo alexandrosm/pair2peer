@@ -1,4 +1,4 @@
-// What a phone says to hubs that it hasn't met, and what a hub makes of it. (All of it with real browsers: lab/super-hub/policies.mjs.)
+// What a phone says to hubs that it hasn't met, and what a hub makes of it. (All of it with real browsers: hub/test/policies.mjs.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, X509Certificate } from 'node:crypto';
@@ -46,7 +46,7 @@ test('a card is a hub\'s code without its secret', () => {
 });
 
 test('the certificate of all nameplates is the one that phones expect, and its key follows from a phrase', async t => {
-  const { plateKeys } = await import('../../lab/super-hub/nameplate.mjs').catch(err => (err.code === 'ERR_MODULE_NOT_FOUND' ? {} : Promise.reject(err)));
+  const { plateKeys } = await import('../../hub/nameplate.mjs').catch(err => (err.code === 'ERR_MODULE_NOT_FOUND' ? {} : Promise.reject(err)));
   if (!plateKeys) return t.skip('the hub isn\'t installed');
   const { cert, key } = plateKeys(), x = new X509Certificate(cert);
   assert.deepEqual(hexToBytes(x.fingerprint256), PLATE.fp);

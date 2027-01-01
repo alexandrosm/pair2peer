@@ -1,9 +1,9 @@
 // Who has been in: a list in a file, so that they get in again, and so that someone can be thrown out. The hub looks at it for everyone who
-// comes, so it may be changed while the hub is running. So may the policy.
+// comes, so it may be changed while the hub is running. So may the policy. And what the hub is called.
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { POLICIES } from '../../src/access/policy.js';
+import { POLICIES } from '../src/access/policy.js';
 
 const MOST = 500;
 
@@ -18,12 +18,17 @@ function write(file, what) {
 }
 
 export class People {
-  #file; #policy;
+  #file; #policy; #name;
   #list = [];                    // as it was when it could last be read
   constructor(state) {
     this.#file = path.join(state, 'people.json');
     this.#policy = path.join(state, 'policy.json');
+    this.#name = path.join(state, 'name.json');
   }
+
+  /** What somebody has called the hub, or null. */
+  get hub() { return read(this.#name, null, null)?.name ?? null; }
+  set hub(name) { write(this.#name, { name }); }
 
   /** The policy: the name of one in src/access/policy.js, or one of somebody's own. policyOf() there says what it means. */
   get policy() { return read(this.#policy, { policy: 'home' }, null)?.policy ?? null; }

@@ -1,5 +1,5 @@
 // Hashes, also on pages that aren't secure. Browsers have them all in crypto.subtle, but only for pages from https or from this
-// device, not for one that a computer on this network serves over plain http (scripts/serve.mjs). There it's done here
+// device, not for one that a computer on this network hands out over plain http (a hub). There it's done here
 // (FIPS 180-4, RFC 2104, RFC 8018).
 //
 // Those that return a promise use the browser's where they can. The games want theirs at once, so they take sha256().

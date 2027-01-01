@@ -30,7 +30,7 @@ export const PLATE = Object.freeze({
   name: 'c21c0c48-67b5-4505-9e29-8e28195396f5.local',     // browsers only look up names like the ones that they give themselves: a UUID, version 4
   ufrag: 'hub0',
   pwd: 'pair2peerNameplateForAll',
-  // Of the certificate in lab/super-hub/nameplate.mjs.
+  // Of the certificate in hub/nameplate.mjs.
   fp: hexToBytes('e2e39114b4cc8cb12bba23f4f39e253c984adbb56c5f445c4c6e617c94098740'),
 });
 

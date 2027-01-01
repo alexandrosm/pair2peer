@@ -11,7 +11,7 @@ import { Scanner, drawCode } from './qr/index.js';
 import { qrReader } from './qr/wasm.js';
 import { FrameReader, canShowFrames, isFrame, toFrames } from './qr/frames.js';
 import { codeToText, textToCode } from './codec/text.js';
-import { codeToLink, lanBase, viaFromScan } from './codec/link.js';
+import { codeToLink, pageFrom } from './codec/link.js';
 import { bytesToFp } from './codec/sdp-codec-v3.js';
 import { collectDiagnostics, formatEndpoint } from './net/diagnostics.js';
 import { NO_NETWORK, RELAY } from './net/advice.js';
@@ -47,39 +47,6 @@ const params = new URLSearchParams(location.search);
 const testMode = params.has('test');   // ?test: open with the report; it's also in Settings
 let testing = testMode;                // the report is on screen
 
-// ---------- where codes link to ----------
-
-// Normally this page's own address. On a computer running `npm run serve`, the page is open at
-// localhost, which means nothing to a phone, so the server tells us its address on the network.
-// And a phone can point its codes at such a computer (?via=), for others without internet.
-const VIA_KEY = 'pair2peer.via';   // sessionStorage: forgotten when the app is closed
-let via = null;
-try { via = sessionStorage.getItem(VIA_KEY); } catch { /* not available */ }
-
-function linkBase() {
-  const lan = document.querySelector('meta[name="pair2peer-lan"]')?.content;
-  return lanBase(via) ?? (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? lanBase(lan) : null);
-}
-
-function showVia(offered = null) {
-  $('via').hidden = !via && !offered;
-  $('via-text').textContent = offered
-    ? `Use the computer at ${offered}? Phones that scan your code will open the app from it, so they need no internet. Only do this with a computer you trust.`
-    : `Phones that scan your code open the app from ${via}.`;
-  $('via-use').hidden = !offered;
-  $('via-use').dataset.host = offered || '';
-  $('via-stop').textContent = offered ? 'No thanks' : 'Stop';
-}
-
-function setVia(host) {
-  via = host;
-  try { if (host) sessionStorage.setItem(VIA_KEY, host); else sessionStorage.removeItem(VIA_KEY); } catch { /* this visit only */ }
-  showVia();
-  p.base = linkBase();
-}
-$('via-use').addEventListener('click', () => setVia($('via-use').dataset.host));
-$('via-stop').addEventListener('click', () => setVia(null));
-
 // ---------- the connection ----------
 
 let ourParts = partsHere();      // what others can borrow of this device
@@ -87,7 +54,7 @@ partsFound().then(found => { ourParts = found; });
 
 const p = new Pair2Peer({
   version: VERSION, policy: settings.policy, internet: settings.internet, relay: settings.relay, remember: settings.remember, quick: settings.quick, names: flags.has('names'),
-  opened: !testMode, base: linkBase(), width: () => $('qr-card').clientWidth * (matchMedia('(pointer: fine)').matches ? 1.4 : 1),       // a computer's pixels are that much larger
+  opened: !testMode, width: () => $('qr-card').clientWidth * (matchMedia('(pointer: fine)').matches ? 1.4 : 1),       // a computer's pixels are that much larger
   about: () => ({ has: ourParts, apps: Object.keys(APPS) }),
   prepare: () => (useCamera && !screens.depth ? startCamera() : null),
   faceToFace: () => faceToFace(),
@@ -151,13 +118,16 @@ function showPhase() {
   if (text) setStatus(text, tone);
 }
 
+// (Nobody vouches for the address of a computer at home, such as a hub, and then a page may not use the camera.)
+const NO_CAMERA_HERE = pageFrom() ? 'This page came without the internet, so it can\'t use the camera. Let the other phone scan the code above.' : 'The browser only allows the camera on secure (https://) pages.';
+
 function cameraProblem(err) {
   switch (err?.name) {
     case 'NotAllowedError': return 'The camera is blocked. Allow it for this site in the browser\'s settings, then try again.';
     case 'NotFoundError':
     case 'OverconstrainedError': return 'This device has no camera. Use “Can\'t scan?” below.';
     case 'NotReadableError': return 'Another app is using the camera. Close that app, then try again.';
-    case 'InsecureContextError': return 'The browser only allows the camera on secure (https://) pages. Use “Can\'t scan?” below.';
+    case 'InsecureContextError': return pageFrom() ? NO_CAMERA_HERE : `${NO_CAMERA_HERE} Use “Can't scan?” below.`;
     default: return `The camera didn't start (${err?.message || err}).`;
   }
 }
@@ -166,7 +136,7 @@ function cameraProblem(err) {
 function showCamera(problem = null) {
   $('camera-wrap').hidden = !useCamera || !!problem;
   $('camera-off').hidden = !$('camera-wrap').hidden;
-  $('camera-off-text').textContent = problem ?? (canUseCamera() ? 'Or scan their code with this phone.' : 'The browser only allows the camera on secure (https://) pages.');
+  $('camera-off-text').textContent = problem ?? (canUseCamera() ? 'Or scan their code with this phone.' : NO_CAMERA_HERE);
   $('use-camera').textContent = problem ? 'Try again' : 'Turn on the camera';
   $('use-camera').hidden = !canUseCamera();
 }
@@ -313,11 +283,6 @@ function showView() {
 async function acceptCode(scanned) {
   if (isFrame(scanned)) return readReport(scanned);
   if (!p.phase || $('trouble').open) return 'ignored';
-  const viaHost = viaFromScan(scanned);
-  if (viaHost) {
-    if (viaHost !== via) showVia(viaHost);
-    return 'via';
-  }
   return p.scan(scanned);
 }
 
@@ -1147,12 +1112,6 @@ if (testMode) {
     if (hub) { $('report-hub-address').value = hub; $('report-hub').open = true; $('report-hub-form').requestSubmit(); }
   });
 } else {
-  const offered = params.get('via');
-  if (offered !== null) {
-    params.delete('via');
-    history.replaceState(null, '', location.pathname + (params.size ? `?${params}` : ''));
-  }
-  showVia(lanBase(offered) && offered !== via ? offered : null);
   keepAwake();
   p.start();
 }

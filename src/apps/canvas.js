@@ -226,7 +226,7 @@ export class Board {
 
 const COLORS = { Black: '#000000', Red: '#ef4444', Blue: '#3b82f6', Green: '#10b981' };
 const boardOf = room => room.apps.draw ??= newBoard(room);
-/** `strokes`: what somebody has kept (the hub in lab/super-hub). */
+/** `strokes`: what somebody has kept (the hub, hub/store.mjs). */
 export const newBoard = (room, strokes) => new Board(msg => room.send(msg), strokes);
 
 /** The app: see index.js for what it consists of. */

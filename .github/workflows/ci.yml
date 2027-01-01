@@ -38,9 +38,31 @@ jobs:
         env:
           CHROME_PATH: /usr/bin/google-chrome   # preinstalled on GitHub's Ubuntu runners
 
+  hub:
+    name: Hub
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            hub/package-lock.json
+
+      - run: npm ci && npm ci --prefix hub
+
+      - name: The hub with phones (headless Chrome)
+        run: npm run test:hub
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+
   build:
     name: Build
-    needs: test
+    needs: [test, hub]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:

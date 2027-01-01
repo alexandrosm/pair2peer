@@ -79,19 +79,15 @@ export function scanToCode(bytes) {
 
 export const scanToText = bytes => (bytes.length <= 2000 ? String.fromCharCode(...bytes) : '');
 
-// ---------- a computer on the same network that serves the app (npm run serve) ----------
+// ---------- a computer on the same network that hands out the app, such as a hub ----------
 
-// Only private IPv4 addresses: a link must not be able to point our codes at some website.
-const LAN_HOST = /^(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?::\d{1,5})?$/;
+// Only IPv4 addresses that lead nowhere on the internet, the private ones and 198.18.0.0/15: a link must not be able to point our codes at some website.
+const LAN_HOST = /^(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|198\.1[89](?:\.\d{1,3}){2})(?::\d{1,5})?$/;
 
 /** "192.168.1.20:8080" as a base for links, or null if it isn't an address on a home network. */
 export function lanBase(host) {
   if (!LAN_HOST.test(host || '')) return null;
   try { return new URL(`http://${host}/`).href; } catch { return null; }
 }
-
-/** The ?via=<host> value in a scanned link, for phones whose camera is inside the app. */
-export function viaFromScan(bytes) {
-  const m = /^https?:\/\/[^\s#]+[?&]via=([\d.:]+)$/i.exec(scanToText(bytes));
-  return m && lanBase(m[1]) ? m[1] : null;
-}
+/** Where this page is from, if a computer in this network has handed it out, or null. */
+export const pageFrom = (at = globalThis.location) => { try { return lanBase(at.host); } catch { return null; } };

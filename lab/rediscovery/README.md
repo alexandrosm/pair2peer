@@ -57,7 +57,7 @@ The other device needs an address that is private to Chrome, too. 192.0.2.x, whi
 |---|---|
 | nobody has answered, or somebody has said no | the page's own calls to addresses at home are held back: nothing is sent, ICE stays `new`, and there's no error. `navigator.permissions.query({ name: 'local-network' })` says `prompt` or `denied` |
 | somebody has allowed it (CDP `Browser.setPermission`) | as before, 4 ms; a search of 253 addresses takes the same 0.53 s |
-| not allowed, and the other device is our [hub](../super-hub/README.md) | connects all the same, because the hub calls the phone: found by itself in 1.5 s and connected 0.3 s later, or 1.0 to 1.2 s after scanning its code, instead of 0.5 s |
+| not allowed, and the other device is our [hub](../../hub/README.md) | connects all the same, because the hub calls the phone: found by itself in 1.5 s and connected 0.3 s later, or 1.0 to 1.2 s after scanning its code, instead of 0.5 s |
 | not allowed, two phones without a hub | they don't connect. The app says that the browser is blocking this |
 
 A page that a computer at home serves (as the stand-in hub serves the phone page) isn't affected: from home to home is free.

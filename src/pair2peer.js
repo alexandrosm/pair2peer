@@ -15,7 +15,7 @@
 // it's hidden, closed or opened again.
 
 import { decode } from './codec/sdp-codec-v3.js';
-import { codeToLink, invitationToLink, linkToCode, scanToCode } from './codec/link.js';
+import { codeToLink, invitationToLink, lanBase, linkToCode, scanToCode } from './codec/link.js';
 import { codeToText, textToCode } from './codec/text.js';
 import { decide, policyOf } from './access/policy.js';
 import { AtDoor } from './access/at-door.js';
@@ -63,6 +63,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const isHubs = code => { try { return decode(code).ufrag === HUB_UFRAG; } catch { return false; } };
 const isLink = code => { try { return isInvitation(decode(code)); } catch { return false; } };
 const homeOf = code => (code ? decode(code).cands.filter(c => c.kind === 'host').map(c => c.addr) : []);
+/** Where a hub says that it hands out this app, as a base for links, or null if that's another one or the address isn't one at home. */
+const atHome = (serves, app) => { try { return serves.app === app ? lanBase(new URL(serves.at).host) : null; } catch { return null; } };
 const asList = x => (Array.isArray(x) ? x : [x]);
 const now = it => (typeof it === 'function' ? it() : it);
 
@@ -180,6 +182,7 @@ export class Pair2Peer extends Emitter {
       known: () => (this.connected ? [] : this.#friends.filter(p => p.code && !this.#leftUs.has(p.id))),
       present: id => this.#present(id),
       changed: () => this.#tell(),
+      join: hub => this.join(hub),
     });
     this.#wayBack = new WayBack({
       tab: this.#kept.tab, mail: () => !!this.#mail, rest: () => this.#paused, links: () => this.links, me: () => this.#group.id, send: (msg, link) => this.#group.send(msg, [link]),
@@ -287,11 +290,12 @@ export class Pair2Peer extends Emitter {
   get policy() { return this.#policy; }
   set policy(policy) { this.#policy = policy; }
   /** Where the link in a code leads. */
-  get base() { return this.#base ?? (globalThis.location ? location.origin + location.pathname : ''); }
+  get base() { return this.#group?.hub?.serves ?? this.#webBase; }
   set base(base) {
     this.#base = base;
     this.#tellCode();
   }
+  get #webBase() { return this.#base ?? (globalThis.location ? location.origin + location.pathname : ''); }
   // The code says something about these, so there's a new one.
   get internet() { return this.#internet; }
   set internet(on) {
@@ -417,7 +421,7 @@ export class Pair2Peer extends Emitter {
    * A link for somebody who is somewhere else. It lets in one device, from wherever it is, for a week. Null if that isn't possible: it takes the internet. `cancel()`:
    * nobody has got it after all.
    */
-  invite({ base = this.base } = {}) {
+  invite({ base = this.#webBase } = {}) {
     if (this.#alone || !this.#invitations) return null;
     const code = this.#invitations.make(this.#known.fp);
     this.#session?.invite(decode(code).pwd);
@@ -971,6 +975,10 @@ export class Pair2Peer extends Emitter {
     if (['knock-proof', 'meet'].includes(msg.type)) return;   // about how to connect, and we have
     if (msg.type === 'way') {
       if (typeof msg.back === 'string') this.#wayBack.receive(link, msg.back);
+      if (msg.serves !== undefined && link.hub) {
+        link.serves = atHome(msg.serves, this.#o.app);
+        this.#tellCode();
+      }
       if (msg.place && link.hello) {
         link.hello.place = msg.place;
         this.#rememberIt(link);
@@ -989,13 +997,14 @@ export class Pair2Peer extends Emitter {
   }
 
   #onHello(link, hello) {
-    const { type, app = 'pair2peer', version, device, keeps, kind, can, code, relay, asks, door, rolls, place, as, ...about } = hello;
+    const { type, app = 'pair2peer', version, device, keeps, kind, can, code, relay, asks, door, rolls, place, as, serves, ...about } = hello;
     // Only a device whose own code we used can be a hub: anyone can say they are one.
     const hub = kind === 'hub' && link.byCode;
     if (!hub && app !== this.#o.app) return this.#part(link, link.via ? null : { kind: 'other-app', app: cleanName(app), name: cleanName(device) });     // at a hub that's nobody's fault
     if (typeof device === 'string') link.name = cleanName(device);
     Object.assign(link, {
       version: String(version || 'unknown').slice(0, 40), hub, can: believe(can, hub), code: hub ? codeOf(code, link.id) : null,
+      serves: hub ? atHome(serves, this.#o.app) : null,                    // without internet a hub hands out the app itself, and then the codes lead there
       joins: !!kind,                                          // or it can't be introduced to anyone
       relay: typeof relay === 'boolean' ? relay : null,       // does it have one? Null: it doesn't know of such things
       asks: asks === true,                                    // does it ask someone before it uses one for the app?

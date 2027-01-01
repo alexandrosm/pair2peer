@@ -1,12 +1,9 @@
-// A super-hub: a member of the group with abilities no browser page can have (see
-// src/group/capabilities.js). It runs on a computer that stays on.
+// A hub: a member of the group with abilities no browser page can have (see src/group/capabilities.js). It runs on a computer that stays on, and
+// cli.mjs is how somebody there starts it.
 //
 //   reachable   one code that always works: print it, or let any member show it
+//   serve       hands out the app, so that phones need no internet for it
 //   store       keeps the drawing when everyone has left, and across restarts
-//
-//   cd lab/super-hub && npm install
-//   node hub.mjs [--policy home] [--name Spark] [--address 192.168.1.20] [--port 4434] [--state ./state] [--app https://…/pair2peer/]
-//   node hub.mjs --throw-out "Pixel 8"          (without a name: who has been in)
 //
 // How it's put together. Connecting is one thing: phones get here with the code that is printed on the hub, or find it by themselves
 // (front.mjs, nameplate.mjs), and all that comes of it is an encrypted line to a phone with a certain key. Whether that phone is in, and as what,
@@ -21,24 +18,27 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { randomBytes, X509Certificate } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
-import { generate } from 'lean-qr';
-import { encodeSDP, hexToBytes } from '../../src/codec/sdp-codec-v3.js';
-import { codeToLink } from '../../src/codec/link.js';
-import { codeToText } from '../../src/codec/text.js';
-import { HUB_UFRAG, decodeWhisper } from '../../src/pairing/whisper.js';
-import { cardPwd } from '../../src/pairing/nameplate.js';
-import { Group, cleanName, toHex } from '../../src/group/group.js';
-import { EVERYONE } from '../../src/group/capabilities.js';
-import { Door } from '../../src/access/door.js';
-import { POLICIES, decide, mayLetIn, policyOf } from '../../src/access/policy.js';
-import { decodeMessage, encodeMessage } from '../../src/net/protocol.js';
+import { encodeSDP, hexToBytes } from '../src/codec/sdp-codec-v3.js';
+import { codeToLink, lanBase } from '../src/codec/link.js';
+import { codeToText } from '../src/codec/text.js';
+import { HUB_UFRAG, decodeWhisper } from '../src/pairing/whisper.js';
+import { cardPwd } from '../src/pairing/nameplate.js';
+import { Group, cleanName, toHex } from '../src/group/group.js';
+import { EVERYONE } from '../src/group/capabilities.js';
+import { Door } from '../src/access/door.js';
+import { decide, mayLetIn, policyOf } from '../src/access/policy.js';
+import { decodeMessage, encodeMessage } from '../src/net/protocol.js';
 import { openFront, sdpOf } from './front.mjs';
-import { addressFor, hangNameplate } from './nameplate.mjs';
+import { makeKeys } from './keys.mjs';
+import { addressFor, findRoute, lanAddress } from './address.mjs';
+import { hangNameplate } from './nameplate.mjs';
 import { People } from './people.mjs';
 import { mountStore } from './store.mjs';
+import { filesIn, handOut, openWeb, watchInternet } from './web.mjs';
+
+export const APP = 'https://alexandrosm.github.io/pair2peer/';
+export const WEB_PORTS = Array.from({ length: 10 }, (_, i) => 8080 + i);
 
 const MOST_WAITING = 8;
 const MOST_REFUSED = 3;          // more than that within a while, and strangers don't find the hub any more. Somebody is making a nuisance of themselves
@@ -46,9 +46,10 @@ const MOST_EARLY = 100;          // messages of someone who is waiting
 const QUIET_MS = 10000;          // for the first word
 const WAIT_MS = 10 * 60000;      // how long somebody may wait, and how long a no holds
 const LOOK_MS = 3000;            // how often to look whether the policy or the list has been changed
+const MOVED_MS = 20000;          // and whether this computer has got another address
 const SHUT_MS = 500;             // for the last words to get there
 
-export const lanAddress = () => addressFor('0.0.0.0');
+export { lanAddress } from './address.mjs';
 
 // ---------- identity: made once, then kept, because printed codes depend on it ----------
 
@@ -56,8 +57,9 @@ function identity(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const [key, cert, secret] = ['key.pem', 'cert.pem', 'code.json'].map(f => path.join(dir, f));
   if (!fs.existsSync(cert)) {
-    execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '7300', '-subj', '/CN=pair2peer hub', '-keyout', key, '-out', cert], { stdio: 'pipe' });
-    fs.chmodSync(key, 0o600);
+    const made = makeKeys();
+    fs.writeFileSync(key, made.key, { mode: 0o600 });
+    fs.writeFileSync(cert, made.cert);
   }
   if (!fs.existsSync(secret)) fs.writeFileSync(secret, JSON.stringify({ pwd: randomBytes(18).toString('base64') }), { mode: 0o600 });
   const fp = hexToBytes(new X509Certificate(fs.readFileSync(cert)).fingerprint256);
@@ -66,13 +68,20 @@ function identity(dir) {
 
 // ---------- the hub ----------
 
-/** `address`: what the printed code says. `plate`: can phones find it without a code, as far as the policy lets them? */
-export async function startHub({ address = lanAddress(), port = 4434, state = './state', app = 'https://alexandrosm.github.io/pair2peer/', name = `Hub ${os.hostname()}`, plate = true, log = console.log } = {}) {
+/**
+ * `address`: what the code says. Otherwise that's this computer's address by then. `plate`: can phones find it without a code, as far as the policy lets them?
+ * `app`: where the app is on the web, or null if that's nowhere. `files`: the folder with the app that the hub hands out itself, on one of `webPorts`, or null.
+ * `id`: what that app goes by, for phones that have it from elsewhere (`app` in docs/package.md), or null if they needn't know.
+ * `internet`: can phones get there from here? Otherwise it finds out. `changed()`: its link is another one now, or somebody has come or gone.
+ */
+export async function startHub({ address = null, port = 4434, state = './state', app = APP, files = null, id = 'pair2peer', webPorts = WEB_PORTS, internet = null, name = `Hub ${os.hostname()}`, plate = true, log = console.log, changed = () => {} } = {}) {
+  await findRoute();
   const refused = new Map();     // id of someone who has been told no -> until when that holds
   const me = identity(state), people = new People(state);
   const policy = () => { const it = policyOf(people.policy); return refused.size >= MOST_REFUSED && it.found === 'ask' ? { ...it, found: 'no' } : it; };
-  const codeFor = (address, pwd) => encodeSDP(sdpOf('offer', { ...me, pwd, setup: 'actpass', candidate: `${address} ${port}` }), 'offer');
-  const code = codeFor(address, me.pwd), cardWord = cardPwd(me.fp);
+  const ours = () => address ?? lanAddress() ?? '127.0.0.1';
+  const codeFor = (at, pwd) => encodeSDP(sdpOf('offer', { ...me, pwd, setup: 'actpass', candidate: `${at} ${port}` }), 'offer');
+  const cardWord = cardPwd(me.fp);
   const group = new Group({ fp: me.fp });
   const store = mountStore(path.join(state, 'drawing.json'), { links: () => group.links, me: () => group.id, send: (msg, links) => group.send(msg, links) });
 
@@ -117,7 +126,6 @@ export async function startHub({ address = lanAddress(), port = 4434, state = '.
       channel.addEventListener('message', hear);
       if (as === 'no') visitor.door.turnAway(facts().known === 'no' ? 'no' : 'closed');
       else if (visitors.size > MOST_WAITING) visitor.door.turnAway('no');
-      else log(`Waiting to be let in: ${id.slice(0, 8)}…`);
       hear({ data: word });
     }
     function hear({ data }) {
@@ -125,6 +133,7 @@ export async function startHub({ address = lanAddress(), port = 4434, state = '.
       if (msg?.type === 'door') return visitor.door.receive(msg);
       if (early.length < MOST_EARLY) early.push(data);
       if (msg?.type !== 'hello') return;
+      if (!visitor.known && visitors.get(id) === visitor) log(`${cleanName(msg.device)} is waiting to be let in`);
       Object.assign(visitor, { name: cleanName(msg.device), known: true });
       ask(visitor);
     }
@@ -161,27 +170,30 @@ export async function startHub({ address = lanAddress(), port = 4434, state = '.
 
   group.addEventListener('join', ({ detail: { link } }) => {
     const { at, apart, ...rest } = arriving;
-    Object.assign(link, rest);
+    Object.assign(link, rest, { ours: at });
     group.setApart(link, apart);
     group.send({
-      type: 'hello', app: 'pair2peer', version: 'hub', device: name, keeps: true, kind: 'hub', can: [...Object.keys(EVERYONE), 'reachable', 'store'], apps: ['draw'], as: link.as,
-      code: codeToText(codeFor(at ?? address, link.as === 'member' ? me.pwd : cardWord)),       // a guest gets nothing that it could let others in with
+      type: 'hello', app: 'pair2peer', version: 'hub', device: name, keeps: true, kind: 'hub', can: [...Object.keys(EVERYONE), 'reachable', 'store', ...web ? ['serve'] : []], apps: ['draw'], as: link.as,
+      code: codeToText(codeFor(at ?? ours(), link.as === 'member' ? me.pwd : cardWord)),       // a guest gets nothing that it could let others in with
+      serves: serves(at),
     }, [link]);
     store.joined(link);
-    log(`${link.as === 'guest' ? 'A guest' : 'A member'}: ${link.id.slice(0, 8)}…${link.by && link.by !== 'code' ? `, let in by ${link.by}` : ''} (${group.size} here)`);
   });
   group.addEventListener('leave', ({ detail: { link, reason } }) => {
-    log(`Left: ${link.name}, ${reason} (${group.size} here)`);
+    log(`${link.name} is gone: ${reason} (${group.size} here)`);
     if (link.as === 'guest') store.forget(link.id);
     for (const visitor of visitors.values()) ask(visitor);
+    changed();
   });
   group.addEventListener('message', ({ detail: { link, msg } }) => {
     if (msg.type === 'door') return onAnswer(link, msg);
     if (msg.type !== 'hello') return store.receive(link, msg);
     link.canLetIn = msg.door === true;
     group.describe(link, { name: cleanName(msg.device), joins: !!msg.kind });
+    log(`${link.name} is in${link.as === 'guest' ? ' as a guest' : ''}${link.by && link.by !== 'code' ? `, because ${link.by} said so` : ''} (${group.size} here)`);
     if (link.as === 'member') people.remember(link.id, { name: link.name, by: link.by });
     for (const visitor of visitors.values()) ask(visitor);
+    changed();
   });
 
   const look = setInterval(() => {
@@ -189,6 +201,26 @@ export async function startHub({ address = lanAddress(), port = 4434, state = '.
     for (const link of group.links) if (people.known(link.id) === 'no') group.drop(link);
     for (const [id, until] of refused) if (until < Date.now()) refused.delete(id);
   }, LOOK_MS);
+
+  // ---------- the app ----------
+
+  // Phones that come here need it. They get it from the web if they can, since only there it can use the camera and stays on the phone.
+  const pages = files && filesIn(files);
+  const answer = (req, res) => {
+    // Somebody on this computer itself. That page would be no good to phones, and wouldn't know whose it is.
+    if (/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host) && req.url === '/' && pageAt()) return void res.writeHead(302, { Location: pageAt() }).end();
+    handOut(pages, req, res);
+  };
+  const web = pages && await openWeb({ ports: webPorts, answer }).catch(err => void log(`The hub can't hand out the app itself: ${err.message}`));
+  const net = app && internet === null ? await watchInternet(app, tellWhere) : { can: !!app && internet !== false, close() {} };
+  /** Where we hand it out, for a phone that has reached us at this address of ours. */
+  const pageAt = (at = null) => (web ? [at, ours()].map(a => a && lanBase(web.port === 80 ? a : `${a}:${web.port}`)).find(Boolean) ?? null : null);
+  /** What such a phone has to know: where its codes should lead, if that isn't the web. */
+  const serves = at => (net.can || !id ? null : { app: id, at: pageAt(at) });
+  function tellWhere() {
+    for (const link of group.links) group.send({ type: 'way', serves: serves(link.ours) }, [link]);
+    changed();
+  }
 
   // ---------- how they get here ----------
 
@@ -202,49 +234,21 @@ export async function startHub({ address = lanAddress(), port = 4434, state = '.
   const front = await openFront({ port, me, pwds: [me.pwd, cardWord], hear, onOpen });
   const sign = plate && await hangNameplate({
     dir: path.join(state, 'nameplate'), fp: me.fp, log,
-    read: at => ({ name, code: codeToText(codeFor(at ?? address, cardWord)), found: policy().found }),
+    read: at => ({ name, code: codeToText(codeFor(at ?? ours(), cardWord)), found: policy().found, serves: pageAt(at) }),
   }).catch(err => log(`Phones need the code, because they can't find the hub by themselves: ${err.message}`));
+  let last = ours();
+  const moving = setInterval(async () => { await findRoute(); if (ours() !== last) { last = ours(); changed(); } }, MOVED_MS);
   return {
-    code, link: codeToLink(code, app), group, store, people, visitors,
-    close() { clearInterval(look); sign?.close(); group.leave(); setTimeout(() => front.close(), 200); },
+    name, group, store, people, visitors,
+    /** For phones on this network. It's good for as long as the hub has its key, wherever it is. */
+    get code() { return codeFor(ours(), me.pwd); },
+    /** That as a link, to the app on the web, or if phones can't get there from here, to the one that the hub hands out. */
+    get link() { return codeToLink(this.code, (!net.can && pageAt()) || app || pageAt()); },
+    /** Does it lead here? */
+    get hands() { return !net.can && !!web; },
+    get web() { return web?.port ?? null; },
+    /** The version of the app on the web, if we know. */
+    get newest() { return net.version ?? null; },
+    close() { clearInterval(look); clearInterval(moving); net.close(); web?.close(); sign?.close(); group.leave(); setTimeout(() => front.close(), 200); },
   };
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const arg = n => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? undefined : process.argv[i + 1]; };
-  const options = { address: arg('address'), port: arg('port') && Number(arg('port')), state: arg('state') ?? fileURLToPath(new URL('./state', import.meta.url)), app: arg('app'), name: arg('name') };
-  const people = new People(options.state);
-  if (process.argv.includes('--throw-out')) {
-    const which = arg('throw-out') ?? '', them = people.find(which), others = them.length ? them : people.list.filter(p => !p.out);
-    if (them.length === 1) people.throwOut(them[0].id);
-    console.log(them.length === 1 ? `Thrown out: ${them[0].name}. It doesn't get in again, whatever code it has.`
-      : `${them.length ? 'More than one goes by that. Say which' : others.length ? `${which ? 'Nobody goes by that' : 'Who'}? There are` : 'Nobody has been in yet.'}${others.map(p => `\n  ${p.id.slice(0, 8)}  ${p.name}, in since ${p.since.slice(0, 16).replace('T', ' ')}, last seen ${p.seen.slice(0, 16).replace('T', ' ')}`).join('')}`);
-    process.exit(them.length === 1 ? 0 : 1);
-  }
-  if (process.argv.includes('--policy')) {
-    const which = arg('policy') ?? '';
-    if (!Object.hasOwn(POLICIES, which)) {
-      console.log(`${which ? `There is no policy “${which}”` : 'Which one'}? There are${Object.entries(POLICIES).map(([n, p]) => `\n  ${n.padEnd(8)} ${p.about}`).join('')}`.replace('”?', '”.'));
-      process.exit(1);
-    }
-    people.policy = which;
-  }
-  const named = Object.hasOwn(POLICIES, String(people.policy)), { about } = policyOf(people.policy), policy = `Policy${named ? ` “${people.policy}”` : ''}: ${about}`;
-  try {
-    const hub = await startHub(Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)));
-    const qr = generate(hub.link);
-    console.log(`\n${qr.toString({ on: '  ', off: '██', padX: 4, padY: 2 })}\n\nScan this with a phone's camera, or in the app. The code always works, so it can be printed:\n${hub.link}\n
-${policy}\nTo change that at any time: node hub.mjs --policy ${Object.keys(POLICIES).filter(p => p !== people.policy).join(' | ')}\n
-Keep the state folder: printed codes depend on it.\n`);
-  } catch (err) {
-    const running = err.code === 'EADDRINUSE';
-    if (running && arg('policy')) {
-      console.log(`That goes for the hub that is running, too. ${policy}`);
-      process.exit();
-    }
-    if (running) console.log(`A hub is running on this computer already, or something else uses port ${options.port ?? 4434}. In that case choose another one: --port 4440`);
-    else if (err.code === 'ENOENT' && err.path === 'openssl') console.log('This needs openssl to make a key for the hub. Install it, and start the hub again.');
-    else throw err;
-    process.exit(1);
-  }
 }

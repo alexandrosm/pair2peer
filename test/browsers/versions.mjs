@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as current from 'playwright-core';
 import { startServer, launchBrowser, sleep } from '../e2e/helpers.mjs';
-import { lanAddress } from '../../lab/super-hub/hub.mjs';
+import { lanAddress } from '../../hub/hub.mjs';
 
 const ALL = ['chrome@125', 'chrome@137', 'chrome@146', 'chrome@stable', 'chrome@canary',
   'webkit@1.46.0', 'webkit@1.52.0', 'webkit@1.58.0', 'firefox@1.46.0', 'firefox@1.52.0', 'firefox@1.58.0'];

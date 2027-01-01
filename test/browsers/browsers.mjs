@@ -3,7 +3,7 @@
 // Then without a scan: whoever has met the hub, or has met Chrome, only opens the app again. And where there's no direct way: with one scan
 // and with one link, over an internet that is only on this computer, and with two scans through a relay that the first has in its settings.
 //
-//   (cd test/browsers && npm install && npm run install-browsers) && (cd lab/super-hub && npm install)
+//   (cd test/browsers && npm install && npm run install-browsers) && (cd hub && npm install)
 //   npm run build && npm run test:browsers [hub pairs http again faces strict relay internet report]
 //
 // WebKit here is Safari's engine on Linux, not Safari: it has no camera, so it hides its addresses
@@ -11,7 +11,7 @@
 
 import { firefox, webkit } from 'playwright-core';
 import { cutOff, startServer, launchBrowser, openApp, sleep } from '../e2e/helpers.mjs';
-import { startHub, lanAddress } from '../../lab/super-hub/hub.mjs';
+import { startHub, lanAddress } from '../../hub/hub.mjs';
 import { startRelay } from '../../lab/relay/turn.mjs';
 import { startMail } from '../../lab/mail/server.mjs';
 import fs from 'node:fs';
@@ -111,8 +111,7 @@ try {
     await a.close();
     await b.close();
   }
-  // The first is a computer that serves the app itself (npm run serve), and so the other one's page comes over plain http: it has opened the link, as
-  // any camera app does.
+  // Where there's no internet, a hub hands out the app, and so the page comes over plain http: the phone has opened the link, as any camera app does.
   if (on('http')) {
     const { port, pathname } = new URL(server.url), plain = net.createServer(s => s.on('error', () => {}).pipe(net.connect(port, '127.0.0.1').on('error', () => {})).pipe(s));
     await new Promise(done => plain.listen(0, lanAddress(), done));

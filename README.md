@@ -77,7 +77,8 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
   on, whoever has your code connects as always, but has to show a number that you type in before anything else happens. An app of your own can choose among five
   policies, make one, or decide by itself.
 - Up to eight devices. One scan links a newcomer to everyone, any of them can add the next, and it goes on when the first
-  one leaves. A [hub](lab/super-hub/README.md) on a computer has one code that always works, wherever the router puts it.
+  one leaves. A [hub](hub/README.md) is a computer with one code that always works, wherever the router puts it. One command starts it:
+  `npx https://alexandrosm.github.io/pair2peer/hub.tgz`.
 - The app finds hubs on its network by itself, without any code. Who gets into one is up to its policy: a household, a party, an exhibit and more.
   In a household, somebody who is in types the number of the new phone.
 - What you do together, you do with one device, with some or with everyone ([protocol
@@ -96,7 +97,7 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
   working, and to Firefox it takes [another way](lab/names/README.md) that turns itself on when it's needed.
 - *Settings → Relay* takes a relay of your own (a TURN server), and only one of the two needs it. It's good for the same things as the free
   one, and not private either.
-- With no internet at all, a computer can hand the app to phones: `npm run serve`.
+- With no internet at all, the hub hands the app to phones as well: one scan, and a phone that has never seen it is in.
 - The connection is encrypted with DTLS, keyed to the fingerprints exchanged in the codes. Both
   screens show a check code derived from those fingerprints.
 - The app caches itself and starts offline. Updates install in the background and never interrupt a
@@ -163,7 +164,7 @@ test/e2e/              two browser contexts pairing in headless Chrome
 test/stress/           randomized pairing rounds (npm run test:stress), and impatient fingers (npm run test:fingers)
 lab/v3-codec/          browser experiments behind the codec's design
 example/               a small app that uses the package
-lab/super-hub/         a hub on a computer: a permanent code, found by itself, with a policy for who gets in
+hub/                   the hub: a computer with a permanent code, found by itself, with a policy for who gets in
 lab/knock/             replying through the ports of connectivity checks
 lab/network/           two phones on simulated networks: guest Wi-Fi, mobile data, Android's permission, a relay
 lab/relay/             a small TURN server, for tests and to try the relay at home
@@ -190,11 +191,8 @@ Set `CHROME_PATH` if Chrome isn't at `/usr/bin/google-chrome`, or to see what a 
 console (`pair2peer.code`, `pair2peer.accept(bytes)`, `pair2peer.selfTest()`); add `?debug` to the
 URL to open the debug panel with the log and the self-test.
 
-**Without internet.** `npm run serve` serves the built app on your network and prints a code. Scan it
-with a phone that has the app, and that phone's codes will open the app from this computer. Or open
-the `localhost` address it prints and pair a phone with the computer itself: the phone's own camera app
-will do, one scan is enough, and the computer needs no camera. Plain http: use it at home, not on public
-networks.
+**The hub.** `(cd hub && npm install)` once, and then `npm run hub` starts one with the app as it is in this folder, and `npm run test:hub` runs its tests. With `npm run hub -- --offline` phones get
+that app from this computer, over plain http.
 
 **Trying changes on phones.** Phones only allow the camera on secure pages, so a dev server on your
 LAN address won't scan. Options: a pull request merged to master (it deploys), an HTTPS tunnel to
@@ -238,10 +236,10 @@ runs a stand-in hub for phone tests (see [its README](lab/rediscovery/README.md)
 - [Protocol](docs/protocol.md): the pairing flow, the QR code format, messages, security properties
 - [Design](docs/design.md): the mission, the constraints, connecting and getting in, and how the parts fit together
 - [Roadmap](docs/roadmap.md): what there is, and what comes next
+- [Hub](hub/README.md): a computer that is always there, how to start one, and who gets into it
 - [Prior art](docs/prior-art.md): who else does something like it, and what we learned from them
 - [Ideas](docs/ideas.md): what could be built on top. Not part of this
 - [Codec lab](lab/v3-codec/README.md): measurements and browser-behaviour experiments
-- [Super-hub lab](lab/super-hub/README.md): a computer as a member that is always there, and who gets into it
 - [Knock lab](lab/knock/README.md): replying without a second scan
 - [Mail lab](lab/mail/README.md): the public servers that pass letters on, and how quickly two devices find each other through them
 - [Rediscovery lab](lab/rediscovery/README.md): how fast a phone finds the hub after its address changes

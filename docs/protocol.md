@@ -90,7 +90,7 @@ An offer is shown as a link: the app's address, `#`, and the code's bytes as dec
 
 The page answers the offer in the link, exactly as if it had scanned it. So the second phone needs
 no camera permission and no secure context. Since 4.10 one scan is enough there, too (1.3): browsers keep `crypto.subtle` from pages over plain http, such as
-those of `npm run serve` or of a hub on this network, so the app brings hashes of its own for them (`src/codec/hash.js`). Only letters (1.6) still need https.
+those that a hub on this network hands out, so the app brings hashes of its own for them (`src/codec/hash.js`). Only letters (1.6) still need https.
 
 ### 1.2 Remembered devices: one scan in total
 
@@ -569,7 +569,7 @@ replaced it.
 ### 1.8 The nameplate: finding a hub without a code
 
 Since 4.11 ([`src/pairing/nameplate.js`](../src/pairing/nameplate.js), [`nearby.js`](../src/pairing/nearby.js), and the hub's side in
-[lab/super-hub](../lab/super-hub/README.md)). A page can't look around in a network. But it may call another device, and what it calls can also be
+[hub/nameplate.mjs](../hub/nameplate.mjs)). A page can't look around in a network. But it may call another device, and what it calls can also be
 "whoever is listening here":
 
 - an address that every hub listens at, 239.255.42.99, port 4435. Addresses like this one (multicast) stay within a network. Chrome and WebKit call it.
@@ -593,9 +593,11 @@ ICE check has it. That is a ufrag of up to 256 characters: `p2n1`, and in base64
 A hub is named by the first 6 bytes of SHA-256(`pair2peer nameplate`, the phone's fingerprint, the hub's fingerprint). The phone's certificate is one for this
 call only. So who listens in learns that somebody has the app open here, but neither who, nor which hubs they know.
 
-*The answer.* The hub connects to the phone, sends `{"type":"nameplate", name, code, found}` and closes. `code` is its *card*: a code like the one that is printed on it, with its current address
+*The answer.* The hub connects to the phone, sends `{"type":"nameplate", name, code, found, serves}` and closes. `code` is its *card*: a code like the one that is printed on it, with its current address
 and with a password that follows from its fingerprint, the first 18 bytes of SHA-256(`pair2peer card`, fingerprint) in base64. `found` says what its policy means for a stranger: `guest`, `ask` or
 `no`. The phone calls again until nobody else answers, for 1.2 s each time. (Where only the name works, one of several hubs answers.)
+
+`serves`, since 4.14, is where it hands out the app itself (1.9), or null.
 
 With the card it's as if the hub's code had been scanned (1.3), and what comes next is up to the hub's policy. In Chrome, Firefox and WebKit, on an imitated home
 network, a hub is on the screen 1.1 to 1.7 s after the page has been opened (WebKit: 2.7 s), and a tap connects within half a second.
@@ -605,6 +607,21 @@ from the code. So a printed code stays good when the router gives the hub anothe
 
 **What it means for security.** Anybody could put up a nameplate, and say that they are any hub. It's a hint where to go, like every name in a local network. A hub that the
 phone has a code of, or has met, is recognised by its fingerprint. For one that it has only found, the number at the door (5.2) shows both sides at once that nobody is in between.
+
+### 1.9 Without internet: a hub that hands out the app
+
+Since 4.14 ([`hub/web.mjs`](../hub/web.mjs)). A phone needs the app before it can connect to anything. Normally the code is a link to the app on the web. A hub looks every minute whether phones can get it
+there, which they can if the hub can. If not, its code is the same with another beginning: `http://`, its own address and port, where it hands out the app. What comes after the `#` doesn't change.
+
+- **Everybody's codes.** The hub's `hello` has `serves: { app, at }`, and a `way` message says so when that changes (null: to the web again). The members' phones then show the hub's code with that beginning, if
+  they run the same `app`. They take only an address of the kind that there is at home, so nobody can have them point at a website.
+- **A page that knows where it's from.** Such a page looks for a nameplate (1.8) at its own address as well. If the hub there says that it hands out just this page, the phone joins it without being told: whoever has
+  opened that address wants in. What becomes of that is up to the policy, as always.
+- **Coming back.** The page isn't from a secure origin, so there's no service worker and no camera, and hashes are the app's own ([`src/codec/hash.js`](../src/codec/hash.js)). It does keep its certificate and the hubs that it knows, per address.
+  So a phone that comes back is the same one for the hub.
+- **Android 17** keeps Chrome from opening addresses at home until somebody has allowed it *Nearby devices*, and Chrome doesn't ask when somebody opens one. That's why the code leads to the web wherever there's internet.
+
+Somebody who can change what goes over this network can change that page, and with it whatever it does. The Wi-Fi's own encryption is all there is against that.
 
 ## 2. Code format v3
 
@@ -817,7 +834,7 @@ JSON object with a string `type`, or bytes. These are about the connection itsel
 | `door` | `promise`, `mine`, `value`, `in`, … | somebody has to make sure who this is, before anything else (5.2) |
 | `members`, `signal` | `members: [{ fp, name, hub, code, far }]`, … | how a group forms (`src/group/group.js`) |
 | `moved` | | the last message over this connection; the rest comes over a direct one (1.5) |
-| `way` | `relay`, `ask`, `saw`, `use`, `back`, `place` | about a connection through a relay (1.5): is there one; look for a direct way now; what this device saw when there was none; someone here wants to use the relay; a code to come back with. And where it can be called from now on (1.4), since 4.13 |
+| `way` | `relay`, `ask`, `saw`, `use`, `back`, `place`, `serves` | about a connection through a relay (1.5): is there one; look for a direct way now; what this device saw when there was none; someone here wants to use the relay; a code to come back with. And where it can be called from now on (1.4), since 4.13. From a hub: where codes should lead from now on (1.9), since 4.14 |
 | `app` | `data` | something from the app |
 
 Everything else belongs to the app, and arrives there as it was sent: bytes, and objects that have a `type` of their own, as long as it isn't one of these. Whatever else an app sends goes inside an `app` message. That list
@@ -1110,7 +1127,7 @@ admit members.
   device calling beyond its own network, and it calls only where it has met the other one.
 - **Links.** A link lets in whoever has it, so it's as private as the way it was sent. The code in it comes after `#`, which browsers don't send to the server, and the
   page removes it from the address at once. Whoever controls the page a link opens controls the
-  app on that phone: that is GitHub Pages normally, or a computer running `npm run serve`, over
+  app on that phone: that is GitHub Pages normally, or where there's no internet a hub (1.9), over
   plain http that others on the network could tamper with. An app only points its codes at such a
   computer after asking, only at private addresses, and forgets it when closed.
 

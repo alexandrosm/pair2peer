@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { QRReader } from '../../src/qr/reader.js';
-import { codeToLink, linkToCode, scanToCode, bytesToDigits, digitsToBytes, lanBase, viaFromScan } from '../../src/codec/link.js';
+import { codeToLink, linkToCode, scanToCode, bytesToDigits, digitsToBytes, lanBase, pageFrom } from '../../src/codec/link.js';
 import { textToCode, codeToText } from '../../src/codec/text.js';
 import { encodeInfo } from '../../src/codec/sdp-codec-v3.js';
 import { qrPixels, makeQR, qrVersion } from '../../src/qr/render.js';
@@ -62,13 +62,14 @@ test('a link that older versions can\'t use says nothing to them, and they leave
   }
 });
 
-test('?via= is accepted only for home network addresses', () => {
-  for (const ok of ['192.168.1.20:8080', '10.0.0.5:80', '172.20.1.1']) assert.ok(lanBase(ok), ok);
-  for (const bad of ['example.com', '8.8.8.8:80', '172.32.0.1', '192.168.1.20:8080/x', '192.168.1.20@evil.com', '192.168.1.999', '192.168.1.2:99999', '', null]) {
+test('only an address in this network counts as a computer at home', () => {
+  for (const ok of ['192.168.1.20:8080', '10.0.0.5:80', '172.20.1.1', '198.18.0.1']) assert.ok(lanBase(ok), ok);
+  for (const bad of ['example.com', '8.8.8.8:80', '172.32.0.1', '192.168.1.20:8080/x', '192.168.1.20@evil.com', '192.168.1.999', '192.168.1.2:99999', '198.20.0.1', '', null]) {
     assert.equal(lanBase(bad), null, String(bad));
   }
-  assert.equal(viaFromScan(ascii(`${BASE}?via=192.168.1.20:8080`)), '192.168.1.20:8080');
-  assert.equal(viaFromScan(ascii(`${BASE}?via=8.8.8.8`)), null);
+  assert.equal(pageFrom({ host: '192.168.1.20:8080' }), 'http://192.168.1.20:8080/');
+  assert.equal(pageFrom({ host: 'alexandrosm.github.io' }), null);
+  assert.equal(pageFrom(null), null);
 });
 
 test('derived credentials only in Chromium; iPhone browsers are all WebKit', () => {

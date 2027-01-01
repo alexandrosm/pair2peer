@@ -1,5 +1,6 @@
 // Which hubs are in this network? The phone's side of nameplate.js.
 
+import { pageFrom } from '../codec/link.js';
 import { decode, parseSDP, toSDP } from '../codec/sdp-codec-v3.js';
 import { textToCode } from '../codec/text.js';
 import { sameBytes } from './bytes.js';
@@ -11,15 +12,16 @@ const FIRST_MS = 3000;           // how long to wait for the first one to answer
 const NEXT_MS = 1200;            // and for another one after that
 const MOST = 5;
 
-const places = [PLATE.group, PLATE.name].map(addr => ({ kind: 'host', addr, port: PLATE.port }));
-const sdpOf = (type, ufrag) => ({ type, sdp: toSDP({ type, ufrag, pwd: PLATE.pwd, fpAlg: 'sha-256', fp: PLATE.fp, cands: places }) });
+// If this page is from a computer in this network, that may well be a hub, so we ask there, too.
+const places = () => [PLATE.group, PLATE.name, ...pageFrom() ? [location.hostname] : []].map(addr => ({ kind: 'host', addr, port: PLATE.port }));
+const sdpOf = (type, ufrag) => ({ type, sdp: toSDP({ type, ufrag, pwd: PLATE.pwd, fpAlg: 'sha-256', fp: PLATE.fp, cands: places() }) });
 
 function read(data) {
   try {
-    const { type, name, code, found } = JSON.parse(data);
+    const { type, name, code, found, serves } = JSON.parse(data);
     if (type !== 'nameplate') return null;
     const bytes = textToCode(code), info = decode(bytes);
-    return info.type === 'offer' && info.ufrag === HUB_UFRAG && info.fpAlg === 'sha-256' ? { name: String(name ?? ''), code: bytes, info, fp: info.fp, found: found === 'guest' ? 'guest' : found === 'ask' ? 'ask' : 'no' } : null;
+    return info.type === 'offer' && info.ufrag === HUB_UFRAG && info.fpAlg === 'sha-256' ? { name: String(name ?? ''), code: bytes, info, fp: info.fp, found: found === 'guest' ? 'guest' : found === 'ask' ? 'ask' : 'no', serves: String(serves ?? '') } : null;
   } catch {
     return null;
   }
@@ -62,8 +64,8 @@ async function readOne({ known, only, except, gathered, signal, ms }) {
 }
 
 /**
- * Asks the hubs in this network, one after the other. Resolves to a list of { name, code, info, fp, found }: its card as a code, and decoded, and what becomes of
- * someone who has only found it, as in ../access/policy.js. `onFound` gets each of them right away. `known`: fingerprints of hubs that answer us even if they hide
+ * Asks the hubs in this network, one after the other. Resolves to a list of { name, code, info, fp, found, serves }: its card as a code, and decoded, what becomes of
+ * someone who has only found it, as in ../access/policy.js, and where it hands out the app, if it does. `onFound` gets each of them right away. `known`: fingerprints of hubs that answer us even if they hide
  * from strangers, and with `only` nobody else does. `gathered`: waitForGathering() in session.js.
  */
 export async function findNearby({ known = [], only = false, gathered, signal = null, onFound = () => {}, ms = FIRST_MS }) {

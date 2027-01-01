@@ -1,0 +1,12 @@
+{
+  "name": "pair2peer-hub",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A computer that is always there for your phones: they connect to it with one scan, and find it again by themselves.",
+  "homepage": "https://github.com/alexandrosm/pair2peer/blob/master/hub/README.md",
+  "repository": "github:alexandrosm/pair2peer",
+  "engines": { "node": ">=22" },
+  "bin": { "pair2peer-hub": "cli.mjs" },
+  "dependencies": { "node-datachannel": "0.33.7" }
+}

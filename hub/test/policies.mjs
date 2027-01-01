@@ -1,7 +1,7 @@
 // Who gets into a hub under each of its policies, with the app in Chrome, or in Firefox or WebKit (test/browsers has them): BROWSER=firefox. In all of
 // these the hub is found on the network, or its code says an address that isn't its own any more.
 //
-//   npm run build && (cd lab/super-hub && npm install) && node lab/super-hub/policies.mjs
+//   npm run build && (cd hub && npm install) && node hub/test/policies.mjs
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,7 +10,7 @@ import { enter, startServer, launchBrowser, openApp, sleep } from '../../test/e2
 import { decode, parseSDP, toSDP } from '../../src/codec/sdp-codec-v3.js';
 import { encodeMessage } from '../../src/net/protocol.js';
 import { encodeWhisper, portsIn } from '../../src/pairing/whisper.js';
-import { startHub } from './hub.mjs';
+import { startHub } from '../hub.mjs';
 
 const which = process.env.BROWSER ?? 'chrome', only = process.argv.slice(2);
 const ADDRESS = Object.values(os.networkInterfaces()).flat().find(i => i.family === 'IPv4' && !i.internal).address;

@@ -2,9 +2,11 @@
 //
 // The identity is the DTLS certificate. Its private key can't be read out, not even by this page;
 // the browser only stores and uses it. Keeping it means our fingerprint is the same next time, so
-// a device that has met us recognises us. When storage is missing (plain http, private mode, a
-// browser that can't store certificates) we get a certificate for this visit and remember nobody.
+// a device that has met us recognises us. When storage is missing (plain http from anywhere but a
+// computer at home, private mode, a browser that can't store certificates) we get a certificate for
+// this visit and remember nobody.
 
+import { pageFrom } from '../codec/link.js';
 import { makeCertificate } from './session.js';
 import { sameBytes } from './bytes.js';
 import { hexToBytes, parseSDP } from '../codec/sdp-codec-v3.js';
@@ -16,7 +18,9 @@ const RENEW_BEFORE = 14 * DAY;     // a new certificate is a new identity: other
 export const MAX_PEERS = 12;       // each one is a guess to try when someone unknown connects
 const MAX_PLACES = 4;              // for each of them: home, work, …
 
-const mayKeep = () => { try { return !!globalThis.isSecureContext && !!globalThis.indexedDB; } catch { return false; } };
+// (A page that a hub hands out is where this device comes back to. Somebody who can change that page on its way could pose as this device there, but could have
+// read the code that has led here just as well.)
+const mayKeep = () => { try { return (!!globalThis.isSecureContext || !!pageFrom()) && !!globalThis.indexedDB; } catch { return false; } };
 
 function open(name) {
   return new Promise((resolve, reject) => {

@@ -3,7 +3,6 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { disconnect, enter, said, startServer, launchBrowser, openApp, sleep, BROWSERS } from './helpers.mjs';
 
 let server;
@@ -217,35 +216,4 @@ test('turning remembering off forgets everyone and changes the identity', async 
   await sleep(300);
   assert.deepEqual(await a.page.evaluate(() => pair2peer.peers), []);
   await close(a, b);
-});
-
-test('codes can point at a computer on the network, after asking, until told to stop', async () => {
-  const a = await open('?via=192.168.1.20:8080');
-  const base = () => a.page.evaluate(() => pair2peer.link.split('#')[0]);
-  assert.match(await base(), /LOCALHOST/);
-  assert.equal(await a.page.$eval('#via', el => el.hidden), false);
-  await a.page.click('#via-use');
-  assert.equal(await base(), 'HTTP://192.168.1.20:8080/');
-  await a.page.click('#via-stop');
-  assert.match(await base(), /LOCALHOST/);
-  const evil = await open('?via=example.com');
-  assert.equal(await evil.page.$eval('#via', el => el.hidden), true);
-  await close(a, evil);
-});
-
-test('npm run serve: a phone without the app scans a computer\'s screen, and that\'s it, with no internet and no camera on the computer', async () => {
-  const child = spawn(process.execPath, ['scripts/serve.mjs', '--address', '192.168.77.5', '--port', '18765'], { stdio: ['ignore', 'pipe', 'inherit'] });
-  try {
-    await new Promise((resolve, reject) => { child.stdout.once('data', resolve); child.once('exit', () => reject(new Error('server exited'))); });
-    const a = await openApp(browser, 'http://localhost:18765/');
-    assert.match(await a.page.evaluate(() => pair2peer.link), /^HTTP:\/\/192\.168\.77\.5:18765\/#k\d+$/);
-    const b = await openApp(browser, `http://phone.test:18765/${await link(a)}`);
-    assert.deepEqual(await b.page.evaluate(() => [isSecureContext, typeof crypto.subtle]), [false, 'undefined']);
-    await Promise.all([connected(a), connected(b)]);
-    assert.deepEqual(await Promise.all([a, b].map(async d => (await state(d)).role)), ['offerer', 'answerer']);
-    assert.equal((await fetch('http://localhost:18765/..%2fpackage.json')).status, 404);
-    await close(a, b);
-  } finally {
-    child.kill();
-  }
 });
