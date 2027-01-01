@@ -1,4 +1,5 @@
-// The app in Chrome against the hub, today and with changed ICE credentials refused.
+// The app in Chrome against the hub, today and with changed ICE credentials refused, as a coming Chrome does. (That one opens hundreds of sockets for each phone. Four phones on one of GitHub's Windows computers
+// are too many for that, and so it's only for Linux.)
 //
 //   npm run build && (cd hub && npm install) && node hub/test/join.mjs
 import assert from 'node:assert/strict';
@@ -14,12 +15,19 @@ const quiet = { state, port: 4434, app: server.url, log() {} };
 const members = n => d => d.page.waitForFunction(k => pair2peer.members.length === k, { timeout: 15000 }, n);
 let hub = await startHub(quiet);
 const same = String(hub.code);
-const check = async (name, fn) => { const t = Date.now(); await fn(); console.log(`ok  ${name} (${Date.now() - t} ms)`); };
+let t = 0, said = [];            // what the pages have said since then
+const check = async (name, fn) => {
+  [t, said] = [Date.now(), []];
+  try { await fn(); } catch (err) { console.log(`FAIL ${name} (${Date.now() - t} ms)\n${said.join('\n')}`); throw err; }
+  console.log(`ok  ${name} (${Date.now() - t} ms)`);
+};
 
 try {
-  for (const [label, flags] of [['today', []], ['changed credentials refused', ['--force-fieldtrials=WebRTC-NoSdpMangleUfrag/Enabled/']]]) {
+  for (const [label, flags] of [['today', []], ...(process.platform === 'linux' ? [['changed credentials refused', ['--force-fieldtrials=WebRTC-NoSdpMangleUfrag/Enabled/']]] : [])]) {
     const browser = await launchBrowser(flags);
-    const open = (query = '') => openApp(browser, server.url + query);
+    let count = 0;
+    const listen = (page, who = ++count) => page.on('console', m => { if (!/^(Mail:|WebSocket)/.test(m.text())) said.push(`${String(Date.now() - t).padStart(7)} phone ${who}: ${m.text().slice(0, 200)}`); });
+    const open = (query = '') => openApp(browser, server.url + query, { as: listen });
     const scan = d => d.page.evaluate(c => pair2peer.accept(c), Array.from(hub.code));
     const close = devs => Promise.all(devs.map(d => d.context.close()));
     try {

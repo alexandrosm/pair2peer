@@ -78,7 +78,7 @@ Being **usable by a novice** is a hard requirement: no flags, certificates or ap
   policies, make one, or decide by itself.
 - Up to eight devices. One scan links a newcomer to everyone, any of them can add the next, and it goes on when the first
   one leaves. A [hub](hub/README.md) is a computer with one code that always works, wherever the router puts it and wherever the phone is. One command starts it:
-  `npx https://alexandrosm.github.io/pair2peer/hub.tgz`.
+  `npx https://alexandrosm.github.io/pair2peer/hub.tgz`. With `install` after that it starts with the computer, and any phone that is in can print its code.
 - The app finds hubs on its network by itself, without any code. Who gets into one is up to its policy: a household, a party, an exhibit and more.
   In a household, somebody who is in types the number of the new phone.
 - What you do together, you do with one device, with some or with everyone ([protocol

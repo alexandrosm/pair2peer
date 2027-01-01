@@ -7,10 +7,10 @@ import { wayOf } from './gate.js';
 import { fill, row } from './rows.js';
 
 /**
- * Opens `room`. `screens`: see screens.js. `tools`: what apps get besides the room. `onDisconnect(links)`: someone has had
+ * Opens `room`. `screens`: see screens.js. `tools`: what apps get besides the room. `more(room)`: rows with what else there is. `onDisconnect(links)`: someone has had
  * enough of these. Returns { start(app, at) }: open an app, and maybe something in it.
  */
-export function openRoom({ room, screens, tools, onDisconnect, onClose = () => {} }) {
+export function openRoom({ room, screens, tools, more = () => [], onDisconnect, onClose = () => {} }) {
   const check = el('strong', { id: 'check-code', className: 'check-code' });
   const checkLine = el('p', { id: 'check-line', className: 'fine' }, 'Both screens should show ', check);
   const members = el('ul', { id: 'members', className: 'peers', 'aria-label': 'Who is here' });
@@ -25,11 +25,12 @@ export function openRoom({ room, screens, tools, onDisconnect, onClose = () => {
     members.hidden = one;
     members.replaceChildren(...links.map(l => el('li', {}, el('span', { textContent: [l.name, wayOf(l)].filter(Boolean).join(', ') }), el('span', { className: 'check-code', textContent: l.check ?? '' }))));
     const behind = new Set();
-    fill(list, Object.entries(APPS).map(([name, app]) => {
+    fill(list, [...more(room), ...Object.entries(APPS).flatMap(([name, app]) => {
       const able = links.filter(l => l.apps?.includes(name));
       for (const l of links) if (l.apps && !l.hub && !able.includes(l)) behind.add(l);
+      if (one && links[0]?.hub && !able.length) return [];           // what a hub hasn't got, it never will
       return row({ image: name, name: app.label, about: typeof app.about === 'function' ? app.about(room) : app.about, badge: room.unread[name], disabled: !able.length, 'data-key': name, 'data-app': name, onclick: () => start(name) });
-    }));
+    })]);
     note.textContent = behind.size ? `Some of these need a newer pair2peer on ${listed([...behind].map(l => `the ${l.name}`))}. It updates by itself once you disconnect.` : '';
     leave.hidden = room.kind === 'some' || !links.length;
     leave.textContent = one ? 'Disconnect' : 'Disconnect everyone';

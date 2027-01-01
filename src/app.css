@@ -706,3 +706,14 @@ body[data-exposed] .notices { top: max(102px, calc(env(safe-area-inset-top) + 94
 
 .peers { list-style: none; padding: 0; margin: 8px 0 0; font-size: .85rem; }
 .peers li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
+
+/* On paper there's only the label of a hub, if somebody wants that (src/apps/label.js). */
+#label { display: none; }
+@media print {
+  body:has(#label) { background: #fff; }
+  body:has(#label) > :not(#label) { display: none !important; }
+  #label { display: grid; justify-items: center; gap: 7mm; padding: 8mm 0; text-align: center; color: #000; font-family: system-ui, sans-serif; }
+  #label h1 { margin: 0; font-size: 30pt; line-height: 1.2; }
+  #label p { margin: 0; max-width: 130mm; font-size: 15pt; line-height: 1.35; text-wrap: balance; }
+  #label canvas { width: 95mm; height: 95mm; image-rendering: pixelated; }
+}

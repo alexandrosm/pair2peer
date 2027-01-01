@@ -10,6 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { DIST, launchBrowser, openApp, sleep, startServer } from '../../test/e2e/helpers.mjs';
 import { lanBase, linkToCode } from '../../src/codec/link.js';
+import { makeQR } from '../../src/qr/render.js';
+import { MARGIN } from '../../src/qr/room.js';
 import { nets } from '../address.mjs';
 import { startHub } from '../hub.mjs';
 
@@ -93,6 +95,21 @@ await check('somebody types in the address of the hub: it asks to be let in by i
   await (which === 'chrome' ? a.page.type('#door-number', number) : a.page.locator('#door-number').pressSequentially(number));
   await Promise.all([a, b].map(d => isIn(d, 2)));
   await close(a, b);
+});
+
+await check('whoever is in can print its code, and sees only what a hub has', async () => {
+  hub = await start();
+  const a = await open(hub.link);
+  await isIn(a);
+  await until(a, () => document.querySelector('#devices button'));
+  await ask(a, () => { window.print = () => { window.printed = (window.printed ?? 0) + 1; }; document.querySelector('#devices button').click(); });
+  await until(a, () => document.querySelector('[data-key=print]'));
+  assert.deepEqual(await ask(a, () => [...document.querySelectorAll('#room-apps strong')].map(s => s.textContent)), ['Print its code', 'Draw']);
+  const [times, text, size] = await ask(a, () => { document.querySelector('[data-key=print]').click(); const label = document.querySelector('#label'); return [window.printed, label.textContent, label.querySelector('canvas').width]; });
+  assert.deepEqual([times, text], [1, 'SparkPoint your phone\'s camera at this.']);
+  assert.equal(size, makeQR(hub.link).size + 2 * MARGIN, 'the code that the hub shows, with the white around it');
+  assert.deepEqual(a.errors, []);
+  await close(a);
 });
 
 await check('a page of somebody\'s own, and nothing else from this computer', async () => {
