@@ -3,9 +3,9 @@
 //
 // Two servers are behind it. One tells phones where a name is: here. The other one sends whoever wants any page to the app.
 //
-// If this computer is online, so are the phones, right away: the page holds nothing back. Only the name that a phone has looked for such a page with goes on leading here. Otherwise Android would
-// close the page at once, since it needs none. When a member has left the page that's over, and for that phone the Wi-Fi is like any other. A guest finds it again in Android's notifications, for as
-// long as they're here. And without the internet it comes up every time.
+// If this computer is online, so are the phones, right away: the page holds nothing back. Only the names by which a phone finds out whether it's online go on leading here, and with Android www.google.com is one
+// of them. Otherwise Android would close the page at once, since it needs none. When a member has left the page that's over, and for that phone the Wi-Fi is like any other. Without the internet the page
+// comes up every time.
 
 import dgram from 'node:dgram';
 import fs from 'node:fs';
@@ -21,6 +21,8 @@ const LOOK_MS = 30000;           // how often to look whether we're online
 const ASK_MS = 5000;             // for the answer of somebody who knows a name
 const MOST = 500, MOST_NAMES = 20, MOST_ASKED = 1000;
 const CHECK = 'http://connectivitycheck.gstatic.com/generate_204';        // what Android does to find out whether it's online
+// It asks another one as well, over https, and believes that one, whatever the first one has said. Nobody can answer in its place, so it mustn't be found.
+const PROOF = /^(www\.google\.(com|cn)|(www|play)\.googleapis\.(com|cn)|connectivitycheck\.(gstatic\.(com|cn)|android\.com))$/;
 
 // ---------- where a name is: DNS (RFC 1035) ----------
 
@@ -157,7 +159,7 @@ export class Portal {
   #leadsHere(phone, name) {
     if (!this.online) return true;
     if (phone.through) return false;
-    return phone.names.has(name) || (!phone.page && Date.now() - phone.since < FIRST_MS);
+    return PROOF.test(name) || phone.names.has(name) || (!phone.page && Date.now() - phone.since < FIRST_MS);
   }
 
   #onQuestion(msg, address, port) {

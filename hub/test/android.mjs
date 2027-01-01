@@ -4,7 +4,7 @@
 //   npm run build && (cd hub && npm install) && sudo env "PATH=$PATH" "ANDROID_HOME=$ANDROID_HOME" node hub/test/android.mjs [API level, such as 36]
 //
 // Needs root, /dev/kvm, dnsmasq, nftables, and from the Android SDK: emulator, platform-tools, cmdline-tools, and "system-images;android-36;google_apis;x86_64". ONLINE=1: the hub is online. V=1 for logs.
-// SHOTS=<folder> keeps pictures of the screen.
+// SHOTS=<folder> keeps pictures of the screen. THEN=<file>: once the phone is in, go on with what that file exports, for trying things out.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -69,9 +69,13 @@ const screen = () => {
 };
 const onTop = () => /ResumedActivity[^\n]* ([\w.]+\/[\w.]+)/.exec(on('dumpsys activity activities'))?.[1] ?? '';
 const wifiState = () => on('dumpsys connectivity').split('\n').find(line => /NetworkAgentInfo\{.*WIFI CONNECTED/.test(line)) ?? '';
+/** Somebody chooses the Wi-Fi, as with a code. */
+const join = () => on(`cmd wifi connect-network ${SSID} open`);
 /** Taps what Android says about the Wi-Fi, and waits for its window. */
 const signIn = async () => {
+  let asked = Date.now();
   await until('word from Android', () => {
+    if (!/CONNECTED/.test(wifiState()) && Date.now() - asked > 15000) { log('it has lost the Wi-Fi'); join(); asked = Date.now(); }
     on('cmd statusbar expand-notifications');
     const all = screen(), it = all.find(n => /^sign in to/i.test(n.text)), more = all.find(n => /^expand$/i.test(n.text));
     log('on screen:', all.map(n => n.text).join(' | ').slice(0, 400));
@@ -96,7 +100,8 @@ try {
   await until('phone', () => on('getprop sys.boot_completed') === '1', 400000);
   say(`Android ${on('getprop ro.build.version.release')} (${on('getprop ro.build.version.security_patch')}), WebView ${/versionName=(\S+)/.exec(on('dumpsys package com.google.android.webview'))?.[1]}, Chrome ${/versionName=(\S+)/.exec(on('dumpsys package com.android.chrome'))?.[1]}, mobile data is on. The hub is ${online ? 'online' : 'offline'}`);
   await sleep(8000);
-  on(`cmd wifi forget-network 0; sleep 1; cmd wifi connect-network ${SSID} open`);      // as if somebody had chosen it
+  on('cmd wifi forget-network 0; sleep 1');
+  join();
   let t = Date.now();
   await until('question whether it\'s online', () => pages.some(p => p.url === '/generate_204' && p.at > t), 60000);
   say(`it has joined, and looks whether it's online (${Date.now() - t} ms)`);
@@ -115,6 +120,11 @@ try {
   say('ok: it shows the hub\'s one code to others');
   assert.match(wifiState(), /CaptivePortalDetected/i);
   assert.match(onTop(), /CaptivePortalLogin/, 'the window stays');
+
+  if (process.env.THEN) {
+    await (await import(path.resolve(process.env.THEN))).default({ on, adb, screen, shot, hub, say, log, until, join, signIn, inspect, wifiState, onTop, own, sleep, pages, online });
+    end(0);
+  }
 
   // Away, and back by the notification.
   on('input keyevent KEYCODE_BACK');

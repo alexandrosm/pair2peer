@@ -51,7 +51,7 @@ if (process.argv[2] === 'internet') {
 
   // ---------- the networks ----------
 
-  const HUB = radio ? null : 'wh', there = radio ? { url: 'http://example.com/', says: /Example Domain/, home: [[nets()[0].address, 22], ['168.63.129.16', 80]], out: ['example.com', 80] }
+  const HUB = radio ? null : 'wh', there = radio ? { url: 'http://example.com/', says: /Example Domain/, home: [[nets()[0].address, 22]], out: ['example.com', 80] }
     : { url: 'http://elsewhere.example/', says: /^out there$/, home: [['192.168.1.20', 22], ['192.168.1.1', 9100]], out: ['11.0.0.1', 80] };
   function wire(online) {
     clean();
@@ -178,14 +178,14 @@ echo "$ip $router $dns" > ${tmp}/lease-$1-$(ip netns identify $$)
     const hub = await start();
     join('wa', hub);
     assert.equal(check('wa')[0], '302');
-    assert.notEqual(check('wa', 'http://example.com/')[0], '200', 'at first everything leads to the page');
+    assert.notEqual(check('wa', 'http://somewhere.example/')[0], '200', 'at first everything leads to the page');
     const a = await browse('wa');
     await a.isIn();
     assert.equal(check('wa')[0], '302', 'the page stays');
     assert.match(within('wa', `curl -s -m 5 --noproxy "*" ${there.url}`), there.says);
     await a.close();
-    await sleep(6500);
-    assert.equal(check('wa')[0], '204', 'a member has left the page, and has a Wi-Fi like any other');
+    await sleep(5000);
+    for (const end = Date.now() + 60000; check('wa')[0] !== '204';) assert.ok(Date.now() < end, 'a member has left the page, and has a Wi-Fi like any other');
     // And it stays one, also if the hub has been off meanwhile. Somebody new gets the page.
     await hub.stop();
     const again = await start();

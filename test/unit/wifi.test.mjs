@@ -121,7 +121,7 @@ test('who gets the page, and for how long', async t => {
   // Online. First everything still leads to the page, and once it's there only the name that the phone has looked for it with.
   assert.equal(await where('www.google.com'), HERE);
   assert.deepEqual(await get('127.0.0.1'), [200, 'the app']);
-  assert.deepEqual([await where(CHECK), await where('www.google.com')], [HERE, THERE]);
+  assert.deepEqual([await where(CHECK), await where('www.google.com'), await where('example.com')], [HERE, HERE, THERE]);
   portal.opened(HERE);
   portal.arrived(HERE, 'member');
   assert.equal(await where(CHECK), HERE, 'Android would close the page');
