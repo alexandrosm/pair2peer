@@ -647,6 +647,38 @@ is out with friends and opens the app may not want to have them all at home.
 
 **What the servers learn.** Those that pass letters on learn the hub's address, for as long as it's on, and that of whoever writes, but not what. The STUN server learns the hub's address. `--here` turns all of it off.
 
+### 1.11 A Wi-Fi of its own, and its code is the only one
+
+Since 4.16 ([`hub/wifi.mjs`](../hub/wifi.mjs), [`hub/portal.mjs`](../hub/portal.mjs)). A hub can make a Wi-Fi. Then it has no other code than the one for joining that, `WIFI:T:WPA;S:Kitchen;P:…;;`, which the camera app of every phone
+understands. That code can't say anything about an app. The network can: a phone that has joined one looks whether there's a page where it has to sign in first, and if there is, it shows that. Here that page is the app, and its address has
+the hub's code in it.
+
+**How the page comes up.** Android asks for `http://connectivitycheck.gstatic.com/generate_204`, an iPhone for `http://captive.apple.com/hotspot-detect.html`. The hub answers all questions for names (DNS) in there, with its own address, and
+any request for a page that isn't on that address with a redirect (302) to `http://198.18.x.1/#` and the code that is always good. What comes then is 1.9. The phone is at the hub's address already, so it connects at once.
+
+**If the hub is online**, so are the phones, as soon as they have the page. Two things have to be held back for that, or Android closes its window within seconds, since nobody has to sign in:
+
+- the name that the phone has asked for the page with goes on leading to the hub.
+- Android asks `https://www.google.com/generate_204` at the same time, where nobody can answer in its place, and believes what it hears first. So as long as the window is open, the answer to where that is takes 0.7 s longer, and says that it's
+  only good for now (TTL 0).
+
+iPhones and everything that isn't Android's window let the page stay. They're told the truth as soon as they're in.
+
+**When the window is closed**, Android doesn't mention the page any more, also not if somebody scans the code once more, and doesn't look by itself whether it's online now. So 5 s after the page has gone the hub ends that phone's connection to
+the Wi-Fi. It comes back within seconds, by itself, and looks again. For a member, if the hub is online, that's the end of it: from now on that device (known by its MAC address) gets true answers, and the Wi-Fi is one like any other. Otherwise
+Android says again that there's a page, this time without a sound.
+
+**Who is in there has the code**, and counts as such (`code`, 1.3), also with nothing but the hub's card (1.8) or its bare address. Nobody gets into that Wi-Fi without its password, and that's the code.
+
+**What others see of it.** The hub's `hello` has `wifi`, the text of that code, for everybody who isn't somewhere else, and their phones show that one and no other. A page can't join a Wi-Fi. So if somebody reads such a code with the app, the app says
+whose job that is: the phone's own camera's.
+
+**The address** is from 198.18.0.0/15, which is meant for tests between networks (RFC 2544), so nobody has it at home or on the internet. Each hub has picked one for itself, so that a page from one isn't taken for a page from another. And it isn't
+one of the private ones, which Android 17 keeps apps away from until somebody allows it.
+
+**What's safe there.** WPA2 with a password of 59 random bits. Phones reach the hub's ports on that computer and no others, and of the rest of the world what isn't a private address, so nothing at home. Whoever has the code could put up a Wi-Fi
+of the same name with a page of their own, as with every password that is on a wall. The connection to the hub goes by its fingerprint all the same, for everyone who has been there before.
+
 ## 2. Code format v3
 
 A code is a bit string packed most-significant-bit first, padded with zero bits to a whole number
@@ -858,7 +890,7 @@ JSON object with a string `type`, or bytes. These are about the connection itsel
 | `door` | `promise`, `mine`, `value`, `in`, … | somebody has to make sure who this is, before anything else (5.2) |
 | `members`, `signal` | `members: [{ fp, name, hub, code, far }]`, … | how a group forms (`src/group/group.js`) |
 | `moved` | | the last message over this connection; the rest comes over a direct one (1.5) |
-| `way` | `relay`, `ask`, `saw`, `use`, `back`, `place`, `serves`, `shows` | about a connection through a relay (1.5): is there one; look for a direct way now; what this device saw when there was none; someone here wants to use the relay; a code to come back with. And where it can be called from now on (1.4), since 4.13. From a hub: where codes should lead from now on (1.9), since 4.14, and which code to show (1.10), since 4.15 |
+| `way` | `relay`, `ask`, `saw`, `use`, `back`, `place`, `serves`, `shows`, `wifi` | about a connection through a relay (1.5): is there one; look for a direct way now; what this device saw when there was none; someone here wants to use the relay; a code to come back with. And where it can be called from now on (1.4), since 4.13. From a hub: where codes should lead from now on (1.9), since 4.14, which code to show (1.10), since 4.15, and the code of its own Wi-Fi, if there is one (1.11), since 4.16 |
 | `app` | `data` | something from the app |
 
 Everything else belongs to the app, and arrives there as it was sent: bytes, and objects that have a `type` of their own, as long as it isn't one of these. Whatever else an app sends goes inside an `app` message. That list

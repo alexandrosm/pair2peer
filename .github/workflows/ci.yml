@@ -41,7 +41,7 @@ jobs:
   hub:
     name: Hub
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -65,6 +65,46 @@ jobs:
           sudo apt-get update -qq
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq miniupnpd nftables > /dev/null
           sudo env "PATH=$PATH" CHROME_PATH=/usr/bin/google-chrome node hub/test/elsewhere.mjs
+
+      - name: The hub's own Wi-Fi, with radios that Linux pretends
+        run: |
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq network-manager wpasupplicant iw dnsmasq-base udhcpc > /dev/null
+          sudo env "PATH=$PATH" CHROME_PATH=/usr/bin/google-chrome RADIO=1 node hub/test/wifi.mjs
+
+  # Whole phones, with Google's own Android, in the hub's Wi-Fi. Now and then one of them doesn't start, so nothing waits for this.
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: '36'
+            online: ''
+          - api: '37.2'
+            online: '1'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            hub/package-lock.json
+
+      - run: npm ci && npm ci --prefix hub && node scripts/build.mjs
+
+      - name: Get the phone
+        run: |
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq dnsmasq-base nftables libpulse0 libnss3 libxcb-cursor0 libxkbfile1 libxkbcommon-x11-0 > /dev/null
+          (yes || true) | sudo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator "system-images;android-${{ matrix.api }};google_apis;x86_64" > /dev/null
+
+      - name: It joins the Wi-Fi, and then?
+        run: sudo env "PATH=$PATH" "ANDROID_HOME=$ANDROID_HOME" "JAVA_HOME=$JAVA_HOME" "ONLINE=${{ matrix.online }}" node hub/test/android.mjs ${{ matrix.api }}
 
   build:
     name: Build

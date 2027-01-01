@@ -1,0 +1,3 @@
+#!/bin/bash
+# Like nmcli next to it: whom the hub has join once more. Where there's no radio, nobody has to.
+echo "$*" >> "${WIFI_RUN:?}/iw"

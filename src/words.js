@@ -7,6 +7,7 @@
 //   p.on('trouble', trouble => { if (trouble) dialog(say.trouble(trouble)); });
 //   p.on('door', door => dialog(say.door(door)));
 
+import { pageFrom } from './codec/link.js';
 import { NO_NETWORK, RELAY, TROUBLE, wayInWords } from './net/advice.js';
 import { whyNot } from './group/ways.js';
 
@@ -21,11 +22,14 @@ const NEWER = app => `That code comes from a newer version of ${app}. Reload thi
 
 // On an iPhone all browsers are Safari inside, so it's no use to try another one.
 const isApple = ({ userAgent = '', maxTouchPoints = 0 } = globalThis.navigator ?? {}) => /iPhone|iPad/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
+// The window in which it shows a page by itself, after joining a Wi-Fi such as a hub's own, isn't Safari.
+const isSheet = () => isApple() && !/Safari\//.test(globalThis.navigator.userAgent);
 
 // By p.state. `us`: the name of the app.
 const STATE = {
   starting: () => 'Preparing your code…',
-  ready: ({ connected, camera }) => (connected ? 'To add another device, scan this code with it' : camera ? 'Scan this code with the other phone' : 'Let the other phone scan this code'),
+  ready: ({ connected, camera, wifi }) => (wifi ? `To add another phone, point its camera at this code. It joins the Wi-Fi “${wifi}”, and ends up here` : connected ? 'To add another device, scan this code with it'
+    : camera ? 'Scan this code with the other phone' : 'Let the other phone scan this code'),
   answered: ({ camera, facing }) => (!camera ? 'Almost there. Let the other phone scan this code'
     : facing ? 'Got it. Stay face to face: their camera has to see this code too' : 'Got it. Now let their camera see this code'),
   scanned: () => 'Your turn: point this phone at their screen',
@@ -36,7 +40,8 @@ const STATE = {
   alone: () => 'This device isn\'t online. The link works as soon as it is',
   full: ({ max, single, devices }) => (single ? 'This browser can only connect to one device at a time.' : max > 2 ? `That's everyone there's room for: ${max} devices.`
     : devices.length ? `Connected to the ${devices[0].name}` : ''),
-  unable: () => (isApple() ? 'This browser can\'t connect to other devices, probably because of Lockdown Mode. Safari can turn that off for this page alone (page menu → Website Settings), which takes away some protection.'
+  unable: () => (pageFrom() && isSheet() ? `This window can't connect to other devices. Close it, but stay in the Wi-Fi, and open ${globalThis.location.host} in Safari.`
+    : isApple() ? 'This browser can\'t connect to other devices, probably because of Lockdown Mode. Safari can turn that off for this page alone (page menu → Website Settings), which takes away some protection.'
     : 'This browser can\'t connect to other devices. Open this page in Chrome, Firefox or Safari.'),
 };
 const TURN = ['scanned', 'answered', 'hub'];
@@ -52,7 +57,7 @@ const NEWS = {
   retry: ({ both, failures, anywhere }) => words(both ? 'It didn\'t connect. Looking for the reason…'
     : `That attempt didn't connect, so here is a fresh code.${failures >= 2 && !anywhere ? ' Are both devices on the same Wi-Fi?' : ''}`, 'warn', 6000),
   failed: ({ error }) => words(`Couldn't prepare a pairing code (${error?.message || error}).`, 'error'),
-  invalid: (_, us) => words(`That QR code isn't a ${us} code.`, 'warn', 2500),
+  invalid: ({ wifi }, us) => (wifi ? words(`That's the code of the Wi-Fi “${wifi}”. Only this phone's own camera app can use it. If it's a hub's, ${us} comes up by itself there.`, 'warn', 8000) : words(`That QR code isn't a ${us} code.`, 'warn', 2500)),
   unsupported: (_, us) => words(NEWER(us), 'error', 8000),
   stale: () => words('That code answers an older one. Point their phone at this screen instead', 'turn', 5000),
   error: ({ error }) => words(`Couldn't use that code: ${error?.message || 'unknown error'}.`, 'warn', 4000),
@@ -79,7 +84,7 @@ export function wordsFor({ app: us = 'this app', settings = false } = {}) {
       const { state, connected, max, single, devices } = p, waits = p.doors.find(d => d.asks && d.device);
       if (waits) return words(`${waits.name} is waiting. What number does it show?`, 'turn');
       if (state === 'no-network') return words(p.phase === 'offering' ? NO_NETWORK.title : `${NO_NETWORK.title}. ${NO_NETWORK.text}`, 'warn');
-      return words(STATE[state]?.({ connected, camera, facing, max, single, devices, us, away: p.online && p.internet }) ?? '', TURN.includes(state) ? 'turn' : state === 'unable' ? 'warn' : 'info');
+      return words(STATE[state]?.({ connected, camera, facing, max, single, devices, us, away: p.online && p.internet, wifi: p.code?.wifi }) ?? '', TURN.includes(state) ? 'turn' : state === 'unable' ? 'warn' : 'info');
     },
 
     /** What has just happened, as { text, tone, ms }. */

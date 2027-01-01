@@ -13,7 +13,8 @@ pair2peer connects devices, and decides who gets in. What they do then is up to 
 - **Up to eight**, everyone linked to everyone, and nobody in charge.
 - **It says why** when it doesn't work, and what to do about that on which of the two. Where there's no direct way, a relay helps to find out, and carries more only if somebody on both wants that.
 - **A package** for any app ([guide](package.md)): one file, a screen for those who want one, types, an example. The demo runs on it.
-- **A hub**: one command makes one of any computer ([how](../hub/README.md)). A code that always works, also for a phone that is somewhere else ([1.10](protocol.md#110-from-elsewhere-with-the-same-code)), all policies, members who let others in from their phones, and where there's no internet, the app itself.
+- **A hub**: one command makes one of any computer ([how](../hub/README.md)). A code that always works, also for a phone that is somewhere else ([1.10](protocol.md#110-from-elsewhere-with-the-same-code)), all policies, members who let others in from their phones, and where there's no internet, the app itself. Where there's no Wi-Fi either, it makes one, and that one's code is then the only one
+  ([1.11](protocol.md#111-a-wi-fi-of-its-own-and-its-code-is-the-only-one)). Tried with whole Android phones, 16 and 17, in the emulator.
 - Tests in Chrome on every change, and pairing in Firefox and WebKit, also in older versions.
 
 ## Next
@@ -22,8 +23,8 @@ pair2peer connects devices, and decides who gets in. What they do then is up to 
    everybody. The demo's report (*Settings → Test this phone*) checks most of it.
 2. **Chrome's coming permission** ([what it does](../lab/rediscovery/README.md#local-network-access)). Ask for it at the right moment, before somebody tries in vain, and say what the question means. On Android 17 that
    works already.
-3. **More of the hub, and never a second code.** For places without internet, a Wi-Fi of its own: its code is the only one, and the app comes up as the page where one signs in. The same on a router that the hub can manage. A large code on the
-   screen of its computer, or of anything that is in. A label to print. Starting with the computer. And *owners*, who can change the policy, throw someone out and see who has joined, from their phone. Ownership comes from a card printed at setup
+3. **More of the hub, and never a second code.** Starting with the computer. A label to print. A large code on the screen of its computer, or of anything that is in. The page that comes up by itself on a router that the hub can manage, or with
+   nothing but the hub as the router's DNS server. And *owners*, who can change the policy, throw someone out and see who has joined, from their phone. Ownership comes from a card printed at setup
    or from another owner, never from the sticker. The hub's key is backed up, since stickers depend on it.
 4. **The package on npm**, once there's a license and the names in it have settled. Until then it installs from GitHub.
 
